@@ -221,10 +221,12 @@
       <div class="wz-engines">
         <div class="wz-engine"><h4>Claude Code <span class="wz-pill" id="wzClaudeSt">tekshirilmoqda</span></h4>
           <p>Claude Pro yoki Max obunasi kerak. O'rnatgandan keyin «Kirish» ni bosing; kirish browser orqali bajariladi, alohida terminal ochilmaydi.</p>
-          <div class="btns"><button class="cc-btn small" id="wzClaudeInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzClaudeLogin" type="button">Kirish</button></div></div>
+          <div class="hint" id="wzClaudePath"></div>
+          <div class="btns"><button class="cc-btn small" id="wzClaudeInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzClaudeLogin" type="button">Kirish</button><button class="cc-btn small ghost" id="wzClaudeCheck" type="button">Tekshirish</button></div></div>
         <div class="wz-engine"><h4>Google Antigravity <span class="wz-pill" id="wzAgySt">tekshirilmoqda</span></h4>
           <p>Tekin, Google akkaunt bilan. O'rnatgandan keyin «Kirish» ni bosing va brauzerda Google bilan kiring.</p>
-          <div class="btns"><button class="cc-btn small" id="wzAgyInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzAgyLogin" type="button">Kirish</button></div></div>
+          <div class="hint" id="wzAgyPath"></div>
+          <div class="btns"><button class="cc-btn small" id="wzAgyInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzAgyLogin" type="button">Kirish</button><button class="cc-btn small ghost" id="wzAgyCheck" type="button">Tekshirish</button></div></div>
       </div>
       <div class="wz-row"><button class="cc-btn small ghost" id="wzEngRefresh" type="button">Holatni yangilash</button><span class="wz-msg" id="wzEngMsg"></span></div>
       <div class="wz-field"><label>Qaysi dvigatel ishlasin</label>
@@ -252,6 +254,8 @@
       $('#wzAgyInst').addEventListener('click', () => run(api.engineInstall, 'agy', "O'rnatish fon rejimida boshlandi. Natija ichidagi terminalda ko'rinadi."));
       $('#wzClaudeLogin').addEventListener('click', () => run(api.engineLogin, 'claude', 'Claude kirish browser orqali bajariladi. Kirish tugagach «Holatni yangilash».'));
       $('#wzAgyLogin').addEventListener('click', () => run(api.engineLogin, 'agy', 'Brauzerda Google bilan kiring. Kirish tugagach «Holatni yangilash».'));
+      $('#wzClaudeCheck').addEventListener('click', refreshEngines);
+      $('#wzAgyCheck').addEventListener('click', refreshEngines);
       $('#wzEngRefresh').addEventListener('click', refreshEngines);
       paintEngines();
     },
@@ -370,7 +374,12 @@
     const g = data.engines || {};
     const c = g.claude || {}; const a = g.agy || {};
     pill('wzClaudeSt', c.ready, c.installed && !c.ready, c.ready ? 'kirilgan' : c.installed ? 'kirish kerak' : 'o\'rnatilmagan');
-    pill('wzAgySt', a.installed, false, a.installed ? 'o\'rnatilgan' : 'o\'rnatilmagan');
+    pill('wzAgySt', a.ready, a.installed && !a.ready, a.ready ? 'kirilgan' : a.installed ? 'kirish kerak' : 'o\'rnatilmagan');
+    const pathText = (engine) => engine.path ? `Yo'l: ${engine.path}` : 'Dastur yo\'li topilmadi';
+    const cp = $('#wzClaudePath'); if (cp) cp.textContent = pathText(c);
+    const ap = $('#wzAgyPath'); if (ap) ap.textContent = pathText(a);
+    const cl = $('#wzClaudeLogin'); if (cl) cl.textContent = c.installed ? 'Kirish' : "O'rnatish va kirish";
+    const al = $('#wzAgyLogin'); if (al) al.textContent = a.installed ? 'Kirish' : "O'rnatish va kirish";
   }
   async function refreshEngines() {
     msg('wzEngMsg', 'Tekshirilmoqda...', 'wait');
@@ -384,7 +393,7 @@
     msg('wzEngMsg', '', '');
   }
   function keyCount() { return KEYS.filter(([k]) => has(k)).length; }
-  function engineOk() { const g = data.engines || {}; return !!((g.claude && g.claude.ready) || (g.agy && g.agy.installed) || KEYS.some((r) => r[5] && has(r[0]))); }
+  function engineOk() { const g = data.engines || {}; return !!((g.claude && g.claude.ready) || (g.agy && g.agy.ready) || KEYS.some((r) => r[5] && has(r[0]))); }
   function has(key) { return !!(form[key] || data.env[key] === 'set' || (data.env[key] && data.env[key] !== '')); }
 
   // ---------- hisob ----------

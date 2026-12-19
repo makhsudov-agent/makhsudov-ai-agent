@@ -13,7 +13,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 
 const isWin = process.platform === 'win32';
 
@@ -38,26 +38,40 @@ function isPythonShim(p) {
 /** `agy` dasturi qayerda (bo'lmasa ''). Natija 60 soniya eslab qolinadi. */
 let binCache = { at: 0, key: '', v: '' };
 function findAgyBin(cfg = {}) {
-  const key = String(cfg.AGY_BIN || '');
-  // Bo'sh natijani 60 soniya eslab qolish o'rnatandan keyin «o'rnatilmagan» statusini
-  // uzoq vaqt ko'rsatib qo'yardi. Faqat muvaffaqiyatli topilgan yo'l keshlanadi.
-  if (binCache.v && binCache.key === key && Date.now() - binCache.at < 60000) return binCache.v;
-  let v = '';
-  if (cfg.AGY_BIN) v = fs.existsSync(cfg.AGY_BIN) ? cfg.AGY_BIN : '';
-  else {
-    const exe = isWin ? 'agy.exe' : 'agy';
-    const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    const cands = isWin
-      ? [path.join(local, 'agy', 'bin', exe), path.join(local, 'Antigravity', 'bin', exe), path.join(local, 'Programs', 'Antigravity', 'bin', exe)]
-      : [path.join(os.homedir(), '.local', 'bin', exe), '/usr/local/bin/agy', '/opt/homebrew/bin/agy'];
-    v = cands.find((c) => { try { return fs.statSync(c).isFile() && !isPythonShim(c); } catch { return false; } }) || '';
-    if (!v) {
-      try {
-        const out = execFileSync(isWin ? 'where' : 'which', ['-a', 'agy'].slice(isWin ? 1 : 0), { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
-        // Windows: faqat .exe (.cmd/.ps1 ni shell'siz ishga tushirib bo'lmaydi); Python paketining agy'si emas
-        v = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => (!isWin || /\.exe$/i.test(s)) && !isPythonShim(s)) || '';
-      } catch { v = ''; }
-    }
+  const key = JSON.stringify([cfg.AGY_BIN || '', cfg.AGY_DIR || '']);
+  // Faqat muvaffaqiyatli topilgan yo'l keshlanadi; o'rnatgandan keyin status darhol yangilanadi.
+  if (binCache.v && binCache.key === key && Date.now() - binCache.at < 60000) {
+    try { if (fs.statSync(binCache.v).isFile() && !isPythonShim(binCache.v)) return binCache.v; } catch { /* o'chirilgan bo'lishi mumkin */ }
+  }
+  const exe = isWin ? 'agy.exe' : 'agy';
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const cands = [];
+  if (cfg.AGY_BIN) cands.push(cfg.AGY_BIN);
+  if (cfg.AGY_DIR) cands.push(path.join(cfg.AGY_DIR, exe), path.join(cfg.AGY_DIR, 'bin', exe));
+  cands.push(
+    path.join(local, 'agy', 'bin', exe),
+    path.join(local, 'agy', exe),
+    path.join(local, 'Antigravity', 'bin', exe),
+    path.join(local, 'Antigravity', exe),
+    path.join(local, 'Programs', 'Antigravity', 'bin', exe),
+    path.join(local, 'Programs', 'Antigravity', exe),
+    path.join(local, 'Microsoft', 'WinGet', 'Links', exe),
+    path.join(appData, 'Antigravity', 'bin', exe),
+    path.join(os.homedir(), '.local', 'bin', exe),
+  );
+  if (!isWin) cands.push('/usr/local/bin/agy', '/opt/homebrew/bin/agy');
+  const valid = (c) => {
+    try { return fs.statSync(c).isFile() && !isPythonShim(c); } catch { return false; }
+  };
+  let v = cands.find(valid) || '';
+  if (!v) {
+    try {
+      const out = execFileSync(isWin ? 'where' : 'which', isWin ? ['agy'] : ['-a', 'agy'], { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const found = out.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && valid(s) && (!isWin || /\.exe$/i.test(s)));
+      found.sort((a, b) => Number(!/\.exe$/i.test(a)) - Number(!/\.exe$/i.test(b)));
+      v = found[0] || '';
+    } catch { v = ''; }
   }
   binCache = v ? { at: Date.now(), key, v } : { at: 0, key: '', v: '' };
   return v;
@@ -71,25 +85,180 @@ function claudeReady(cfg = {}) {
   if (cfg.CLAUDE_READY === '1') return true;
   if (cfg.CLAUDE_READY === '0') return false;
   const e = process.env;
-  if (e.ANTHROPIC_API_KEY || e.ANTHROPIC_AUTH_TOKEN || e.CLAUDE_CODE_OAUTH_TOKEN || cfg.ANTHROPIC_API_KEY) return true;
-  const home = e.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  if (e.ANTHROPIC_API_KEY || e.ANTHROPIC_AUTH_TOKEN || e.CLAUDE_CODE_OAUTH_TOKEN ||
+      cfg.ANTHROPIC_API_KEY || cfg.ANTHROPIC_AUTH_TOKEN || cfg.CLAUDE_CODE_OAUTH_TOKEN) return true;
+  const home = cfg.CLAUDE_CONFIG_DIR || e.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   try { if (fs.statSync(path.join(home, '.credentials.json')).size > 10) return true; } catch { /* yo'q */ }
   return process.platform === 'darwin';
 }
 
+/** Antigravity kirish ma'lumoti mavjudmi? Tokenni o'qimay, faqat fayl holatini tekshiramiz. */
+function agyReady(cfg = {}) {
+  if (cfg.AGY_READY === '1') return true;
+  if (cfg.AGY_READY === '0') return false;
+  const appData = cfg.AGY_CONFIG_DIR || process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const candidates = [
+    path.join(appData, 'antigravity', 'credential-user-scope'),
+    path.join(appData, 'antigravity', 'credential-user-scope.json'),
+    path.join(appData, 'antigravity', 'credentials.json'),
+  ];
+  return candidates.some((file) => {
+    try { return fs.statSync(file).isFile() && fs.statSync(file).size > 10; } catch { return false; }
+  });
+}
+
+/** Rasmiy CLI status komandasi: natija null bo'lganda lokal fallback ishlatiladi. */
+function runEngineStatus(bin, args) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawnEngine(bin, args, { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true }); } catch { resolve(null); return; }
+    let done = false;
+    let timer;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(value);
+    };
+    timer = setTimeout(() => { try { child.kill(); } catch { /* jarayon tugagan */ } finish(null); }, 8000);
+    child.once('error', () => finish(null));
+    child.once('close', (code) => finish(code === 0));
+  });
+}
+async function checkClaudeReady(cfg = {}) {
+  if (cfg.CLAUDE_READY === '1') return true;
+  if (cfg.CLAUDE_READY === '0') return false;
+  const e = process.env;
+  if (e.ANTHROPIC_API_KEY || e.ANTHROPIC_AUTH_TOKEN || e.CLAUDE_CODE_OAUTH_TOKEN ||
+      cfg.ANTHROPIC_API_KEY || cfg.ANTHROPIC_AUTH_TOKEN || cfg.CLAUDE_CODE_OAUTH_TOKEN) return true;
+  const bin = findClaude(cfg);
+  if (!bin) return false;
+  const status = await runEngineStatus(bin, ['auth', 'status']);
+  return status === null ? claudeReady(cfg) : status;
+}
+async function checkAgyReady(cfg = {}) {
+  if (cfg.AGY_READY === '1') return true;
+  if (cfg.AGY_READY === '0') return false;
+  const bin = findAgyBin(cfg);
+  if (!bin) return false;
+  const status = await runEngineStatus(bin, ['login', '--status', '--no-browser']);
+  return status === null ? agyReady(cfg) : status;
+}
+
 /** Claude Code dasturi qayerda (bo'lmasa ''): npm, native o'rnatuvchi yoki PATH. */
-function findClaude() {
+function findClaude(cfg = {}) {
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  const cands = isWin
-    ? [path.join(os.homedir(), '.local', 'bin', 'claude.exe'), path.join(appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), path.join(local, 'Programs', 'claude', 'claude.exe')]
-    : [path.join(os.homedir(), '.local', 'bin', 'claude'), '/usr/local/bin/claude', '/opt/homebrew/bin/claude'];
-  const hit = cands.find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } });
+  const exe = isWin ? 'claude.exe' : 'claude';
+  const cands = [];
+  if (cfg.CLAUDE_BIN || process.env.CLAUDE_BIN) cands.push(cfg.CLAUDE_BIN || process.env.CLAUDE_BIN);
+  if (cfg.CLAUDE_DIR) {
+    const names = isWin ? [exe, 'claude.cmd', 'claude.ps1'] : [exe];
+    for (const name of names) cands.push(path.join(cfg.CLAUDE_DIR, name), path.join(cfg.CLAUDE_DIR, 'bin', name));
+  }
+  cands.push(
+    path.join(os.homedir(), '.local', 'bin', exe),
+    path.join(appData, 'npm', isWin ? 'claude.exe' : 'claude'),
+    path.join(appData, 'npm', isWin ? 'claude.cmd' : 'claude'),
+    path.join(appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', exe),
+    path.join(local, 'Programs', 'claude', exe),
+    path.join(local, 'Programs', 'Claude Code', exe),
+    path.join(local, 'Microsoft', 'WinGet', 'Links', isWin ? 'claude.exe' : 'claude'),
+    path.join(local, 'Microsoft', 'WinGet', 'Links', isWin ? 'claude.cmd' : 'claude'),
+    path.join(local, 'Claude', exe),
+  );
+  if (!isWin) cands.push('/usr/local/bin/claude', '/opt/homebrew/bin/claude', '/usr/bin/claude');
+  const valid = (c) => {
+    try { return fs.statSync(c).isFile() && !isPythonShim(c); } catch { return false; }
+  };
+  const hit = cands.find(valid);
   if (hit) return hit;
   try {
-    const out = execFileSync(isWin ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || '';
+    const out = execFileSync(isWin ? 'where' : 'which', isWin ? ['claude'] : ['-a', 'claude'], { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const found = out.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && valid(s));
+    found.sort((a, b) => Number(!/\.exe$/i.test(a)) - Number(!/\.exe$/i.test(b)));
+    return found[0] || '';
   } catch { return ''; }
+}
+
+/**
+ * Windows'da `.cmd`/`.ps1` shimler bevosita spawn qilinmaydi.
+ * Node shimlarini bevosita ochamiz; boshqa batch shimlar uchun xavfsiz escaping,
+ * PowerShell shimlar uchun JSON splatting ishlatiladi.
+ */
+const CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
+function escapeCmdCommand(value) {
+  return String(value).replace(CMD_META_RE, '^$1');
+}
+function escapeCmdArgument(value, doubleEscape = false) {
+  let arg = String(value);
+  // Windows C runtime va cmd'ning qo'shtyrilgan qavs/backslash qoidalari.
+  // Algoritm: https://github.com/moxystudio/node-cross-spawn (MIT).
+  arg = arg.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"');
+  arg = arg.replace(/(?=(\\+?)?)\1$/, '$1$1');
+  arg = `"${arg}"`;
+  arg = arg.replace(CMD_META_RE, '^$1');
+  // node_modules/.bin shimlari %* orqali ikkinchi marta o'qiydi.
+  if (doubleEscape) arg = arg.replace(CMD_META_RE, '^$1');
+  return arg;
+}
+/** npm/cmd-shim ichidagi Node.js targetini topib, shell'siz bevosita ishga tushirish. */
+function resolveNodeCmdShim(bin) {
+  let text;
+  try { text = fs.readFileSync(bin, 'utf8'); } catch { return null; }
+  const dir = path.dirname(bin);
+  const expand = (value) => String(value)
+    .replace(/%~dp0/gi, dir + path.sep)
+    .replace(/%dp0%/gi, dir + path.sep)
+    .replace(/%dp0/gi, dir + path.sep);
+  const values = [];
+  for (const match of text.matchAll(/"([^"\r\n]+)"/g)) values.push(match[1]);
+  const nodeLine = text.match(/\bnode(?:\.exe)?\s+([^\s]+?\.(?:js|cjs|mjs))/i);
+  if (nodeLine) values.push(nodeLine[1].replace(/^"|"$/g, ''));
+  for (const value of values) {
+    if (!/\.(?:js|cjs|mjs)$/i.test(value)) continue;
+    const target = path.resolve(dir, expand(value));
+    try {
+      if (!fs.statSync(target).isFile()) continue;
+      const localNode = path.join(dir, 'node.exe');
+      const configuredNode = process.env.NODE || process.env.npm_node_execpath || '';
+      const command = fs.existsSync(localNode) ? localNode : (configuredNode && fs.existsSync(configuredNode) ? configuredNode : 'node');
+      return { command, script: target };
+    } catch { /* keyingi nomzod */ }
+  }
+  return null;
+}
+function spawnCmdEngine(bin, args, options) {
+  // Batch shim %* orqali argumentlarni ikkinchi marta o'qiydi; ikki marta escaping
+  // &, %, ! va qavslarni command sifatida bajarilishiga yo'l qo'ymaydi.
+  const doubleEscape = true;
+  const command = [escapeCmdCommand(bin), ...args.map((arg) => escapeCmdArgument(arg, doubleEscape))].join(' ');
+  return spawn(process.env.comspec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', `"${command}"`], {
+    ...options, windowsHide: true, windowsVerbatimArguments: true,
+  });
+}
+function spawnEngine(bin, args = [], options = {}) {
+  const name = String(bin || '');
+  if (!isWin || !/\.(cmd|ps1)$/i.test(name)) {
+    return spawn(bin, args, { ...options, windowsHide: true });
+  }
+  if (/\.cmd$/i.test(name)) {
+    const direct = resolveNodeCmdShim(name);
+    if (direct) return spawn(direct.command, [direct.script, ...args.map(String)], { ...options, windowsHide: true });
+    // Zamonaviy npm/cmd-shim bir xil `.ps1` ham yaratadi. Uni ishlatish
+    // argument va stdin uzatilishini eng aniq yo'l qiladi.
+    const ps1 = name.replace(/\.cmd$/i, '.ps1');
+    if (fs.existsSync(ps1)) return spawnEngine(ps1, args, options);
+    return spawnCmdEngine(name, args.map(String), options);
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-engine-'));
+  const jsonPath = path.join(dir, 'args.json');
+  fs.writeFileSync(jsonPath, JSON.stringify({ bin: name, args: args.map(String) }), 'utf8', { mode: 0o600 });
+  const quote = (v) => String(v).replace(/'/g, "''");
+  // PowerShell splatting: @arguments aynan array splat qiladi, @($p.args) emas.
+  const script = `$ErrorActionPreference = 'Stop'; $code = 1; try { $p = Get-Content -LiteralPath '${quote(jsonPath)}' -Raw | ConvertFrom-Json; $arguments = @($p.args); & $p.bin @arguments; if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE } else { $code = 0 } } catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 1 } finally { Remove-Item -LiteralPath '${quote(dir)}' -Recurse -Force -ErrorAction SilentlyContinue }; exit $code`;
+  return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script], { ...options, windowsHide: true });
 }
 
 const TEAM_NOTE = [
@@ -154,4 +323,4 @@ function toResult(stdout, code = 0) {
   };
 }
 
-module.exports = { findAgyBin, isPythonShim, findClaude, claudeReady, buildAgyPrompt, buildAgyArgs, parseJsonOut, toResult, TEAM_NOTE };
+module.exports = { findAgyBin, isPythonShim, findClaude, claudeReady, agyReady, checkClaudeReady, checkAgyReady, spawnEngine, buildAgyPrompt, buildAgyArgs, parseJsonOut, toResult, TEAM_NOTE };

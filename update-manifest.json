@@ -1,20 +1,20 @@
 {
-  "latestVersion": "3.3.0",
-  "currentVersion": "3.3.0",
-  "releaseName": "Makhsudov AI Agent 3.3.0 — Update Center",
+  "latestVersion": "3.3.1",
+  "currentVersion": "3.3.1",
+  "releaseName": "Makhsudov AI Agent 3.3.1",
   "releaseDate": "2026-12-19",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.0/Makhsudov-AI-Agent-Setup-3.3.0.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.0",
-  "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.0/update-manifest.json",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.1/Makhsudov-AI-Agent-Setup-3.3.1.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.1",
+  "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
   "assetSize": "110.7 MB",
-  "assetBytes": 116041650,
-  "sha256": "85b4de19b57cde6a702be69408ec6a147e0f75d0b45cf501e947b9d2a03d07dc",
+  "assetBytes": 116046816,
+  "sha256": "87f7527705eb1c4f98a9c0a41eb6b153a1951fd196b52f5f427b7a3ed7b72146",
   "urgent": false,
   "changelog": [
-    "Update manifesti bulut serverdan olinadi va EXE SHA-256 bilan tekshiriladi.",
-    "Telegramda Sozlamalar → Yangilanishlar tugmasi va avtomatik update xabari qo'shildi.",
-    "Bulut login sessiyasi bir martalik va rate-limit bilan himoyalanadi.",
-    "WebSocket chipta fallbak kaliti olib tashlandi; Antigravity o'rnatish papkasini tanlash qo'shildi."
+    "Claude Code va Google Antigravity o'rnatish, kirish va holat tekshiruvi tuzatildi.",
+    "Windows native EXE, npm shim va WinGet Links yo'llari qo'llab-quvvatlanadi.",
+    "Ilova ichidan update yuklab olish, SHA-256 tekshiruvi va silent in-place o'rnatish qo'shildi.",
+    "GitHub latest release va Cloudflare fallback manifestlari yangilanadi."
   ]
 }

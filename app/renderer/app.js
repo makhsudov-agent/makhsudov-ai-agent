@@ -1515,7 +1515,7 @@ function initUpdaterController() {
         if (res && res.ok) {
           if (progressLabel) progressLabel.textContent = '✅ Yangilanish muvaffaqiyatli yuklandi!';
           if (btnApplyRestart) btnApplyRestart.style.display = 'inline-flex';
-          showToast('Yangilanish tayyor! Installer’ni ishga tushiring.', 'success');
+          showToast('Yangilanish tayyor! “O‘rnatish & Qayta ishga tushirish” tugmasini bosing.', 'success');
           playChimeSound('success');
         } else {
           const message = res && res.error ? res.error : 'Update yuklanmadi.';

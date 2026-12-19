@@ -13,6 +13,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,8 +31,14 @@ jobs:
         env:
           BOT_TEST: '1'
 
+      - name: Update, engine va release sinovlari
+        run: |
+          node bot/test/updater-test.js
+          node bot/test/engine-spawn-test.js
+          node deploy/finalize-release-test.js
+
       - name: setup.exe yig'ish
-        run: npx electron-builder --win nsis --x64 --publish never
+        run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
 
       - name: Update manifest hashi va hajmini yozish
         run: node deploy/finalize-release.js
@@ -44,6 +52,8 @@ jobs:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
           name: Makhsudov AI Agent ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
           draft: ${{ github.ref_type != 'tag' }}
+          # Draft/manual release latest release sifatida belgilanmaydi.
+          make_latest: ${{ github.ref_type == 'tag' }}
           files: |
             dist/Makhsudov-AI-Agent-*.zip
             dist/Makhsudov-AI-Agent-Setup-*.exe

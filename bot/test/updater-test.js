@@ -44,6 +44,28 @@ async function main() {
     });
     assert.strictEqual(remote.latestVersion, '3.3.0');
     assert.strictEqual(remote.updateSource, 'remote');
+
+    const calls = [];
+    const fallback = await u.fetchManifestWithFallback({
+      currentVersion: '3.2.1',
+      candidates: [
+        { manifestUrl: 'https://updates.example.com/first.json' },
+        { manifestUrl: 'https://updates.example.com/first.json' },
+        'https://updates.example.com/second.json',
+      ],
+      fetchImpl: async (url) => {
+        calls.push(url);
+        if (url.endsWith('first.json')) return new Response('failed', { status: 503 });
+        return new Response(JSON.stringify({ latestVersion: '3.4.0', downloadUrl: '', releasesUrl: '' }), { status: 200 });
+      },
+    });
+    assert.strictEqual(fallback.latestVersion, '3.4.0');
+    assert.deepStrictEqual(calls, ['https://updates.example.com/first.json', 'https://updates.example.com/second.json']);
+    await assert.rejects(() => u.fetchManifestWithFallback({
+      candidates: [{ manifestUrl: 'https://updates.example.com/only.json' }],
+      fetchImpl: async () => new Response('no', { status: 500 }),
+    }), /HTTP 500/);
+
     await assert.rejects(() => u.fetchManifest({
       manifestUrl: 'http://insecure.example.com/manifest.json', currentVersion: '3.2.1', fetchImpl: async () => new Response('{}'),
     }), /HTTPS/);

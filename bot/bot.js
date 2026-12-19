@@ -1071,11 +1071,11 @@ async function syncMenuButton() {
 function onOff(v) { return v ? 'yoqiq' : 'o\'chiq'; }
 
 async function fetchUpdateManifest() {
-  return updater.fetchManifest({
-    baseUrl: cfg.UPDATE_MANIFEST_URL ? '' : cfg.CLOUD_URL,
-    manifestUrl: cfg.UPDATE_MANIFEST_URL || '',
-    currentVersion: APP_VERSION,
-  });
+  // GitHub latest primary; sozlangan va bulut manbalari zaxirada.
+  const candidates = [{ manifestUrl: updater.DEFAULT_MANIFEST_URL }];
+  if (cfg.UPDATE_MANIFEST_URL) candidates.push({ manifestUrl: cfg.UPDATE_MANIFEST_URL });
+  if (cfg.CLOUD_URL) candidates.push({ baseUrl: cfg.CLOUD_URL });
+  return updater.fetchManifestWithFallback({ candidates, currentVersion: APP_VERSION });
 }
 
 function updateMarkup(manifest = {}) {

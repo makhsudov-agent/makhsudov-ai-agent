@@ -25,15 +25,28 @@ const bytes = fs.readFileSync(setup);
 const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const repo = process.env.GITHUB_REPOSITORY || '';
-const tag = process.env.GITHUB_REF_NAME || '';
-if (repo && /^v?\d+\.\d+\.\d+/.test(tag)) {
-  if (!manifest.downloadUrl) manifest.downloadUrl = `https://github.com/${repo}/releases/download/${tag}/${setupName}`;
-  if (!manifest.releasesUrl) manifest.releasesUrl = `https://github.com/${repo}/releases/tag/${tag}`;
+// workflow_dispatch'da GITHUB_REF_NAME branch nomini qaytaradi. Workflow
+// RELEASE_TAG'ni aniq berib, shu tag bilan release ochadi.
+const tag = process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || '';
+const validTag = /^v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$/.test(tag);
+if (repo) {
+  // Har bir yangi tag uchun manifest latest release'ga ko'rsatishi kerak.
+  // Eski tag-specific manifestUrl qoldirilsa, users eski versiyada qolib ketadi.
+  manifest.manifestUrl = `https://github.com/${repo}/releases/latest/download/update-manifest.json`;
+  if (validTag) {
+    manifest.downloadUrl = `https://github.com/${repo}/releases/download/${tag}/${setupName}`;
+    manifest.releasesUrl = `https://github.com/${repo}/releases/tag/${tag}`;
+  } else {
+    // Lokal/manual chaqiruvda tag bo'lmasa ham versionli latest asset'dan foydalanamiz.
+    manifest.downloadUrl = `https://github.com/${repo}/releases/latest/download/${setupName}`;
+    manifest.releasesUrl = `https://github.com/${repo}/releases/latest`;
+  }
 }
 Object.assign(manifest, {
   latestVersion: version,
   currentVersion: version,
-  releaseName: manifest.releaseName || `Makhsudov AI Agent ${version}`,
+  releaseName: `Makhsudov AI Agent ${version}`,
+  releaseDate: new Date().toISOString().slice(0, 10),
   assetBytes: bytes.length,
   assetSize: `${(bytes.length / 1024 / 1024).toFixed(1)} MB`,
   sha256,

@@ -174,11 +174,12 @@ function sendSetupOperation(id, label, status, error = '') {
  * Sozlash buyrug'i alohida terminal ochmasdan ishlaydi. stdout/stderr ichidagi terminalga
  * uzatiladi; rendererga faqat holat yuboriladi (o'rnatuvchi natijasining xom chiqishi sir bo'lishi mumkin).
  */
-function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null }) {
+function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null, onDone = null, onOutput = null, spawnProcess = null }) {
   if (setupProcesses.has(id)) return { ok: false, error: `${label}: jarayon allaqachon ishlamoqda` };
   let child;
   try {
-    child = spawn(command, args, {
+    const spawnFn = spawnProcess || spawn;
+    child = spawnFn(command, args, {
       cwd,
       env: env ? { ...process.env, ...env } : process.env,
       windowsHide: true,
@@ -198,10 +199,19 @@ function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = 
     sendSetupOperation(id, label, status, error);
     if (status === 'done') appendLog('success', `${label}: muvaffaqiyatli tugadi`);
     else appendLog('error', `${label}: ${error || 'jarayon kutilmaganda tugadi'}`);
+    if (typeof onDone === 'function') {
+      try {
+        const result = onDone(status, error);
+        if (result && typeof result.catch === 'function') result.catch((e) => appendLog('error', `${label}: callback xatosi: ${e.message}`));
+      } catch (e) { appendLog('error', `${label}: callback xatosi: ${e.message}`); }
+    }
   };
   const collect = (chunk) => {
     const text = chunk.toString('utf8');
     for (const line of text.split(/\r?\n/).filter(Boolean)) appendLog('info', `[${label}] ${line}`);
+    if (typeof onOutput === 'function') {
+      try { onOutput(text); } catch (e) { appendLog('error', `${label}: output callback xatosi: ${e.message}`); }
+    }
   };
   child.stdout?.on('data', collect);
   child.stderr?.on('data', collect);
@@ -1140,6 +1150,8 @@ function localUpdateManifest() {
     changelog: [],
   };
   try {
+    // Paketlangan EXE'da manifest kirmaydi: EXE hash'i bilan circularlik bo'lmasin.
+    // Develop rejimida lokal manifest; packaged rejimda remote GitHub/Cloudflare manbalari ishlatiladi.
     const manifestPath = path.join(ROOT_DIR, 'update-manifest.json');
     if (fs.existsSync(manifestPath)) {
       const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -1152,34 +1164,47 @@ function localUpdateManifest() {
 
 async function readUpdateManifest() {
   const local = localUpdateManifest();
-  const configuredUrl = local.manifestUrl || '';
-  const baseUrl = configuredUrl ? '' : botLib('brand.js').CLOUD_URL;
+  const updaterLib = botLib('updater.js');
+  const cloudUrl = botLib('brand.js').CLOUD_URL;
+  let configuredUrl = '';
+  try { configuredUrl = String(readEnvVars().UPDATE_MANIFEST_URL || '').trim(); } catch { /* standart manba */ }
+  // GitHub latest primary manba; sozlangan va bulut manbalar zaxirada.
+  const candidates = [{ manifestUrl: updaterLib.DEFAULT_MANIFEST_URL }];
+  if (configuredUrl) candidates.push({ manifestUrl: configuredUrl });
+  if (local.manifestUrl && local.manifestUrl !== updaterLib.DEFAULT_MANIFEST_URL && local.manifestUrl !== configuredUrl) {
+    candidates.push({ manifestUrl: local.manifestUrl });
+  }
+  if (cloudUrl) candidates.push({ baseUrl: cloudUrl });
   try {
-    return await botLib('updater.js').fetchManifest({ baseUrl, manifestUrl: configuredUrl, currentVersion: app.getVersion() });
+    return await updaterLib.fetchManifestWithFallback({ candidates, currentVersion: app.getVersion() });
   } catch (e) {
-    // Remote manifest bo'lmasa eski lokal manifest bilan avtomatik update offer qilmaymiz.
-    return { ...local, updateConfigured: false, updateError: e.message };
+    // Remote manbalar bo'lmasa, eskı lokal manifest bilan update offer qilmaymiz.
+    return { ...local, hasUpdate: false, updateConfigured: false, updateError: e.message || 'Update manifesti mavjud emas' };
   }
 }
 
-ipcMain.handle('updater:check', async (_, opts = {}) => {
+ipcMain.handle('updater:check', async (event, opts = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const simulate = opts.simulate === true;
     const manifest = simulate ? localUpdateManifest() : await readUpdateManifest();
     if (simulate && opts.version) manifest.latestVersion = String(opts.version);
     const hasUpdate = simulate
       ? true
-      : botLib('updater.js').isNewerVersion(manifest.latestVersion, manifest.currentVersion);
+      : !manifest.updateError && botLib('updater.js').isNewerVersion(manifest.latestVersion, manifest.currentVersion);
     return {
       ok: true,
       ...manifest,
       hasUpdate,
-      updateConfigured: Boolean(manifest.downloadUrl && manifest.sha256),
+      updateConfigured: !manifest.updateError && Boolean(manifest.downloadUrl && manifest.sha256),
     };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('updater:download', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  // Eski paketni yangisini yuklash xatoligida ham apply qilmaslik kerak.
+  pendingUpdate = null;
   const manifest = await readUpdateManifest();
   if (manifest.updateError) return { ok: false, error: `Update manifestini bo'lmadi: ${manifest.updateError}` };
   if (!manifest.downloadUrl) return { ok: false, error: 'Avtomatik update manzili sozlanmagan. Yangi release’ni manuel yuklang.' };
@@ -1199,11 +1224,18 @@ ipcMain.handle('updater:download', async (event) => {
   let response;
   try { response = await fetch(url, { signal: AbortSignal.timeout(120000) }); } catch { return { ok: false, error: 'Update serveriga ulanib bo‘lmayapti.' }; }
   if (!response.ok || !response.body) return { ok: false, error: `Update yuklanmadi (HTTP ${response.status}).` };
+  try {
+    const finalUrl = new URL(response.url || url.toString());
+    // GitHub signed asset URL'lari .exe kengaytmasiz bo'lishi mumkin.
+    // Asosiy manifest URL'i .exe va HTTPS; yakuniy manzil ham HTTPS bo'lsa yetarli,
+    // paketni SHA-256 bilan tekshiramiz.
+    if (finalUrl.protocol !== 'https:') return { ok: false, error: 'Update yuklanish manzili HTTPS emas.' };
+  } catch { return { ok: false, error: 'Update yuklanish manzili noto‘g‘ri.' }; }
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > maxBytes || (expectedBytes && declared && declared !== expectedBytes)) return { ok: false, error: 'Update paketining hajmi manifestga mos emas.' };
   const dir = path.join(app.getPath('userData'), 'updates');
   fs.mkdirSync(dir, { recursive: true });
-  const target = path.join(dir, path.basename(url.pathname).replace(/[^A-Za-z0-9._-]/g, '_'));
+  const target = path.join(dir, `v${String(manifest.latestVersion).replace(/[^A-Za-z0-9._-]/g, '_')}-${path.basename(url.pathname).replace(/[^A-Za-z0-9._-]/g, '_')}`);
   const part = `${target}.part`;
   try { fs.rmSync(part, { force: true }); } catch { /* eski qism */ }
   const writer = fs.createWriteStream(part);
@@ -1232,15 +1264,20 @@ ipcMain.handle('updater:download', async (event) => {
     return await fail('Update paketini saqlashda xato.');
   }
   if (expectedBytes && received !== expectedBytes) return await fail('Update paketining hajmi manifestga mos kelmadi.');
+  if (declared && received !== declared) return await fail('Update paketi to‘liq yuklanmadi.');
   if (!await botLib('updater.js').verifyFileSha256(part, manifest.sha256)) return await fail('Update paketining SHA-256 tekshiruvi o‘tmadi. Fayl o‘chirildi.');
-  try { fs.renameSync(part, target); } catch { return await fail('Update paketini saqlab bo‘lmadi.'); }
+  try {
+    fs.rmSync(target, { force: true });
+    fs.renameSync(part, target);
+  } catch { return await fail('Update paketini saqlab bo‘lmadi.'); }
   if (win && !win.isDestroyed()) win.webContents.send('updater:download-progress', { percent: 100, transferredMb: +(received / 1024 / 1024).toFixed(1), totalMb: +(received / 1024 / 1024).toFixed(1) });
   pendingUpdate = { path: target, version: manifest.latestVersion, sha256: String(manifest.sha256).toLowerCase(), verified: true };
   appendLog('success', `Update paketi SHA-256 bilan tekshirildi: v${manifest.latestVersion}`);
   return { ok: true, readyToInstall: true, version: manifest.latestVersion, path: target };
 });
 
-ipcMain.handle('updater:apply', async () => {
+ipcMain.handle('updater:apply', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!pendingUpdate || !pendingUpdate.verified || !fs.existsSync(pendingUpdate.path)) {
     return { ok: false, error: 'Avval SHA-256 tekshirilgan update paketi yuklanmagan.' };
   }
@@ -1249,13 +1286,65 @@ ipcMain.handle('updater:apply', async () => {
       pendingUpdate = null;
       return { ok: false, error: 'Update paketi o‘zgardi; qayta yuklab oling.' };
     }
-    const child = spawn(pendingUpdate.path, [], { detached: true, stdio: 'ignore' });
-    child.on('error', (err) => appendLog('error', `Installer ochilmadi: ${err.message}`));
+    // Faqat o'rnatilgan Windows nusxasida silent in-place upgrade ishlaydi.
+    // Develop/portable nusxada eskı interaktiv installer oqimi saqlanadi.
+    if (!app.isPackaged || process.platform !== 'win32' || process.env.PORTABLE_EXECUTABLE_DIR) {
+      const child = spawn(pendingUpdate.path, [], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', (err) => appendLog('error', `Installer ochilmadi: ${err.message}`));
+      await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+      child.unref();
+      return { ok: true, message: 'Installer ochildi. O‘rnatishni tamamlang.' };
+    }
+    if (externalBot || findExternalBot()) {
+      return { ok: false, error: "Tashqi fon boti ishlamoqda. Uni to'xtating va update'ni qayta urinib ko'ring." };
+    }
+    const installDir = path.dirname(process.execPath);
+    const currentExe = process.execPath;
+    const targetExe = path.join(installDir, path.basename(currentExe));
+    const updateDir = path.join(app.getPath('userData'), 'updates');
+    fs.mkdirSync(updateDir, { recursive: true });
+    const helperSource = path.join(__dirname, 'update-helper.ps1');
+    const helperPath = path.join(updateDir, 'apply-update-helper.ps1');
+    const configPath = path.join(updateDir, `apply-update-${process.pid}.json`);
+    const logFile = path.join(getRuntimeDirs().logDir, 'update-helper.log');
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.writeFileSync(helperPath, fs.readFileSync(helperSource));
+    const config = {
+      appPid: process.pid,
+      installer: pendingUpdate.path,
+      installDir,
+      currentExe,
+      targetExe,
+      sha256: pendingUpdate.sha256,
+      logFile,
+    };
+    fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+    isQuitting = true;
+    const stopped = await stopBotAndWait();
+    if (!stopped) {
+      isQuitting = false;
+      if (!botProcess && !externalBot) startBot();
+      return { ok: false, error: "Bot to'xtatilmadi. Update bekor qilindi." };
+    }
+    const child = spawn('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-File', helperPath, '-ConfigPath', configPath, '-CurrentExe', currentExe, '-LogFile', logFile,
+    ], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.on('error', (err) => appendLog('error', `Update helper ochilmadi: ${err.message}`));
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
     child.unref();
-    appendLog('system', `Update installer ochildi: v${pendingUpdate.version}. O‘rnatishni tamamlang.`);
-    return { ok: true, message: 'Installer ochildi. O‘rnatishni tamamlang.' };
+    appendLog('system', `Update v${pendingUpdate.version} fon rejimida o'rnatiladi. Ilova avtomatik qayta ochiladi.`);
+    // IPC javobi rendererga yetib borgach ilova yopiladi; helper PID exit'ni kutadi.
+    setTimeout(() => app.quit(), 750);
+    return { ok: true, message: "Update avtomatik o'rnatiladi va ilova qayta ochiladi." };
   } catch (err) {
+    const shouldRestartBot = isQuitting && !botProcess && !externalBot;
+    isQuitting = false;
+    if (shouldRestartBot) startBot();
     return { ok: false, error: err.message };
   }
 });
@@ -1375,18 +1464,35 @@ function settingsLib() { process.env.BOT_DATA_DIR = getRuntimeDirs().dataDir; co
 // Har bir foydalanuvchi o'z AI kalitlarini oladi va ular faqat shu kompyuterdagi .env da turadi
 const SETUP_SECRET_KEYS = ['TELEGRAM_BOT_TOKEN', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ZAI_API_KEY', 'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY',
   'CEREBRAS_API_KEY', 'MISTRAL_API_KEY', 'GITHUB_MODELS_TOKEN', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY'];
-const SETUP_ENV_KEYS = new Set([...SETUP_SECRET_KEYS, 'OWNER_ID', 'OWNER_NAME', 'AI_ENGINE', 'DEFAULT_MODE', 'TTS_VOICE', 'VOICE_REPLY', 'TELEMETRY', 'TELEMETRY_SHARE_NAME', 'TELEMETRY_SHARE_TASKS', 'SETUP_DONE']);
+const SETUP_ENV_KEYS = new Set([...SETUP_SECRET_KEYS, 'OWNER_ID', 'OWNER_NAME', 'AI_ENGINE', 'DEFAULT_MODE', 'TTS_VOICE', 'VOICE_REPLY', 'TELEMETRY', 'TELEMETRY_SHARE_NAME', 'TELEMETRY_SHARE_TASKS', 'SETUP_DONE', 'AGY_BIN', 'AGY_DIR', 'CLAUDE_BIN', 'CLAUDE_DIR']);
 
 function engineStatus() {
   const A = botLib('antigravity.js');
-  const claudePath = A.findClaude();
   const vars = readEnvVars();
+  const claudePath = A.findClaude(vars);
+  const agyPath = A.findAgyBin(vars);
   return {
-    claude: { installed: !!claudePath, ready: !!claudePath && A.claudeReady(vars) },
-    agy: { installed: !!A.findAgyBin({ AGY_BIN: vars.AGY_BIN || '' }) },
+    claude: { installed: !!claudePath, ready: !!claudePath && A.claudeReady(vars), path: claudePath },
+    agy: { installed: !!agyPath, ready: !!agyPath && A.agyReady(vars), path: agyPath },
     backup: { openrouter: !!vars.OPENROUTER_API_KEY, zai: !!vars.ZAI_API_KEY },
     engine: vars.AI_ENGINE || 'auto',
     platform: process.platform,
+  };
+}
+
+/** «Tekshirish» tugmasi uchun rasmiy CLI statusini parallel so'raymiz. */
+async function engineStatusDeep() {
+  const base = engineStatus();
+  const A = botLib('antigravity.js');
+  const vars = readEnvVars();
+  const [claudeReady, agyReady] = await Promise.all([
+    base.claude.installed ? A.checkClaudeReady(vars) : false,
+    base.agy.installed ? A.checkAgyReady(vars) : false,
+  ]);
+  return {
+    ...base,
+    claude: { ...base.claude, ready: claudeReady },
+    agy: { ...base.agy, ready: agyReady },
   };
 }
 
@@ -1415,67 +1521,108 @@ ipcMain.handle('setup:read', (event) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('engine:status', (event) => {
+ipcMain.handle('engine:status', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
-  try { return { ok: true, ...engineStatus() }; }
+  try { return { ok: true, ...await engineStatusDeep() }; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 
-/** Rasmiy o'rnatuvchilar fon rejimida, alohida terminal ochmasdan ishlaydi. */
-ipcMain.handle('engine:install', async (event, kind) => {
-  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+/** Rasmiy o'rnatuvchilarni fon rejimida, alohida terminal ochmasdan ishlaydi. */
+function engineBin(kind, vars = readEnvVars()) {
+  const A = botLib('antigravity.js');
+  return kind === 'claude' ? A.findClaude(vars) : kind === 'agy' ? A.findAgyBin(vars) : '';
+}
+
+function startEngineLogin(kind, binOverride = '') {
+  const bin = binOverride || engineBin(kind);
+  if (!bin) return { ok: false, error: "Avval o'rnatish kerak" };
+  const loginArgs = kind === 'claude' ? ['auth', 'login'] : ['login'];
+  const A = botLib('antigravity.js');
+  return runSetupProcess({
+    id: `login:${kind}`,
+    label: `${kind === 'claude' ? 'Claude Code' : 'Google Antigravity'} kirishi`,
+    command: bin,
+    args: loginArgs,
+    cwd: os.homedir(),
+    spawnProcess: (command, args, options) => A.spawnEngine(command, args, options),
+  });
+}
+
+async function installEngine(kind, { thenLogin = false } = {}) {
   if (process.platform !== 'win32') return { ok: false, error: 'Faqat Windows uchun. Boshqa tizimda: docs/ORNATISH.md' };
   if (!['claude', 'agy'].includes(kind)) return { ok: false, error: 'Noma\'lum dastur' };
   const name = kind === 'claude' ? 'Claude Code' : 'Google Antigravity CLI';
-  if (kind === 'claude') {
-    return runSetupProcess({
-      id: 'install:claude',
-      label: `${name} o'rnatish`,
-      command: 'winget.exe',
-      args: ['install', '--id', 'Anthropic.ClaudeCode', '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'],
-    });
-  }
-  // Antigravity rasmiy skripti --dir argumentini qo'llab-quvvatlaydi va yuklangan agy.exe
-  // SHA-512 bilan tekshiradi. Skriptni vaqtinchalik faylda saqlaymiz, ikkilikni bevosita irm|iex orqali ishga tushirmaymiz.
   let installDir = '';
   try {
     const pick = await dialog.showOpenDialog(mainWindow, {
-      title: 'Antigravity CLI ni qayerga o\'rnatish?', properties: ['openDirectory', 'createDirectory'],
+      title: `${name} ni qayerga o'rnatish?`, properties: ['openDirectory', 'createDirectory'],
     });
     if (pick.canceled || !pick.filePaths.length) return { ok: false, error: "O'rnatish papkasi tanlanmadi. O'rnatish bekor qilindi." };
     installDir = pick.filePaths[0];
   } catch (e) { return { ok: false, error: e.message }; }
+  const afterInstall = async (status) => {
+    if (status !== 'done') return;
+    const A = botLib('antigravity.js');
+    const vars = readEnvVars();
+    let bin = '';
+    // winget/native installer process tugagach fayl va PATH bir oz kechikishi mumkin.
+    for (let attempt = 0; attempt < 20 && !bin; attempt++) {
+      if (attempt) await waitFor(500);
+      const exe = kind === 'claude' ? 'claude.exe' : 'agy.exe';
+      const selected = [path.join(installDir, exe), path.join(installDir, 'bin', exe)]
+        .find((candidate) => fs.existsSync(candidate) && !A.isPythonShim(candidate));
+      bin = selected || (kind === 'claude'
+        ? A.findClaude(vars)
+        : A.findAgyBin({ AGY_BIN: '', AGY_DIR: installDir || vars.AGY_DIR || '' }) || engineBin(kind, vars));
+    }
+    const updates = {};
+    if (bin) {
+      updates[kind === 'claude' ? 'CLAUDE_BIN' : 'AGY_BIN'] = bin;
+      updates[kind === 'claude' ? 'CLAUDE_DIR' : 'AGY_DIR'] = path.dirname(bin);
+    } else {
+      appendLog('error', `${name}: o'rnatish tugadi, ammo executable topilmadi`);
+    }
+    if (Object.keys(updates).length) {
+      const saved = writeEnvUpdates(updates);
+      if (!saved.ok) appendLog('error', `Engine yo'lini saqlashda xato: ${saved.error}`);
+    }
+    if (thenLogin) {
+      if (bin) {
+        const loginResult = startEngineLogin(kind, bin);
+        if (!loginResult.ok) sendSetupOperation(`login:${kind}`, `${name} kirishi`, 'failed', loginResult.error);
+      } else sendSetupOperation(`login:${kind}`, `${name} kirishi`, 'failed', "O'rnatish tugadi, ammo dastur topilmadi. Holatni qayta tekshiring.");
+    }
+  };
+  if (kind === 'claude') {
+    return runSetupProcess({
+      id: 'install:claude', label: `${name} o'rnatish`, command: 'winget.exe',
+      args: ['install', '--id', 'Anthropic.ClaudeCode', '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity', '--location', installDir],
+      onDone: afterInstall,
+    });
+  }
+  // Antigravity rasmiy skripti --dir argumentini qo'llab-quvvatlaydi.
   const scriptPath = path.join(app.getPath('temp'), `makhsudov-agy-${process.pid}-${Date.now()}.ps1`);
   const quote = (v) => String(v).replace(/'/g, "''");
   const script = `$ErrorActionPreference = 'Stop'; try { Invoke-WebRequest -Uri 'https://antigravity.google/cli/install.ps1' -OutFile '${quote(scriptPath)}'; & '${quote(scriptPath)}' --dir '${quote(installDir)}'; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Remove-Item -LiteralPath '${quote(scriptPath)}' -Force -ErrorAction SilentlyContinue }`;
   return runSetupProcess({
-    id: 'install:agy',
-    label: `${name} o'rnatish`,
-    command: 'powershell.exe',
+    id: 'install:agy', label: `${name} o'rnatish`, command: 'powershell.exe',
     args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
+    onDone: afterInstall,
   });
+}
+
+ipcMain.handle('engine:install', async (event, kind) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  return installEngine(kind);
 });
 
-/** Kirish browser orqali: Claude auth login yoki Antigravity login. Ayricha terminal ochilmaydi. */
-ipcMain.handle('engine:login', (event, kind) => {
+/** Kirish: dastur o'rnatilmagan bo'lsa, avval o'rnatib so'ngra browser autentifikatsiyasiga o'tadi. */
+ipcMain.handle('engine:login', async (event, kind) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (!['claude', 'agy'].includes(kind)) return { ok: false, error: 'Noma\'lum dastur' };
   try {
-    const A = botLib('antigravity.js');
-    const bin = kind === 'claude' ? A.findClaude() : kind === 'agy' ? A.findAgyBin({ AGY_BIN: readEnvVars().AGY_BIN || '' }) : '';
-    if (!bin) return { ok: false, error: "Avval o'rnatish kerak" };
-    const loginArgs = kind === 'claude' ? ['auth', 'login'] : ['login'];
-    const needsShell = /\.(cmd|ps1)$/i.test(bin);
-    const command = needsShell ? 'powershell.exe' : bin;
-    const args = needsShell
-      ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', `& '${bin.replace(/'/g, "''")}' ${loginArgs.join(' ')}`]
-      : loginArgs;
-    return runSetupProcess({
-      id: `login:${kind}`,
-      label: `${kind === 'claude' ? 'Claude Code' : 'Google Antigravity'} kirishi`,
-      command,
-      args,
-      cwd: os.homedir(),
-    });
+    if (engineBin(kind)) return startEngineLogin(kind);
+    return await installEngine(kind, { thenLogin: true });
   } catch (e) { return { ok: false, error: e.message }; }
 });
 

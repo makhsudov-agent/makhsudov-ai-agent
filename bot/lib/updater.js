@@ -9,6 +9,7 @@ const crypto = require('crypto');
 
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+const DEFAULT_MANIFEST_URL = 'https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json';
 
 function str(v, n = 300) {
   return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').slice(0, n);
@@ -90,7 +91,7 @@ function cleanManifest(raw, currentVersion) {
 }
 
 /** Cloud /api/update/manifest yoki to'g'ridan-to'g'ri HTTPS manifest manzili. */
-async function fetchManifest({ baseUrl = '', manifestUrl = '', currentVersion = '', fetchImpl = fetch, timeoutMs = 10000 } = {}) {
+async function fetchManifest({ baseUrl = '', manifestUrl = '', currentVersion = '', fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
   const base = str(baseUrl, 2000).replace(/\/+$/, '');
   const url = str(manifestUrl, 2000).trim() || (base ? `${base}/api/update/manifest` : '');
   if (!httpsUrl(url)) throw new Error('Update manifest manzili HTTPS bo‘lmaydi yoki sozlanmagan');
@@ -117,4 +118,19 @@ async function verifyFileSha256(file, expected) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-module.exports = { MAX_MANIFEST_BYTES, SHA256_RE, str, parseVersion, compareVersions, isNewerVersion, httpsUrl, cleanManifest, fetchManifest, verifyFileSha256 };
+/** Manifest manba ketma-ketligi: birinchi muvaffaqiyatli remote manifest qaytadi. */
+async function fetchManifestWithFallback({ candidates = [], currentVersion = '', fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
+  const seen = new Set();
+  let lastError = '';
+  for (const candidate of candidates) {
+    const options = { ...(typeof candidate === 'string' ? { manifestUrl: candidate } : candidate), currentVersion, fetchImpl, timeoutMs };
+    const key = JSON.stringify([options.manifestUrl || '', options.baseUrl || '']);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try { return await fetchManifest(options); }
+    catch (e) { lastError = e.message; }
+  }
+  throw new Error(lastError || 'Update manifesti sozlanmagan');
+}
+
+module.exports = { MAX_MANIFEST_BYTES, SHA256_RE, DEFAULT_MANIFEST_URL, str, parseVersion, compareVersions, isNewerVersion, httpsUrl, cleanManifest, fetchManifest, fetchManifestWithFallback, verifyFileSha256 };

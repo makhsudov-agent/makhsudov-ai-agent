@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
-const { spawn, execFile, execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { AGENTS, ORDER, getResolvedAgents } = require('./agents');
 const { ownerName, ownerTitle, getSettings } = require('./settings');
 const { readJson, writeJsonAtomic } = require('./store');
@@ -411,7 +411,7 @@ class Jobs extends EventEmitter {
 
       let child;
       try {
-        child = spawn(cfg.CLAUDE_BIN, args, { cwd: cfg.ROOT, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        child = agy.spawnEngine(cfg.CLAUDE_BIN, args, { cwd: cfg.ROOT, env, stdio: ['pipe', 'pipe', 'pipe'] });
       } catch (e) {
         this._finish(job, { result: null, code: null, stderr: '', spawnError: e, resumeId }).then(resolve);
         return;
@@ -513,7 +513,7 @@ class Jobs extends EventEmitter {
     this._line(job, 'kibriddin', '🛰 Antigravity (Google) dvigatelida ishlamoqda');
     let child;
     try {
-      child = spawn(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = agy.spawnEngine(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       this._finish(job, { result: null, code: null, stderr: '', spawnError: e, resumeId: null }).then(resolve);
       return;

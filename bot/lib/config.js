@@ -255,20 +255,13 @@ cfg.ensureCallSecret = function ensureCallSecret() {
 
 
 /**
- * Windows'da spawn('claude') faqat claude.exe ni qidiradi, npm esa PATH'ga claude.cmd qo'yadi:
- * natijada har bir ish 0 soniyada ENOENT bilan yiqilardi. Shuning uchun haqiqiy claude.exe ni topamiz.
+ * Windows'da native exe, npm/cmd shim va WinGet Links yo'llarini bir xil qidiramiz.
+ * Desktop va bot spawnEngine orqali bir xil qoidalar bilan ishlaydi.
  */
 function findClaudeBin() {
   if (process.platform !== 'win32') return 'claude';
-  const pathMod = require('path');
-  const appData = process.env.APPDATA || pathMod.join(require('os').homedir(), 'AppData', 'Roaming');
-  const candidates = [
-    pathMod.join(appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'),
-    pathMod.join(require('os').homedir(), '.local', 'bin', 'claude.exe'),
-    pathMod.join(process.env.LOCALAPPDATA || '', 'Programs', 'claude', 'claude.exe'),
-  ];
-  for (const c of candidates) { try { if (require('fs').statSync(c).isFile()) return c; } catch {} }
-  return 'claude';
+  // Desktop va bot bir xil qidiruv va spawn qoidalariga ega bo'lsin.
+  return require('./antigravity').findClaude() || 'claude';
 }
 
 module.exports = cfg;
