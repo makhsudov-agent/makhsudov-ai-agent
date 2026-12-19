@@ -50,6 +50,7 @@ jobs:
           node deploy/setup-tools-test.js
           node deploy/finalize-release-test.js
           node app/runtime-config.test.js
+          node app/dialer.test.js
 
       - name: setup.exe yig'ish
         run: npx electron-builder --win nsis --x64 --publish never

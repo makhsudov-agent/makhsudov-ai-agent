@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   // Shell & Dialogs
   openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  openDialer: (number) => ipcRenderer.invoke('shell:openDialer', number),
   chooseFolder: (title) => ipcRenderer.invoke('dialog:chooseFolder', title),
   chooseFile: (opts) => ipcRenderer.invoke('dialog:chooseFile', opts),
 

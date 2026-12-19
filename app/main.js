@@ -20,6 +20,7 @@ const os = require('os');
 const { panelRequest } = require('./panel-proxy');
 const setupTools = require('./setup-tools');
 const { mergeMissingEnv, migrateSession } = require('./runtime-config');
+const { normalizeDialerTarget } = require('./dialer');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BOT_DIR = (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')))
@@ -876,6 +877,18 @@ ipcMain.handle('shell:openExternal', async (_, url) => {
       return { ok: true };
     }
     return { ok: false, error: 'Xavfsizlik: faqat http va https havolalari ruxsat etilgan' };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('shell:openDialer', async (event, value) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const target = normalizeDialerTarget(value);
+  if (!target) return { ok: false, error: 'Telefon raqami noto\'g\'ri. Misol: +998901234567' };
+  try {
+    await shell.openExternal(target);
+    return { ok: true, target };
   } catch (e) {
     return { ok: false, error: e.message };
   }

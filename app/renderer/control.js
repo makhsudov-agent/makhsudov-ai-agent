@@ -803,6 +803,17 @@ function initSettingsController() {
     const r = await apiCall('/api/call-trigger', 'POST', {});
     if (!r || r.ok === false) showToast(`Qo'ng'iroq qilinmadi: ${r?.error || 'javob yo\'q'}`, 'error');
   });
+  $('#phoneDialerNumber')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); $('#btnOpenPhoneDialer')?.click(); }
+  });
+  on('btnOpenPhoneDialer', async () => {
+    const number = $('#phoneDialerNumber')?.value.trim();
+    if (!number) return showToast('Telefon raqamini kiriting.', 'warn');
+    if (!desktopAPI?.openDialer) return showToast('Dialer funksiyasi yangi versiyada mavjud.', 'warn');
+    const r = await desktopAPI.openDialer(number);
+    if (!r?.ok) return showToast(`Dialer ochilmadi: ${r?.error || 'noma\'lum xato'}`, 'error');
+    showToast('Windows dialer raqam bilan ochildi. Qo\'ng\'iroqni u yerdan tasdiqlang.', 'success');
+  });
   on('btnTestSidecarPing', ping);
   on('btnLaunchSidecar', async () => {
     const status = await apiCall('/api/call-status');

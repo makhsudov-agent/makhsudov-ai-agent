@@ -460,6 +460,22 @@
             </div>
           </div>
 
+          <!-- Telefon raqami orqali bepul Windows dialer -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">☎️ Telefon raqami orqali qo'ng'iroq</div>
+              <span class="top-chip">Bepul · Windows dialer</span>
+            </div>
+            <p style="font-size:13px;color:var(--ink-secondary);line-height:1.5;margin-bottom:12px">
+              Raqamni kiriting va tugmani bosing. Windows'ning standart telefon ilovasi raqam bilan ochiladi; qo'ng'iroq sizning telefon ilovangiz/SIM karta orqali amalga oshiriladi.
+            </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <input class="cc-input wide" id="phoneDialerNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998901234567" aria-label="Telefon raqami" style="min-width:240px;flex:1">
+              <button class="btn small gold" id="btnOpenPhoneDialer">📞 Dialer'da ochish</button>
+            </div>
+            <small style="display:block;margin-top:8px;color:var(--ink-muted)">Faqat raqam, + yoki 00 kodiga ruxsat etiladi. Qo'ng'iroqni dialer oynasida tasdiqlang.</small>
+          </div>
+
           <!-- Telegram Telephony Sidecar Status -->
           <div class="card">
             <div class="card-header">
