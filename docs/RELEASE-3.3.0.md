@@ -36,13 +36,13 @@
   SHA-256: `85b4de19b57cde6a702be69408ec6a147e0f75d0b45cf501e947b9d2a03d07dc`
 - `dist/upgrade-3.3.0/Makhsudov-AI-Agent-3.3.0.zip` — **116 012 059 byte**
 - `dist/makhsudov-ai-agent-manba-3.3.0.zip` — **273 faylli manba source ZIP**
-- `update-manifest.json` — EXE hash/hajmi to‘ldirilgan; `downloadUrl` va `releasesUrl` GitHub repo yaratilgandan keyin to'ldiriladi.
+- `update-manifest.json` — EXE hash/hajmi va public GitHub release URLs to‘ldirilgan.
 
 ## Tashqi bosqichlar
 
-1. GitHub/new sahifasida yangi repo yaratish va uni lokal repo bilan bog‘lash.
-2. **Bajarildi:** Cloudflare worker 3.3.0 assetlari bilan yangilandi; `/health`, `/api/update/manifest` va Mini App live tekshirildi. Version ID: `4c2056ef-37e7-4118-92e1-50d8c7ff3f33`.
-3. Oracle Always Free VPS’da `deploy/server-setup.sh` orqali bot/systemd/Caddy o‘rnatish; kompyuter o‘chiq paytda ham bot ishlashi uchun.
-4. GitHub release yaratib `downloadUrl` / `releasesUrl` ni manifestga qo‘yish va bulutni qayta deploy qilish.
+1. **Bajarildi:** GitHub repo — https://github.com/makhsudov-agent/makhsudov-ai-agent ; release — https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.0 .
+2. **Bajarildi:** Cloudflare worker 3.3.0 assetlari bilan dastlabki deploy; `/health`, `/api/update/manifest` va Mini App live tekshirildi. Yangilangan public manifest keying deploy’da qo‘llaniladi.
+3. Oracle Always Free VPS’da `deploy/server-setup.sh` orqali bot/systemd/Caddy o‘rnatish; kompyuter o‘chiq paytda ham bot ishlashi uchun hali user akkaunti/VPS kerak.
+4. Cloudflare’ga yangi public manifestni qayta deploy qilish.
 
-Hech qanday GitHub repo, Oracle akkaunti yoki VPS hali yaratilgani haqida da’vo qilinmaydi. Tokenlar chatga yuborilmaydi.
+GitHub repo va release yaratildi; Oracle akkaunti/VPS hali yaratilmagan. Tokenlar chatga yuborilmaydi.
