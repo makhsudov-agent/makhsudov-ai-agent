@@ -38,10 +38,13 @@ jobs:
         run: |
           node bot/test/updater-test.js
           node bot/test/engine-spawn-test.js
+          node bot/test/engines-test.js
+          node bot/test/additional-jobs-test.js
+          node deploy/setup-tools-test.js
           node deploy/finalize-release-test.js
 
       - name: setup.exe yig'ish
-        run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
+        run: npx electron-builder --win nsis --x64 --publish never
 
       - name: Update manifest hashi va hajmini yozish
         run: node deploy/finalize-release.js

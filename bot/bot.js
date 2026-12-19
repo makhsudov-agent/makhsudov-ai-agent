@@ -1292,8 +1292,11 @@ async function modelText() {
   const s = gateway.status();
   const names = { auto: 'avto: Claude, limit tugasa yoki kirilmagan bo\'lsa zaxira', claude: 'faqat Claude', antigravity: 'Google Antigravity (tekin)', gateway: 'doim zaxira model' };
   const A = require('./lib/antigravity');
+  const extraEngines = require('./lib/engines').detectEngines(cfg);
+  for (const d of extraEngines) names[d.id] = d.name;
   const lines = [`🤖 AI rejimi: ${names[s.engine] || s.engine}`];
   lines.push(`🧠 Claude Code: ${A.claudeReady(cfg) ? 'kirilgan' : 'kirilmagan (obuna yoki kalit kerak)'} · 🛰 Antigravity: ${A.findAgyBin(cfg) ? 'o\'rnatilgan' : 'o\'rnatilmagan'}`);
+  if (extraEngines.length) lines.push(`🤖 Qo'shimcha AI CLI: ${extraEngines.map((d) => `${d.name} (${d.ready ? 'tayyor' : 'kirish kerak'})`).join(' · ')}`);
   if (!s.enabled) lines.push('🔀 Zaxira agent: sozlanmagan (SOZLASH-AI.bat: OmniRoute yoki OpenRouter/GLM/DeepSeek kaliti)');
   else {
     lines.push(`🔀 Zaxira agentlar (ketma-ket): ${s.backends.map((b) => `${b.name} · ${b.model}`).join(' → ')}`);
@@ -1350,19 +1353,26 @@ function voiceCard() {
 }
 
 /** 🤖 AI dvigateli: holat + har bir dvigatel uchun tugma (joriysi • bilan). */
-const ENGINES = [['auto', '🤖 Avto'], ['claude', '🧠 Claude'], ['antigravity', '🛰 Antigravity'], ['zaxira', '🔀 Zaxira'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['groq', 'Groq'], ['gemini', 'Gemini'], ['openai', 'OpenAI']];
+const BASE_ENGINES = [['auto', '🤖 Avto'], ['claude', '🧠 Claude'], ['antigravity', '🛰 Antigravity'], ['zaxira', '🔀 Zaxira'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['groq', 'Groq'], ['gemini', 'Gemini'], ['openai', 'OpenAI']];
+function engineChoices() {
+  const extra = require('./lib/engines').detectEngines(cfg).map((d) => [d.id, `🤖 ${d.name}`]);
+  return [...BASE_ENGINES, ...extra];
+}
 function applyEngine(a) {
-  if (!ENGINES.some(([k]) => k === a)) return 'Bunday dvigatel yo\'q.';
+  const choices = engineChoices();
+  if (!choices.some(([k]) => k === a)) return 'Bunday dvigatel yo\'q yoki o\'rnatilmagan.';
   if (a === 'antigravity' && !require('./lib/antigravity').findAgyBin(cfg)) return '🛰 Antigravity o\'rnatilmagan. Dasturda: Sozlamalar → Sozlash ustasi → AI dvigateli → «Antigravity o\'rnatish».';
+  const extraDef = require('./lib/engines').getEngine(a, cfg);
+  if (extraDef && !require('./lib/engines').findEngineBin(extraDef, cfg)) return `${extraDef.name} o\'rnatilmagan yoki yo\'li sozlanmagan.`;
   if (a === 'zaxira' && !gateway.enabled()) return '🔀 Zaxira agent sozlanmagan. SOZLASH-AI.bat ni ishga tushiring (OmniRoute kaliti va modeli, yoki OpenRouter/GLM/DeepSeek kaliti).';
   gateway.setEngine(a === 'zaxira' ? 'gateway' : a);
-  if (['auto', 'claude', 'antigravity'].includes(a)) gateway.clearLimit();
+  if (['auto', 'claude', 'antigravity', ...require('./lib/engines').listEngineIds(cfg)].includes(a)) gateway.clearLimit();
   audit.add('settings', `AI dvigateli: ${a} (Telegram)`);
   return '';
 }
 async function engineCard() {
   const cur = gateway.engine();
-  const b = ENGINES.map(([k, l]) => btn(((k === 'zaxira' ? cur === 'gateway' : cur === k) ? '• ' : '') + l, `eng:${k}`));
+  const b = engineChoices().map(([k, l]) => btn(((k === 'zaxira' ? cur === 'gateway' : cur === k) ? '• ' : '') + l, `eng:${k}`));
   const rows = [];
   for (let i = 0; i < b.length; i += 2) rows.push(b.slice(i, i + 2));
   return { text: `${await modelText()}\n\nQaysi dvigatel ishlasin?`, markup: kb(rows) };
@@ -2632,7 +2642,10 @@ async function cloudExec(c) {
     }
     case 'engine': {
       const e = String(p.engine || '');
-      if (!['auto', 'claude', 'antigravity', 'gateway'].includes(e)) return { ok: false, result: 'Noma\'lum dvigatel' };
+      const cliIds = require('./lib/engines').listEngineIds(cfg);
+      if (!['auto', 'claude', 'antigravity', 'gateway', ...cliIds].includes(e)) return { ok: false, result: 'Noma\'lum dvigatel' };
+      const def = require('./lib/engines').getEngine(e, cfg);
+      if (def && !require('./lib/engines').findEngineBin(def, cfg)) return { ok: false, result: `${def.name} o'rnatilmagan` };
       panelActions.setEngine(e);
       return { ok: true, result: `AI dvigateli: ${e}` };
     }

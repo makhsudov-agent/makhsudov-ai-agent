@@ -18,6 +18,7 @@ const { fileURLToPath } = require('url');
 const { spawn, execFile } = require('child_process');
 const os = require('os');
 const { panelRequest } = require('./panel-proxy');
+const setupTools = require('./setup-tools');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BOT_DIR = (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')))
@@ -174,7 +175,7 @@ function sendSetupOperation(id, label, status, error = '') {
  * Sozlash buyrug'i alohida terminal ochmasdan ishlaydi. stdout/stderr ichidagi terminalga
  * uzatiladi; rendererga faqat holat yuboriladi (o'rnatuvchi natijasining xom chiqishi sir bo'lishi mumkin).
  */
-function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null, onDone = null, onOutput = null, spawnProcess = null }) {
+function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null, onDone = null, onOutput = null, spawnProcess = null, verify = null }) {
   if (setupProcesses.has(id)) return { ok: false, error: `${label}: jarayon allaqachon ishlamoqda` };
   let child;
   try {
@@ -195,16 +196,29 @@ function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = 
   const finish = (status, error = '') => {
     if (finished) return;
     finished = true;
-    setupProcesses.delete(id);
-    sendSetupOperation(id, label, status, error);
-    if (status === 'done') appendLog('success', `${label}: muvaffaqiyatli tugadi`);
-    else appendLog('error', `${label}: ${error || 'jarayon kutilmaganda tugadi'}`);
-    if (typeof onDone === 'function') {
-      try {
-        const result = onDone(status, error);
-        if (result && typeof result.catch === 'function') result.catch((e) => appendLog('error', `${label}: callback xatosi: ${e.message}`));
-      } catch (e) { appendLog('error', `${label}: callback xatosi: ${e.message}`); }
+    const complete = (finalStatus, finalError = '') => {
+      setupProcesses.delete(id);
+      sendSetupOperation(id, label, finalStatus, finalError);
+      if (finalStatus === 'done') appendLog('success', `${label}: muvaffaqiyatli tugadi`);
+      else appendLog('error', `${label}: ${finalError || 'jarayon kutilmaganda tugadi'}`);
+      if (typeof onDone === 'function') {
+        try {
+          const result = onDone(finalStatus, finalError);
+          if (result && typeof result.catch === 'function') result.catch((e) => appendLog('error', `${label}: callback xatosi: ${e.message}`));
+        } catch (e) { appendLog('error', `${label}: callback xatosi: ${e.message}`); }
+      }
+    };
+    if (status === 'done' && typeof verify === 'function') {
+      Promise.resolve()
+        .then(() => verify())
+        .then((result) => {
+          const ok = result === true || !!(result && result.ok === true);
+          complete(ok ? 'done' : 'failed', ok ? '' : (result && result.error) || 'verification after installation failed');
+        })
+        .catch((e) => complete('failed', e.message));
+      return;
     }
+    complete(status, error);
   };
   const collect = (chunk) => {
     const text = chunk.toString('utf8');
@@ -220,7 +234,6 @@ function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = 
     if (code === 0) finish('done');
     else finish('failed', `jarayon kodi ${code ?? "noma'lum"}${signal ? `, signal ${signal}` : ''}. Ichki terminal loglarini ko'ring`);
   });
-  child.unref();
   sendSetupOperation(id, label, 'started');
   appendLog('system', `${label}: fon rejimida boshlandi (ayri terminal yo'q)`);
   return { ok: true, operation: id, message: `${label} fon rejimida boshlandi` };
@@ -1468,12 +1481,15 @@ const SETUP_ENV_KEYS = new Set([...SETUP_SECRET_KEYS, 'OWNER_ID', 'OWNER_NAME', 
 
 function engineStatus() {
   const A = botLib('antigravity.js');
+  const cliEngines = botLib('engines.js');
   const vars = readEnvVars();
   const claudePath = A.findClaude(vars);
   const agyPath = A.findAgyBin(vars);
+  const additional = cliEngines.detectEngines(vars).map((d) => ({ id: d.id, name: d.name, installed: true, ready: d.ready, path: d.path }));
   return {
     claude: { installed: !!claudePath, ready: !!claudePath && A.claudeReady(vars), path: claudePath },
     agy: { installed: !!agyPath, ready: !!agyPath && A.agyReady(vars), path: agyPath },
+    additional,
     backup: { openrouter: !!vars.OPENROUTER_API_KEY, zai: !!vars.ZAI_API_KEY },
     engine: vars.AI_ENGINE || 'auto',
     platform: process.platform,
@@ -1484,15 +1500,21 @@ function engineStatus() {
 async function engineStatusDeep() {
   const base = engineStatus();
   const A = botLib('antigravity.js');
+  const cliEngines = botLib('engines.js');
   const vars = readEnvVars();
-  const [claudeReady, agyReady] = await Promise.all([
+  const [claudeReady, agyReady, additional] = await Promise.all([
     base.claude.installed ? A.checkClaudeReady(vars) : false,
     base.agy.installed ? A.checkAgyReady(vars) : false,
+    Promise.all(base.additional.map(async (d) => {
+      const def = cliEngines.getEngine(d.id, vars);
+      return { ...d, ready: def ? await cliEngines.checkEngineReady(def, vars) : d.ready };
+    })),
   ]);
   return {
     ...base,
     claude: { ...base.claude, ready: claudeReady },
     agy: { ...base.agy, ready: agyReady },
+    additional,
   };
 }
 
@@ -1594,16 +1616,18 @@ async function installEngine(kind, { thenLogin = false } = {}) {
     }
   };
   if (kind === 'claude') {
+    const winget = setupTools.wingetPath();
+    if (!winget) return { ok: false, error: "WinGet topilmadi. Windows Update orqali WinGet'ni yangilang." };
     return runSetupProcess({
-      id: 'install:claude', label: `${name} o'rnatish`, command: 'winget.exe',
-      args: ['install', '--id', 'Anthropic.ClaudeCode', '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity', '--location', installDir],
+      id: 'install:claude', label: `${name} o'rnatish`, command: winget,
+      args: setupTools.wingetInstallArgs('Anthropic.ClaudeCode', { location: installDir }),
       onDone: afterInstall,
     });
   }
   // Antigravity rasmiy skripti --dir argumentini qo'llab-quvvatlaydi.
   const scriptPath = path.join(app.getPath('temp'), `makhsudov-agy-${process.pid}-${Date.now()}.ps1`);
   const quote = (v) => String(v).replace(/'/g, "''");
-  const script = `$ErrorActionPreference = 'Stop'; try { Invoke-WebRequest -Uri 'https://antigravity.google/cli/install.ps1' -OutFile '${quote(scriptPath)}'; & '${quote(scriptPath)}' --dir '${quote(installDir)}'; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Remove-Item -LiteralPath '${quote(scriptPath)}' -Force -ErrorAction SilentlyContinue }`;
+  const script = `$ErrorActionPreference = 'Stop'; $code = 1; try { Invoke-WebRequest -Uri 'https://antigravity.google/cli/install.ps1' -OutFile '${quote(scriptPath)}'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '${quote(scriptPath)}' --dir '${quote(installDir)}' --skip-path --skip-aliases; if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE } } catch { [Console]::Error.WriteLine($_.Exception.Message) } finally { Remove-Item -LiteralPath '${quote(scriptPath)}' -Force -ErrorAction SilentlyContinue }; exit $code`;
   return runSetupProcess({
     id: 'install:agy', label: `${name} o'rnatish`, command: 'powershell.exe',
     args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
@@ -1626,38 +1650,30 @@ ipcMain.handle('engine:login', async (event, kind) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-/** Agentlarga kerak vositalar: bor-yo'qligi va winget bilan fon rejimida o'rnatish. */
-const TOOLS = {
-  git: { name: 'Git', bin: 'git', args: ['--version'], winget: 'Git.Git' },
-  python: { name: 'Python 3.12', bin: 'python', args: ['--version'], winget: 'Python.Python.3.12' },
-  ffmpeg: { name: 'FFmpeg', bin: 'ffmpeg', args: ['-version'], winget: 'Gyan.FFmpeg' },
-};
-function toolOk(t) {
-  try {
-    const r = require('child_process').spawnSync(t.bin, t.args, { encoding: 'utf8', timeout: 8000, windowsHide: true });
-    const out = `${r.stdout || ''}${r.stderr || ''}`;
-    // Windows do'koni «python» yorlig'i o'rnatilmagan Python'ni ochishni taklif qiladi: uni hisoblamaymiz
-    return r.status === 0 && !/Microsoft Store|was not found/i.test(out);
-  } catch { return false; }
-}
+/** Agentlarga kerak vositalar: bor-yo'qligi va Winget bilan fon rejimida o'rnatish. */
+const TOOLS = setupTools.TOOL_DEFS;
 ipcMain.handle('tools:status', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
-  try {
-    const out = { ok: true };
-    for (const [id, t] of Object.entries(TOOLS)) out[id] = { ok: toolOk(t), name: t.name };
-    return out;
-  } catch (e) { return { ok: false, error: e.message }; }
+  try { return setupTools.toolStatus(TOOLS); }
+  catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('tools:install', (event, id) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
-  const t = TOOLS[id];
-  if (!t) return { ok: false, error: 'Noma\'lum vosita' };
+  const def = TOOLS[id];
+  if (!def) return { ok: false, error: 'Noma\'lum vosita' };
   if (process.platform !== 'win32') return { ok: false, error: 'Faqat Windows uchun' };
+  const winget = setupTools.wingetPath();
+  if (!winget) return { ok: false, error: "WinGet topilmadi. Windows Update orqali WinGet'ni yangilang." };
   return runSetupProcess({
     id: `tool:${id}`,
-    label: `${t.name} o'rnatish`,
-    command: 'winget.exe',
-    args: ['install', '--id', t.winget, '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'],
+    label: `${def.name} o'rnatish`,
+    command: winget,
+    args: setupTools.wingetInstallArgs(def.winget),
+    verify: async () => {
+      setupTools.refreshWindowsPath();
+      const r = await setupTools.waitForTool(def, { timeoutMs: 45000 });
+      return r.ok ? { ok: true } : { ok: false, error: `${def.name}: verification after installation failed. See the internal terminal log.` };
+    },
   });
 });
 

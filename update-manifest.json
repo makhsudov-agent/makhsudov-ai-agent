@@ -1,20 +1,20 @@
 {
-  "latestVersion": "3.3.1",
-  "currentVersion": "3.3.1",
-  "releaseName": "Makhsudov AI Agent 3.3.1",
+  "latestVersion": "3.3.2",
+  "currentVersion": "3.3.2",
+  "releaseName": "Makhsudov AI Agent 3.3.2",
   "releaseDate": "2026-12-19",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.1/Makhsudov-AI-Agent-Setup-3.3.1.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.1",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.2/Makhsudov-AI-Agent-Setup-3.3.2.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.2",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
   "assetSize": "110.7 MB",
-  "assetBytes": 116046816,
-  "sha256": "87f7527705eb1c4f98a9c0a41eb6b153a1951fd196b52f5f427b7a3ed7b72146",
+  "assetBytes": 116054595,
+  "sha256": "bef9c0d38fa28cd3969d7652863d5f8cd36b2e59bef6f5c3a097286b10f48fab",
   "urgent": false,
   "changelog": [
-    "Claude Code va Google Antigravity o'rnatish, kirish va holat tekshiruvi tuzatildi.",
-    "Windows native EXE, npm shim va WinGet Links yo'llari qo'llab-quvvatlanadi.",
-    "Ilova ichidan update yuklab olish, SHA-256 tekshiruvi va silent in-place o'rnatish qo'shildi.",
-    "GitHub latest release va Cloudflare fallback manifestlari yangilanadi."
+    "Setup'dagi Node.js, Git, Python va FFmpeg o_install tugmalari Winget hamda PATH tekshiruvi bilan tuzatildi.",
+    "Claude/Antigravity'dan tashqari Codex, Gemini CLI, Qwen Code, OpenCode, Aider va custom AI CLI engine'lari avtomatik aniqlanadi.",
+    "Second Brain Obsidian vault'i tiklandi va eski profil xotira imported qilindi.",
+    "Windows release build'i va CI test infratuzilmasi tuzatildi."
   ]
 }

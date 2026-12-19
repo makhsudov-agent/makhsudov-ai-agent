@@ -14,6 +14,7 @@ const { maskSecrets } = require('./security');
 const { buildClaudeArgs } = require('./modes');
 const { latestProject } = require('./projects');
 const agy = require('./antigravity');
+const cliEngines = require('./engines');
 const { LIMIT_RE } = require('./gateway');
 
 // Claude Code'ga kirilmagan yoki obuna yo'q (tekin tarif): ish boshqa dvigatelga o'tadi
@@ -394,11 +395,14 @@ class Jobs extends EventEmitter {
 
       // Google Antigravity (tekin): tanlangan bo'lsa yoki Claude'ga kirilmagan bo'lsa
       if (this._useAgy(job)) { job.viaAgy = true; this._runAgy(job, mode, limitMs, resolve); return; }
+      // Claude/Antigravity'dan tashqari lokal AI CLI engine'lari: generic adapter
+      const additional = this._pickAdditionalEngine(job);
+      if (additional) { job.viaAdditional = additional.id; this._runAdditional(additional, job, mode, limitMs, resolve); return; }
 
       const vaultDir = this.memory && this.memory.enabled() ? this.memory.vault : '';
       // Claude limiti tugagan bo'lsa (yoki /model zaxira): shu jarayon OmniRoute orqali boshqa modelda ishlaydi
       const viaGw = !!this.gateway && (job.viaGateway || this.gateway.shouldUse() || (this._engine() === 'auto' && this.gateway.enabled() && !agy.claudeReady(cfg)));
-      if (viaGw) { job.viaGateway = true; job.gwIdx = job.gwIdx || 0; this.emit('gateway', job); }
+      if (viaGw) { job.viaGateway = true; job.viaAdditional = false; job.gwIdx = job.gwIdx || 0; this.emit('gateway', job); }
       const gwModel = viaGw ? this.gateway.model(job.gwIdx) : '';
       const runCfg = viaGw ? { ...cfg, MODEL: gwModel, CHAT_MODEL: gwModel } : cfg;
       let mcpConfig = '';
@@ -497,6 +501,64 @@ class Jobs extends EventEmitter {
     return eng === 'antigravity' || !agy.claudeReady(this.cfg);
   }
 
+  _pickAdditionalEngine(job) {
+    if (job.viaGateway || job.viaAgy) return null;
+    const eng = this._engine();
+    if (job.viaAdditional) {
+      const def = cliEngines.getEngine(job.viaAdditional, this.cfg);
+      return def && cliEngines.findEngineBin(def, this.cfg) ? def : null;
+    }
+    if (eng !== 'auto') {
+      const def = cliEngines.getEngine(eng, this.cfg);
+      return def && cliEngines.findEngineBin(def, this.cfg) ? def : null;
+    }
+    const list = cliEngines.detectEngines(this.cfg).filter((d) => d.ready !== false);
+    if (!list.length) return null;
+    return cliEngines.getEngine(list[0].id, this.cfg) || null;
+  }
+
+  _runAdditional(def, job, mode, limitMs, resolve) {
+    const { cfg } = this;
+    const bin = cliEngines.findEngineBin(def, cfg);
+    if (!bin) {
+      this._finish(job, { result: null, code: null, stderr: `${def.name} executable topilmadi`, spawnError: new Error('engine bin missing'), resumeId: null }).then(resolve);
+      return;
+    }
+    job.additionalFailed = job.additionalFailed || [];
+    if (!job.additionalFailed.includes(def.id)) job.additionalFailed.push(def.id);
+    let prompt = ''; let args = [];
+    try {
+      prompt = cliEngines.buildPrompt(def, { root: cfg.ROOT, job, base: buildPrompt(job, false, mode, this.guide) });
+      args = cliEngines.buildArgs(def, { cfg, job, mode, prompt });
+    } catch (e) {
+      this._finish(job, { result: null, code: null, stderr: e.message, spawnError: e, resumeId: null }).then(resolve);
+      return;
+    }
+    job.agents.kibriddin.task = `${def.name} dvigatelida ishlamoqda`;
+    this._line(job, 'kibriddin', `🤖 ${def.name} dvigatelida ishlamoqda`);
+    let child;
+    try {
+      child = agy.spawnEngine(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      this._finish(job, { result: null, code: null, stderr: '', spawnError: e, resumeId: null }).then(resolve);
+      return;
+    }
+    job.child = child;
+    let out = ''; let stderr = ''; let spawnError = null;
+    const heartbeat = setInterval(() => this.emit('heartbeat', job), cfg.HEARTBEAT_MS);
+    const killer = setTimeout(() => { job.timedOut = true; treeKill(child); }, limitMs);
+    child.on('error', (e) => { spawnError = e; });
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => { out += d; if (out.length > 4e6) out = out.slice(-2e6); });
+    child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-3000); });
+    child.on('close', (code) => {
+      clearInterval(heartbeat); clearTimeout(killer);
+      if (cfg.RAW_LOG) { try { fs.appendFileSync(cfg.RAW_LOG, out.slice(-20000) + '\n'); } catch { /* e'tiborsiz */ } }
+      const result = cliEngines.toResult(def, out, code);
+      this._finish(job, { result, code, stderr: stderr || (result ? '' : out.slice(-1500)), spawnError, resumeId: null }).then(resolve);
+    });
+  }
+
   _requeue(job) {
     job.rateLimited = false; job.status = 'queued'; job.endedAt = null;
     job.steps = []; job.denied = []; job.agents = initAgents(job.presentation);
@@ -553,6 +615,24 @@ class Jobs extends EventEmitter {
     const errText = String((result && result.is_error ? result.result : '') || stderr || '');
     const failed = !job.cancelled && !job.timedOut && (!result || result.is_error);
 
+    // Generic CLI engine yiqilsa: navbatdagi lokal engine, so'ng zaxira shlyuz.
+    if (job.viaAdditional && failed) {
+      const next = cliEngines.nextEngine(this.cfg, job.viaAdditional, job.additionalFailed || []);
+      if (next) {
+        job.viaAdditional = next.id;
+        this._requeue(job);
+        try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }
+        return;
+      }
+      if (!job.cancelled && !job.timedOut && !!gw && gw.enabled()
+        && (job.rateLimited || !result || gw.isLimitText(errText) || gw.isBackendError(errText) || LOGIN_RE.test(errText))) {
+        job.viaAdditional = false; job.viaGateway = true; job.gwIdx = 0;
+        this._requeue(job);
+        try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }
+        return;
+      }
+    }
+
     // Antigravity limiti, ulanishi yoki kirish xatosi: zaxira shlyuz sozlangan bo'lsa, ish o'sha orqali qayta boshlanadi
     if (job.viaAgy && failed && !!gw && gw.enabled() && (job.rateLimited || gw.isLimitText(errText) || gw.isBackendError(errText) || LOGIN_RE.test(errText))) {
       job.viaAgy = false; job.agyFailed = true; job.viaGateway = true; job.gwIdx = 0;
@@ -561,13 +641,19 @@ class Jobs extends EventEmitter {
       return;
     }
 
-    // Claude limiti tugadi yoki kirilmagan, zaxira shlyuz yo'q: Antigravity o'rnatilgan bo'lsa, ish o'sha yerda qayta boshlanadi
-    if (!job.viaAgy && !job.viaGateway && !job.agyFailed && failed && this._engine() !== 'claude' && !(gw && gw.canFailover())
-      && (job.rateLimited || LIMIT_RE.test(errText) || LOGIN_RE.test(errText)) && agy.findAgyBin(this.cfg)) {
-      job.viaAgy = true;
-      this._requeue(job);
-      try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }
-      return;
+    // Claude limiti tugadi yoki kirilmagan, zaxira shlyuz yo'q: Antigravity yoki boshqa lokal CLI engine'da qayta boshlanadi
+    if (!job.viaAgy && !job.viaAdditional && !job.viaGateway && !job.agyFailed && failed && this._engine() !== 'claude' && !(gw && gw.canFailover())
+      && (job.rateLimited || LIMIT_RE.test(errText) || LOGIN_RE.test(errText))) {
+      const agyBin = agy.findAgyBin(this.cfg);
+      const additional = cliEngines.detectEngines(this.cfg).filter((d) => d.ready !== false);
+      let switched = false;
+      if (agyBin) { job.viaAgy = true; switched = true; }
+      else if (additional.length) { job.viaAdditional = additional[0].id; job.additionalFailed = [additional[0].id]; switched = true; }
+      if (switched) {
+        this._requeue(job);
+        try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }
+        return;
+      }
     }
 
     // Zaxira backendning o'zi ishlamadi (limit, ulanish, kalit, model yo'q): keyingi backendga o'tamiz (OmniRoute -> OpenRouter -> GLM -> DeepSeek ...)
@@ -588,7 +674,7 @@ class Jobs extends EventEmitter {
       && (job.rateLimited || (result?.is_error && gw.isLimitText(result.result)) || (!result && gw.isLimitText(stderr)) || LOGIN_RE.test(errText));
     if (limitHit) {
       gw.markLimited(oneLine(result?.result || stderr, 140));
-      job.viaGateway = true; job.rateLimited = false; job.status = 'queued'; job.endedAt = null;
+      job.viaGateway = true; job.viaAdditional = false; job.rateLimited = false; job.status = 'queued'; job.endedAt = null;
       job.steps = []; job.denied = []; job.agents = initAgents(job.presentation);
       (job.kind === 'chat' ? this.chatQueue : this.queue).unshift(job);
       try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }

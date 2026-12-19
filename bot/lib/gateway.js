@@ -11,6 +11,8 @@
  * Rejimlar (state.data.engine): auto (standart: Claude, limit chiqsa zaxira) | claude (faqat Claude) | gateway (doim zaxira).
  */
 const { PROVIDERS } = require('./providers');
+const cliEngines = require('./engines');
+const CLI_ENGINE_IDS = ['claude', 'antigravity', ...cliEngines.listEngineIds()];
 
 const LIMIT_RE = /(hit your (usage )?limit|usage limit|limit reached|reached (your|the) (usage )?limit|rate[ _-]?limit|too many requests|\b429\b|overloaded|credit balance is too low|exceeded your (current )?quota|quota exceeded|out of (extra )?usage)/i;
 // zaxira backend o'zi ishlamayapti (ulanish, kalit, model yo'q): keyingi backendga o'tish uchun belgi
@@ -20,7 +22,7 @@ function createGateway({ cfg, state, log = console }) {
   const d = () => state.data;
 
   // antigravity: agentlar Google Antigravity CLI'da (jobs.js), shlyuz faqat u yiqilsa
-  const knownEngines = ['auto', 'claude', 'antigravity', 'gateway', 'omniroute', 'openrouter', 'openai', 'deepseek', 'groq', 'gemini'];
+  const knownEngines = [...new Set(['auto', 'gateway', ...CLI_ENGINE_IDS, 'omniroute', 'openrouter', 'openai', 'deepseek', 'groq', 'gemini'])];
   const engine = () => (knownEngines.includes(d().engine) ? d().engine : 'auto');
 
   /** Sozlangan zaxira agent-backendlar (tartib bo'yicha). */
@@ -35,7 +37,7 @@ function createGateway({ cfg, state, log = console }) {
       list.push({ id: p.id, name: p.name, url: p.agent.base, token: cfg[p.keyEnv], model: m, small: m });
     }
     const currentEng = engine();
-    if (currentEng !== 'auto' && currentEng !== 'claude' && currentEng !== 'gateway') {
+    if (currentEng !== 'auto' && currentEng !== 'gateway' && !CLI_ENGINE_IDS.includes(currentEng)) {
       const idx = list.findIndex((b) => b.id === currentEng);
       if (idx > 0) {
         const [target] = list.splice(idx, 1);
@@ -69,10 +71,10 @@ function createGateway({ cfg, state, log = console }) {
   // Panelda tanlangan dvigatel (masalan «openai») sozlanmagan bo'lsa, «auto» deb hisoblanadi: aks holda har ish ishlamaydigan backendga ketib, xato berar edi
   const effEngine = () => {
     const e = engine();
-    if (['auto', 'claude', 'gateway', 'antigravity'].includes(e)) return e;
+    if (e === 'auto' || e === 'gateway' || CLI_ENGINE_IDS.includes(e)) return e;
     return backends().some((b) => b.id === e) ? e : 'auto';
   };
-  const shouldUse = () => enabled() && (effEngine() === 'gateway' || !['auto', 'claude', 'antigravity'].includes(effEngine()) || (effEngine() === 'auto' && isLimited()));
+  const shouldUse = () => enabled() && (effEngine() === 'gateway' || (effEngine() !== 'auto' && !CLI_ENGINE_IDS.includes(effEngine())) || (effEngine() === 'auto' && isLimited()));
   /** Claude yiqilsa zaxiraga o'tish mumkinmi? */
   const canFailover = () => enabled() && effEngine() !== 'claude';
   /** i-backend ham yiqilsa, keyingisi bormi? */

@@ -228,6 +228,7 @@
           <div class="hint" id="wzAgyPath"></div>
           <div class="btns"><button class="cc-btn small" id="wzAgyInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzAgyLogin" type="button">Kirish</button><button class="cc-btn small ghost" id="wzAgyCheck" type="button">Tekshirish</button></div></div>
       </div>
+      <div class="wz-engines" id="wzAdditionalEngines" hidden></div>
       <div class="wz-row"><button class="cc-btn small ghost" id="wzEngRefresh" type="button">Holatni yangilash</button><span class="wz-msg" id="wzEngMsg"></span></div>
       <div class="wz-field"><label>Qaysi dvigatel ishlasin</label>
         <div class="cc-seg" role="radiogroup" id="wzEngine">
@@ -239,6 +240,7 @@
         <div class="wz-keys" id="wzKeys"></div></div>`,
     mount() {
       seg('wzEngine', 'AI_ENGINE', 'auto');
+      for (const b of root.querySelectorAll('#wzEngine button')) b.addEventListener('click', () => paintEngines());
       paintKeys();
       const run = async (fn, kind, done) => {
         msg('wzEngMsg', "So'rov bajarilmoqda...", 'wait');
@@ -380,6 +382,28 @@
     const ap = $('#wzAgyPath'); if (ap) ap.textContent = pathText(a);
     const cl = $('#wzClaudeLogin'); if (cl) cl.textContent = c.installed ? 'Kirish' : "O'rnatish va kirish";
     const al = $('#wzAgyLogin'); if (al) al.textContent = a.installed ? 'Kirish' : "O'rnatish va kirish";
+    const box = $('#wzAdditionalEngines');
+    if (box) {
+      const list = (g.additional || []).filter((d) => d.installed);
+      box.hidden = !list.length;
+      box.textContent = '';
+      const selected = form.AI_ENGINE || data.env.AI_ENGINE || 'auto';
+      for (const d of list) {
+        const card = el('div', 'wz-engine');
+        const head = el('h4', '', d.name);
+        head.append(el('span', `wz-pill ${d.ready ? 'ok' : 'warn'}`, d.ready ? 'tayyor' : 'kirish kerak'));
+        card.append(head, el('p', '', `Lokal AI CLI · ${d.path || "yo'l topilmadi"}`));
+        const btns = el('div', 'btns');
+        const b = el('button', 'cc-btn small', selected === d.id ? '✓ Tanlangan' : 'Tanlash');
+        b.type = 'button';
+        b.addEventListener('click', () => {
+          form.AI_ENGINE = d.id;
+          for (const x of root.querySelectorAll('#wzEngine button')) x.setAttribute('aria-checked', 'false');
+          paintEngines();
+        });
+        btns.append(b); card.append(btns); box.append(card);
+      }
+    }
   }
   async function refreshEngines() {
     msg('wzEngMsg', 'Tekshirilmoqda...', 'wait');
@@ -393,7 +417,7 @@
     msg('wzEngMsg', '', '');
   }
   function keyCount() { return KEYS.filter(([k]) => has(k)).length; }
-  function engineOk() { const g = data.engines || {}; return !!((g.claude && g.claude.ready) || (g.agy && g.agy.ready) || KEYS.some((r) => r[5] && has(r[0]))); }
+  function engineOk() { const g = data.engines || {}; return !!((g.claude && g.claude.ready) || (g.agy && g.agy.ready) || (g.additional || []).some((d) => d.ready) || KEYS.some((r) => r[5] && has(r[0]))); }
   function has(key) { return !!(form[key] || data.env[key] === 'set' || (data.env[key] && data.env[key] !== '')); }
 
   // ---------- hisob ----------
@@ -498,7 +522,7 @@
       return;
     }
     box.textContent = '';
-    for (const [id, name, why] of [['git', 'Git', 'loyihalar va versiyalar'], ['python', 'Python 3.12', 'skriptlar, ma\'lumot, rasm'], ['ffmpeg', 'FFmpeg', 'video va ovoz']]) {
+    for (const [id, name, why] of [['node', 'Node.js LTS', 'bot va dastur ishlashi'], ['git', 'Git', 'loyihalar va versiyalar'], ['python', 'Python 3.12', 'skriptlar, ma\'lumot, rasm'], ['ffmpeg', 'FFmpeg', 'video va ovoz']]) {
       const ok = !!(st[id] && st[id].ok);
       const row = el('div', 'wz-tool');
       row.append(el('span', `wz-pill ${ok ? 'ok' : ''}`, ok ? 'bor' : 'yo\'q'), el('b', '', name), el('span', 'hint', why));
@@ -522,7 +546,7 @@
       [has('OWNER_ID'), 'Telegram ID', form.OWNER_ID || data.env.OWNER_ID || 'yo\'q', S.tg, false],
       [!!(form.account || (data.cloud && data.cloud.linked)), 'Hisob', form.account ? [form.account.firstName, form.account.lastName].filter(Boolean).join(' ') || 'kirilgan' : (data.cloud && data.cloud.linked) ? 'ulangan' : 'ixtiyoriy: Telegram orqali kiring', S.login, true],
       [true, 'Ism va jamoa', [form.founder_name, form.owner_last_name].filter(Boolean).join(' ') || data.settings.founder_name || 'standart', S.names, false],
-      [engineOk(), 'AI', engineOk() ? `${({ auto: 'avto', claude: 'faqat Claude', antigravity: 'Antigravity' }[form.AI_ENGINE] || 'avto')}${keyCount() ? `, ${keyCount()} ta o'z kalitingiz` : ''}` : 'hali ulanmagan: Claude, Antigravity yoki o\'z kalitingiz', S.ai, false],
+      [engineOk(), 'AI', engineOk() ? `${({ auto: 'avto', claude: 'faqat Claude', antigravity: 'Antigravity' }[form.AI_ENGINE] || (data.engines.additional || []).find((d) => d.id === form.AI_ENGINE)?.name || 'avto')}${keyCount() ? `, ${keyCount()} ta o'z kalitingiz` : ''}` : 'hali ulanmagan: Claude, Antigravity, boshqa AI CLI yoki o\'z kalitingiz', S.ai, false],
       [has('GEMINI_API_KEY') || has('GROQ_API_KEY'), 'Ovoz va tezkor javob', has('GEMINI_API_KEY') ? 'Gemini kaliti bor' : has('GROQ_API_KEY') ? 'Groq kaliti bor' : 'ixtiyoriy: kalit yo\'q', S.voice, true],
       [true, 'Kompyuter boshqaruvi', (form.computer_control != null ? form.computer_control : !!(data.settings.automation && data.settings.automation.computer_control)) ? 'yoqiq' : 'o\'chiq', S.pc, false],
     ];
