@@ -1,31 +1,76 @@
-'use strict';
 /**
  * Agent Telegram akkauntining avtonom ishlashi.
- * Kiruvchi xabarni avval egasiga hisobat qilib beradi, keyin sozlamaga qarab:
+ * Kiruvchi xabarni avval egasiga hisobot qilib beradi, keyin sozlamaga qarab:
  *   off     = faqat hisobot;
  *   confirm = AI javobni egasiga tasdiq uchun yuboradi;
  *   auto    = privat chatda avtomatik javob yuboradi (rate-limit bilan).
  * Qo'ng'iroq ruxsatlari: owner har doim, boshqalar faqat auto_call + known/all.
+ * Dedup, rate-limit va uzilishda qolmagan outbox lokal diskda saqlanadi.
  */
 const fs = require('fs');
 const path = require('path');
 const defaultSecurity = require('./security');
+const store = require('./store');
 
 function bool(v, d = false) {
   if (v === undefined || v === null || v === '') return d;
   return !/^(0|false|off|no|yoq)$/i.test(String(v).trim());
 }
 
+function transientError(e) {
+  return /floodwait|retry_after|429|timeout|timed ?out|econn|etimedout|network|offline|http 500|http 502|http 503|socket/i.test(String(e?.message || e || ''));
+}
+
+function retryDelay(e, attempt) {
+  const m = String(e?.message || e || '').match(/(?:floodwait|retry_after|seconds?)[^\d]{0,24}(\d+)/i);
+  const seconds = m ? Number(m[1]) : attempt + 1;
+  return Math.max(250, Math.min(30000, seconds * 1000));
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function createTelegramAutomation({
   cfg, log = console, call, llm, tts, security = defaultSecurity,
   getSettings = () => ({}), getKnownContacts = () => [],
-  onReport = async () => {}, onConfirm = async () => {}, onNotice = async () => {}, onSent = async () => {},
-  now = () => Date.now(),
+  onReport = async () => {}, onConfirm = async () => {}, onNotice = async () => {}, onSent = async () => {}, onEvent = async () => {},
+  now = () => Date.now(), sleepFn = sleep,
 }) {
-  const seen = new Set();
-  const lastAt = new Map();
-  let window = { at: 0, n: 0 };
   const allowedFile = path.join(cfg.DATA_DIR, 'telegram-automation.json');
+  const stateFile = path.join(cfg.DATA_DIR, 'telegram-automation-state.json');
+  const saved = store.readJson(stateFile, {});
+  const seen = new Set(Array.isArray(saved.seen) ? saved.seen.map(String) : []);
+  let seenOrder = Array.isArray(saved.seenOrder) ? saved.seenOrder.map(String).filter((k) => seen.has(k)) : [...seen];
+  for (const key of seen) if (!seenOrder.includes(key)) seenOrder.push(key);
+  const lastAt = new Map(Object.entries(saved.lastAt && typeof saved.lastAt === 'object' ? saved.lastAt : {})
+    .map(([k, v]) => [Number(k), Number(v) || 0])
+    .filter(([k]) => Number.isFinite(k)));
+  let window = saved.window && Number.isFinite(Number(saved.window.at))
+    ? { at: Number(saved.window.at), n: Math.max(0, Number(saved.window.n) || 0) }
+    : { at: 0, n: 0 };
+  let outbox = Array.isArray(saved.outbox) ? saved.outbox.filter((x) => x && Number.isFinite(Number(x.peer)) && String(x.text || '').trim()).slice(-100) : [];
+  const processing = new Set();
+  const sending = new Set();
+  let flushing = null;
+  let timer = null;
+
+  function saveState() {
+    try {
+      store.writeJsonAtomic(stateFile, {
+        version: 1,
+        seen: [...seen],
+        seenOrder: seenOrder.slice(-5000),
+        lastAt: Object.fromEntries(lastAt),
+        window,
+        outbox: outbox.slice(-100),
+      });
+      try { fs.chmodSync(stateFile, 0o600); } catch { /* Windows'da qo'llab-quvvatlanmasligi mumkin */ }
+    } catch (e) { log.warn?.('telegram automation holati saqlanmadi:', e.message); }
+  }
+
+  function emit(event) {
+    try { return Promise.resolve(onEvent(event)).catch((e) => log.warn?.('activity event xatosi:', e.message)); }
+    catch (e) { log.warn?.('activity event xatosi:', e.message); return Promise.resolve(); }
+  }
 
   function settings() {
     const s = getSettings() || {};
@@ -66,6 +111,15 @@ function createTelegramAutomation({
     return knownUsers().some((d) => Number(d.id) === uid);
   }
 
+  function markSeen(key) {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    seenOrder.push(key);
+    while (seenOrder.length > 5000) seen.delete(seenOrder.shift());
+    saveState();
+    return true;
+  }
+
   function rateOk(peer, s) {
     const t = now();
     if (t - window.at > 60000) window = { at: t, n: 0 };
@@ -73,6 +127,8 @@ function createTelegramAutomation({
     if (lastAt.has(peer) && t - lastAt.get(peer) < s.cooldownMs) return false;
     window.n++;
     lastAt.set(peer, t);
+    for (const [key, at] of lastAt) if (t - at > 3600000) lastAt.delete(key);
+    saveState();
     return true;
   }
 
@@ -97,7 +153,27 @@ function createTelegramAutomation({
     return text.slice(0, 1000);
   }
 
-  async function sendAuto(text, msg, s) {
+  function enqueueOutbox(item) {
+    if (outbox.some((x) => x.key === item.key)) return;
+    outbox.push(item);
+    if (outbox.length > 100) outbox = outbox.slice(-100);
+    saveState();
+  }
+
+  async function sendWithRetry(payload, key) {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await call.sendAs(payload); }
+      catch (e) {
+        lastError = e;
+        if (!transientError(e) || attempt === 2) throw e;
+        await sleepFn(retryDelay(e, attempt));
+      }
+    }
+    throw lastError;
+  }
+
+  async function sendAuto(text, msg, s, key) {
     const peer = Number(msg.chatId || msg.fromId);
     let file = ''; let kind = '';
     try {
@@ -105,7 +181,6 @@ function createTelegramAutomation({
         try {
           const v = await tts.synthesize(text, { format: 'ogg' });
           if (v && v.path) {
-            // sidecar /send faqat DATA_DIR/tmp/relay ichidagi fayllarga ruxsat beradi.
             const relayDir = path.join(cfg.DATA_DIR, 'tmp', 'relay');
             fs.mkdirSync(relayDir, { recursive: true });
             const target = path.join(relayDir, `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${path.extname(v.path) || '.ogg'}`);
@@ -115,47 +190,93 @@ function createTelegramAutomation({
           }
         } catch (e) { log.warn?.('avto-ovoz xatosi, matn bilan yuboriladi:', e.message); }
       }
-      const r = await call.sendAs({ peer, text: file ? '' : text, file, kind, replyTo: Number(msg.msgId) || 0 });
-      await onSent({ peer, id: r.id, who: msg.who, text, msgId: Number(msg.msgId) || 0, voice: !!file });
+      const result = await sendWithRetry({ peer, text: file ? '' : text, file, kind, replyTo: Number(msg.msgId) || 0 }, key);
+      outbox = outbox.filter((x) => x.key !== key);
+      saveState();
+      await onSent({ peer, id: result.id, who: msg.who, text, msgId: Number(msg.msgId) || 0, voice: !!file });
       log.info?.(`telegram automation: ${msg.who || peer} ga avtomatik javob (${file ? 'ovoz' : 'matn'})`);
-      return r;
+      return result;
+    } catch (e) {
+      if (transientError(e)) enqueueOutbox({ key, peer, text: String(text).slice(0, 3500), msgId: Number(msg.msgId) || 0, at: now() });
+      await emit({ type: 'telegram', action: 'send_failed', status: 'error', title: 'Telegram javobi yuborilmadi', detail: security.maskSecrets(e.message).slice(0, 240), peer: String(peer), direction: 'out' });
+      throw e;
     } finally { if (file) fs.rmSync(file, { force: true }); }
   }
+
+  async function flushOutbox() {
+    if (flushing) return flushing;
+    flushing = (async () => {
+      for (const item of [...outbox]) {
+        if (sending.has(item.key)) continue;
+        sending.add(item.key);
+        try {
+          const result = await call.sendAs({ peer: Number(item.peer), text: String(item.text).slice(0, 3500), file: '', kind: '', replyTo: Number(item.msgId) || 0 });
+          outbox = outbox.filter((x) => x.key !== item.key);
+          saveState();
+          await onSent({ peer: Number(item.peer), id: result.id, who: String(item.peer), text: item.text, msgId: Number(item.msgId) || 0, voice: false, recovered: true });
+        } catch (e) {
+          log.warn?.('outbox qayta yuborilmadi:', e.message);
+          break;
+        } finally { sending.delete(item.key); }
+      }
+    })().finally(() => { flushing = null; });
+    return flushing;
+  }
+
+  function start() {
+    if (timer) return;
+    timer = setInterval(() => { flushOutbox().catch((e) => log.warn?.('outbox xatosi:', e.message)); }, 30000);
+    timer.unref?.();
+    flushOutbox().catch((e) => log.warn?.('outbox tiklandi:', e.message));
+  }
+
+  function stop() { if (timer) clearInterval(timer); timer = null; }
 
   async function handle(msg) {
     if (!msg) return;
     try { await onReport(msg); } catch (e) { log.warn?.('telegram automation: hisobot xatosi:', e.message); }
-    if (msg.event !== 'message' || !String(msg.text || '').trim()) return;
-    if (Number(msg.fromId) === Number(cfg.OWNER_ID)) return;
-    const s = settings();
-    if (s.autoReply === 'off') return;
-    if (msg.private === false && !s.groups) return;
-    const peer = Number(msg.chatId || msg.fromId);
-    if (!Number.isFinite(peer) || peer <= 0) return;
-    const key = `${peer}:${Number(msg.msgId) || 0}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    if (seen.size > 5000) seen.clear();
-    if (!rateOk(peer, s)) return;
-    let text;
-    try { text = await generateReply(msg, s); }
-    catch (e) {
-      log.warn?.('telegram automation: javob tayyorlanmadi:', e.message);
-      await onNotice(`⚠️ Agent akkauntidagi xabarga avtomatik javob tayyorlanmadi: ${security.maskSecrets(e.message).slice(0, 180)}`);
-      return;
-    }
-    if (s.autoReply === 'confirm') {
-      await onConfirm({ peer, name: msg.who || String(peer), text, source: 'agent-inbox', msgId: Number(msg.msgId) || 0 });
-      return;
-    }
-    try { await sendAuto(text, msg, s); }
-    catch (e) {
-      log.warn?.('telegram automation: avtomatik javob yuborilmadi:', e.message);
-      await onNotice(`⚠️ Agent akkauntidan avtomatik javob yuborilmadi: ${security.maskSecrets(e.message).slice(0, 180)}`);
+    try {
+      if (msg.event !== 'message') return;
+      if (msg.backfill) return; // tiklangan eski xabar faqat hisobot, avtomatik javob emas
+      const peer = Number(msg.chatId || msg.fromId);
+      await emit({ type: 'telegram', action: 'message_received', status: 'info', title: 'Telegram xabari olindi', detail: String(msg.text || msg.kind || 'media').slice(0, 240), peer: String(peer || msg.fromId || ''), direction: 'in' });
+      if (!String(msg.text || '').trim()) return;
+      if (Number(msg.fromId) === Number(cfg.OWNER_ID)) return;
+      const s = settings();
+      if (s.autoReply === 'off') return;
+      if (msg.private === false && !s.groups) return;
+      if (!Number.isFinite(peer) || peer <= 0) return;
+      const key = String(msg.eventId || `${peer}:${Number(msg.msgId) || 0}`);
+      if (seen.has(key) || processing.has(key)) return;
+      processing.add(key);
+      try {
+        if (!rateOk(peer, s)) {
+          await emit({ type: 'telegram', action: 'rate_limited', status: 'warning', title: 'Avtomatik javob limitsi', detail: 'Rate-limit sabab avtomatik javob keyinga qoldirildi.', peer: String(peer), direction: 'out' });
+          return;
+        }
+        markSeen(key);
+        let text;
+        try { text = await generateReply(msg, s); }
+        catch (e) {
+          log.warn?.('telegram automation: javob tayyorlanmadi:', e.message);
+          await emit({ type: 'telegram', action: 'reply_failed', status: 'error', title: 'AI javobi tayyorlanmadi', detail: security.maskSecrets(e.message).slice(0, 240), peer: String(peer), direction: 'out' });
+          await onNotice(`⚠️ Agent akkauntidagi xabarga avtomatik javob tayyorlanmadi: ${security.maskSecrets(e.message).slice(0, 180)}`);
+          return;
+        }
+        if (s.autoReply === 'confirm') {
+          await onConfirm({ peer, name: msg.who || String(peer), text, source: 'agent-inbox', msgId: Number(msg.msgId) || 0 });
+          await emit({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: "Egasi tasdig'i kutilyapti", detail: text.slice(0, 240), peer: String(peer), direction: 'out' });
+          return;
+        }
+        await sendAuto(text, msg, s, key);
+      } finally { processing.delete(key); }
+    } catch (e) {
+      log.warn?.('telegram automation: kutilmagan xato:', e.message);
+      try { await onNotice(`⚠️ Telegram avtomatizatsiyasida xato: ${security.maskSecrets(e.message).slice(0, 180)}`); } catch { /* bildirishnoma muhim emas */ }
     }
   }
 
-  return { handle, settings, syncKnownContacts, allowedCaller, generateReply };
+  return { handle, settings, syncKnownContacts, allowedCaller, generateReply, start, stop, flushOutbox };
 }
 
 module.exports = { createTelegramAutomation };

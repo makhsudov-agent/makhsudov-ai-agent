@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="control.css">
   <link rel="stylesheet" href="studio.css">
   <link rel="stylesheet" href="wizard.css">
+  <link rel="stylesheet" href="activity.css">
 </head>
 <body>
 
@@ -98,6 +99,10 @@
         </button>
         <button class="nav-item" data-view="metrics">
           <span class="nav-icon">📊</span> Holat & Xarajat
+        </button>
+        <button class="nav-item" data-view="activity">
+          <span class="nav-icon">📡</span> Jonli Faoliyat
+          <span class="nav-badge" id="navActivityBadge" style="display:none">Live</span>
         </button>
 
         <div class="nav-section-title">Tizim va boshqaruv</div>
@@ -565,6 +570,110 @@
             <div class="kpi-label">Tokenlar (bugun)</div>
             <div class="kpi-val" id="kpiTokensToday">0</div>
             <div class="kpi-trend" id="kpiTokensTrend">🔢 7 kun: 0</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7b. VIEW: JONLI FAOLIYAT DASHBOARD -->
+      <section class="view-panel" id="view-activity">
+        <div class="act-header">
+          <div>
+            <h2><span class="act-live-dot" id="actLiveDot"></span> 📡 Jonli Faoliyat Dashboard</h2>
+            <p>Agentlar jamoasining jonli harakatlari, vazifalar holati va tizim voqealari. Har 2.5 soniyada avtomatik yangilanadi.</p>
+          </div>
+          <div class="act-header-actions">
+            <button class="btn small" id="btnActivitySettings" type="button">⚙️ Avtomatlashtirish</button>
+            <button class="btn small" id="btnActivityRefresh" type="button">🔄 Yangilash</button>
+          </div>
+        </div>
+
+        <!-- Stats Row -->
+        <div class="act-stats">
+          <div class="act-stat-card tone-accent">
+            <div class="act-stat-label">Jami Hodisalar</div>
+            <div class="act-stat-value"><span id="actStatTotal">0</span><span class="act-stat-unit">ta</span></div>
+          </div>
+          <div class="act-stat-card tone-emerald">
+            <div class="act-stat-label">Tugatilgan</div>
+            <div class="act-stat-value"><span id="actStatDone">0</span><span class="act-stat-unit">ta</span></div>
+          </div>
+          <div class="act-stat-card tone-amber">
+            <div class="act-stat-label">Jarayonda</div>
+            <div class="act-stat-value"><span id="actStatRunning">0</span><span class="act-stat-unit">ta</span></div>
+          </div>
+          <div class="act-stat-card tone-rose">
+            <div class="act-stat-label">Xatolar</div>
+            <div class="act-stat-value"><span id="actStatErrors">0</span><span class="act-stat-unit">ta</span></div>
+          </div>
+        </div>
+
+        <!-- Filter Bar -->
+        <div class="act-filters">
+          <span class="act-filter-label">Filtr:</span>
+          <div class="act-filter-chips">
+            <button class="act-chip active" data-act-type="all" type="button">
+              Hamma <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-type="telegram" type="button">
+              💬 Telegram <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-type="call" type="button">
+              📞 Qo'ng'iroqlar <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-type="job" type="button">
+              📋 Vazifalar <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-type="system" type="button">
+              ⚙️ Tizim <span class="act-chip-count">0</span>
+            </button>
+          </div>
+          <div class="act-filter-chips">
+            <button class="act-chip active" data-act-status="all" type="button">
+              Hamma holat <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-status="done" type="button">
+              ✅ Tugatilgan <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-status="running" type="button">
+              ⏳ Jarayonda <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-status="pending" type="button">
+              ⏸ Kutyapti <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-status="info" type="button">
+              ℹ️ Ma'lumot <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-status="warning" type="button">
+              ⚠️ Ogohlantirish <span class="act-chip-count">0</span>
+            </button>
+            <button class="act-chip" data-act-status="error" type="button">
+              ❌ Xato <span class="act-chip-count">0</span>
+            </button>
+          </div>
+          <label class="act-search">
+            <span class="act-search-icon">🔍</span>
+            <input type="text" id="actSearchInput" placeholder="Qidirish..." autocomplete="off">
+          </label>
+        </div>
+
+        <!-- Activity Feed -->
+        <div class="act-feed" id="actFeed" aria-live="polite">
+          <div class="act-loading">
+            <div class="act-skeleton"></div>
+            <div class="act-skeleton"></div>
+            <div class="act-skeleton"></div>
+          </div>
+        </div>
+
+        <!-- Footer Status Bar -->
+        <div class="act-footer">
+          <div class="act-footer-left">
+            <span class="act-footer-item">📊 <span id="actFooterCount">0 / 0 ta</span></span>
+            <span class="act-footer-item">🕐 <span id="actFooterTime">Yangilanmagan</span></span>
+          </div>
+          <div class="act-footer-right">
+            <span class="act-footer-item">🔁 Har 2.5s</span>
+            <span class="act-footer-item">📡 /api/activity</span>
           </div>
         </div>
       </section>
@@ -1361,6 +1470,7 @@
   <!-- App Logic Scripts -->
   <script src="icons.js"></script>
   <script src="app.js"></script>
+  <script src="activity.js"></script>
   <script src="control.js"></script>
   <script src="wizard.js"></script>
   <script src="office.js"></script>

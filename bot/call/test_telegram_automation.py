@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -56,6 +57,35 @@ class GhostSettingsTest(unittest.TestCase):
             self.assertEqual(c["auto_reply"], "auto")
             self.assertEqual(c["call_mode"], "all")
             g.db.close()
+
+
+class GhostReliabilityTest(unittest.TestCase):
+    def test_outbox_retries_after_bot_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            data.mkdir()
+            calls = []
+
+            def post(payload):
+                calls.append(payload)
+                if len(calls) == 1:
+                    raise RuntimeError("bot offline")
+
+            g = Ghost(None, {"GHOST_ARCHIVE_DIR": str(root / "archive")}, 10, data, post)
+            asyncio.run(g._send({"event": "message", "chat_id": 20, "msg_id": 8, "text": "salom"}))
+            self.assertEqual(len(g.outbox), 1)
+            asyncio.run(g.flush_outbox())
+            self.assertEqual(g.outbox, [])
+            self.assertEqual(len(calls), 2)
+            g.db.close()
+
+    def test_flood_wait_seconds(self):
+        class FloodWait:
+            seconds = 7
+
+        self.assertEqual(sidecar.flood_wait_seconds(FloodWait()), 7)
+        self.assertEqual(sidecar.flood_wait_seconds(RuntimeError("xato")), 0)
 
 
 if __name__ == "__main__":

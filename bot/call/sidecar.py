@@ -139,6 +139,15 @@ def explain(e):
     return "other", f"{n}: {m}"[:200]
 
 
+def flood_wait_seconds(error):
+    """Telethon FloodWaitError.seconds qiymatini xavfsiz o'qiydi."""
+    try:
+        value = getattr(error, "seconds", None)
+        return max(0, int(value)) if value is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
 def http_post(path, data=b"", headers=None, timeout=60):
     req = urllib.request.Request(BRIDGE + path, data=data, method="POST")
     req.add_header("x-call-secret", SECRET)
@@ -240,12 +249,20 @@ async def main():
         return MediaStream(str(path), audio_parameters=out_params, video_flags=MediaStream.Flags.IGNORE)
 
     def notify(event, detail="", kind="", **fields):
-        try:
-            payload = {"event": event, "detail": str(detail)[:400], "kind": kind}
-            payload.update(fields)
-            http_post("/event", json.dumps(payload).encode(), {"content-type": "application/json"}, timeout=10)
-        except Exception as e:  # noqa: BLE001
-            print("event yuborilmadi:", e)
+        payload = {"event": event, "detail": str(detail)[:400], "kind": kind}
+        payload.update(fields)
+        body = json.dumps(payload).encode()
+
+        def send():
+            try:
+                http_post("/event", body, {"content-type": "application/json"}, timeout=10)
+            except Exception as e:  # noqa: BLE001
+                print("event yuborilmadi:", e)
+
+        try:  # async event-loop'ni 10 soniyalik HTTP so'rov bilan muzlatmaymiz
+            asyncio.get_running_loop().run_in_executor(None, send)
+        except RuntimeError:
+            send()
 
     def notify_error(e, prefix=""):
         kind, text = explain(e)
@@ -836,18 +853,30 @@ async def main():
                                               force_document=kind == "document")
             return await client.send_message(entity, text, reply_to=rt, link_preview=False)
 
+        async def do_with_retry(rt):
+            for attempt in range(2):
+                try:
+                    return await do(rt)
+                except Exception as e:  # noqa: BLE001
+                    wait = flood_wait_seconds(e)
+                    if not wait or attempt:
+                        raise
+                    await asyncio.sleep(min(wait, 30))  # Telegram retry_afterni hurmat qilamiz
+
         try:
             try:
-                sent = await do(reply_to)
-            except Exception:  # noqa: BLE001  (asl xabar o'chirilgan bo'lsa: javobsiz oddiy xabar)
-                if not reply_to:
+                sent = await do_with_retry(reply_to)
+            except Exception as e:  # noqa: BLE001  (asl xabar o'chirilgan bo'lsa: javobsiz oddiy xabar)
+                if not reply_to or flood_wait_seconds(e):
                     raise
-                sent = await do(None)
+                sent = await do_with_retry(None)
             await stay_offline()
             sid = sent[0].id if isinstance(sent, list) else sent.id
             return web.json_response({"ok": True, "id": sid})
         except Exception as e:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
+            kind, friendly = explain(e)
+            status = 503 if kind in ("flood", "privacy", "blocked") else 500
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind}, status=status)
 
     async def http_edit(request):
         if not authed(request):
@@ -859,7 +888,8 @@ async def main():
             await stay_offline()
             return web.json_response({"ok": True})
         except Exception as e:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
+            kind, friendly = explain(e)
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind}, status=503 if kind in ("flood", "privacy", "blocked") else 500)
 
     async def http_inbox(request):
         if not authed(request):

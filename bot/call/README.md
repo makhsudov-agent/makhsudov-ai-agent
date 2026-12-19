@@ -70,6 +70,13 @@ Gap tugaganidan javob boshlanguncha odatda 5-9 soniya (STT ≈2,5 s + miya ≈2-
 ## Moslashtirish (agar --selftest "MOS EMAS" desa)
 Sidecar `py-tgcalls` 3.x API'siga yozilgan: `play(user_id, MediaStream(wav_fayl, ...))` qo'ng'iroqni boshlaydi va keyin bot ovozini uzatadi (`StreamEnded` filtri tugashni bildiradi), `record(user_id, RecordStream(audio=True, ...))` kiruvchi audioni oladi, `filters.stream_frame(Direction.INCOMING, Device.MICROPHONE)` kadrlarni yetkazadi, `leave_call` tugatadi. Boshqa versiyada nomlar o'zgarsa `sidecar.py` ni shunga moslang (manba: `bot/call/.venv/Lib/site-packages/pytgcalls`). Ko'prik (`bot/lib/call.js`) o'zgarmaydi: sidecar `/greet` va `/turn` ga WAV yuborib, PCM oladi, xolos.
 
+## Uzilish va activity kuzatuvi
+
+- `ghost.py` botga yuborilmagan eventlarni lokal `event-outbox.json` ga qo'yadi va 30 soniyada qayta yuboradi.
+- Sidecar qayta ulanganda so'nggi shaxsiy matnli xabarlar chegaralangan backfill bilan tiklanadi; backfill avtomatik AI javobi qo'zg'atmaydi.
+- `telegram-automation-state.json` dedup, rate-limit va outbox holatini restartdan keyin saqlaydi.
+- Desktop'ning **📡 Jonli Faoliyat** bo'limi `/api/activity` orqali Telegram, qo'ng'iroq va sidecar eventlarini glassmorphism timeline'da ko'rsatadi.
+
 ## Sinash
 - `python bot/call/test_vad.py` (gap aniqlash), `python -m unittest discover -s bot/call -p 'test_*.py'` (barcha Python testlari), `.venv\Scripts\python bot\call\sidecar.py --selftest` (API moslik).
 - Haqiqiy qo'ng'iroq: botda **📞 Qo'ng'iroq** → qabul qiling → "Assalomu alaykum..." salomlashishini eshitasiz → gapiring.

@@ -21,7 +21,9 @@ import json
 import re
 import sqlite3
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 DEFAULTS = {
     "enabled": True,        # butun kuzatuv
@@ -73,6 +75,19 @@ class Ghost:
             chat_id INTEGER, id INTEGER, at INTEGER, old_text TEXT, new_text TEXT)""")
         self.db.execute("CREATE INDEX IF NOT EXISTS msg_id ON msg (id)")
         self.db.commit()
+        self.outbox_file = self.root / "event-outbox.json"
+        try:
+            saved_outbox = json.loads(self.outbox_file.read_text(encoding="utf-8"))
+            self.outbox = saved_outbox if isinstance(saved_outbox, list) else []
+        except Exception:  # noqa: BLE001
+            self.outbox = []
+        self._flushing = False
+        self.sync_file = self.root / "reconcile.json"
+        try:
+            self.last_reconcile = int(json.loads(self.sync_file.read_text(encoding="utf-8"))["at"])
+        except Exception:  # noqa: BLE001  (birinchi ishga tushirganda faqat so'nggi 5 daqiqa)
+            self.last_reconcile = int(time.time()) - 300
+        self._reconciling = False
         self.loop = None
 
     # ---------- sozlamalar ----------
@@ -109,11 +124,53 @@ class Ghost:
         return c
 
     # ---------- yordamchilar ----------
+    def _save_outbox(self):
+        try:
+            tmp = self.outbox_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.outbox[-200:], ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.outbox_file)
+        except Exception as e:  # noqa: BLE001
+            print("arvoh: outbox saqlanmadi:", e)
+
+    def _enqueue(self, payload):
+        key = (payload.get("event"), payload.get("chat_id"), payload.get("msg_id"), payload.get("from_id"))
+        if any((x.get("event"), x.get("chat_id"), x.get("msg_id"), x.get("from_id")) == key for x in self.outbox):
+            return
+        self.outbox.append(payload)
+        self.outbox = self.outbox[-200:]
+        self._save_outbox()
+
+    async def _post(self, payload):
+        await asyncio.get_running_loop().run_in_executor(None, lambda: self.post(payload))
+
     async def _send(self, payload):
         try:
-            await asyncio.get_running_loop().run_in_executor(None, lambda: self.post(payload))
+            await self._post(payload)
         except Exception as e:  # noqa: BLE001
-            print("arvoh: botga yuborilmadi:", e)
+            self._enqueue(payload)
+            print("arvoh: botga yuborilmadi, outbox ga qo'shildi:", e)
+
+    async def flush_outbox(self):
+        if self._flushing:
+            return
+        self._flushing = True
+        try:
+            while self.outbox:
+                payload = self.outbox[0]
+                try:
+                    await self._post(payload)
+                except Exception as e:  # noqa: BLE001
+                    print("arvoh: outbox hozircha yuborilmadi:", e)
+                    break
+                self.outbox.pop(0)
+                self._save_outbox()
+        finally:
+            self._flushing = False
+
+    async def outbox_worker(self):
+        while True:
+            await self.flush_outbox()
+            await asyncio.sleep(30)
 
     @staticmethod
     def _kind(m):
@@ -223,7 +280,7 @@ class Ghost:
         await self._send({"event": "message", "account": "agent", "from_name": name, "username": username,
                           "from_id": int(m.sender_id or 0), "kind": kind, "text": text[:3500], "file": path,
                           "ttl": ttl, "chat": chat_title, "msg_id": m.id, "chat_id": m.chat_id,
-                          "private": bool(m.is_private)})
+                          "private": bool(m.is_private), "backfill": bool(getattr(m, "_backfill", False))})
 
     async def on_edit(self, event):
         m = event.message
@@ -341,6 +398,56 @@ class Ghost:
                 print("arvoh: tozalashda xato:", e)
             await asyncio.sleep(6 * 3600)
 
+    async def reconcile_recent(self):
+        """Sidecar uzilgan paytgi so'nggi xabarlarni chegaralangan, backfill belgili tiklash.
+
+        Faqat shaxsiy, matnli, owner/bot bo'lmagan xabarlar; archive'da borlari o'tkazib yuboriladi.
+        Backfill xabarlari egasiga hisobot bo'ladi, avtomatik AI javobi qo'zg'almaydi.
+        """
+        if self._reconciling:
+            return
+        self._reconciling = True
+        try:
+            since = int(self.last_reconcile)
+            now = int(time.time())
+            if now - since < 60:
+                return
+            sent = 0
+            async for dialog in self.client.iter_dialogs(limit=20):
+                entity = dialog.entity
+                if not bool(getattr(dialog, "is_user", False)):
+                    continue
+                chat_id = int(dialog.id)
+                row = self.db.execute("SELECT MAX(date) FROM msg WHERE chat_id=?", (chat_id,)).fetchone()
+                after = max(since, int(row[0] or 0))
+                async for m in self.client.iter_messages(entity, limit=20, min_date=datetime.fromtimestamp(after, timezone.utc)):
+                    if sent >= 10:
+                        break
+                    if m.out or not m.is_private or not (m.raw_text or "").strip():
+                        continue
+                    if self._row(chat_id, m.id) is not None:
+                        continue
+                    sender = await m.get_sender()
+                    if sender is None or getattr(sender, "bot", False) or int(m.sender_id or 0) == int(self.owner_id):
+                        continue
+                    m._backfill = True
+                    await self.on_new(SimpleNamespace(message=m))
+                    sent += 1
+                if sent >= 10:
+                    break
+            self.last_reconcile = now
+            self.sync_file.write_text(json.dumps({"at": now}), encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            print("arvoh: reconciliation xatosi:", e)
+        finally:
+            self._reconciling = False
+
+    async def reconcile_worker(self):
+        await asyncio.sleep(15)
+        while True:
+            await self.reconcile_recent()
+            await asyncio.sleep(300)
+
     def install(self):
         from telethon import events
         self.client.add_event_handler(self._safe(self.on_new), events.NewMessage(incoming=True))
@@ -348,6 +455,8 @@ class Ghost:
         self.client.add_event_handler(self._safe(self.on_delete), events.MessageDeleted())
         asyncio.get_running_loop().create_task(self.keep_offline())
         asyncio.get_running_loop().create_task(self.cleanup())
+        asyncio.get_running_loop().create_task(self.outbox_worker())
+        asyncio.get_running_loop().create_task(self.reconcile_worker())
         c = self.cfg()
         print(f"Arvoh kuzatuvi: {'yoqiq' if c['enabled'] else 'o`chiq'} (media {c['media']}, bir martalik {c['ttl']}, "
               f"o'chirilgan {c['deleted']}, tahrir {c['edits']}, offline {c['offline']}, guruhlar {c['groups']}). Arxiv: {self.root}")

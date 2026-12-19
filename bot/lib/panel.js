@@ -33,6 +33,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
   const cookieSig = crypto.createHmac('sha256', token).update('kb-panel-session').digest('hex');
   const previewKey = crypto.createHmac('sha256', token).update('kb-panel-preview').digest('hex').slice(0, 24);
   const clients = new Set();
+  const unsubscribeActivity = extras.activity?.subscribe?.((event) => broadcast('activity', event)) || (() => {});
   let port = cfg.PANEL_PORT;
   let server = null;
   let stateTimer = null;
@@ -230,6 +231,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
       res.write('retry: 3000\n\n');
       sendEvent(res, 'state', snapshot());
       sendEvent(res, 'logs', logger.tail(150));
+      if (extras.activity) sendEvent(res, 'activity', { events: extras.activity.list({ limit: 100 }) });
       clients.add(res);
       const ka = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* yopilgan */ } }, 15000);
       req.on('close', () => { clearInterval(ka); clients.delete(res); });
@@ -250,6 +252,12 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
     }
     if (req.method === 'GET' && url.pathname === '/api/call-status') return json(res, 200, actions.getCallStatus ? await actions.getCallStatus() : { ok: false });
     if (req.method === 'GET' && url.pathname === '/api/audit') return json(res, 200, extras.audit ? extras.audit.tail(Math.min(300, Number(url.searchParams.get('n')) || 100)) : []);
+    if (req.method === 'GET' && url.pathname === '/api/activity') {
+      const activity = extras.activity;
+      const since = url.searchParams.get('since') || 0;
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('n')) || 100));
+      return json(res, 200, { ok: true, events: activity ? activity.list({ since, limit }) : [] });
+    }
 
     // CSV eksport (Excel uchun UTF-8 BOM bilan; formulalar kiritilmasligi uchun =,+,-,@ bilan boshlanuvchi katakchalar belgilanadi)
     let m = /^\/api\/export\/(history|audit)\.csv$/.exec(url.pathname);
@@ -451,6 +459,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
   }
 
   function stop() {
+    unsubscribeActivity();
     for (const res of clients) { try { res.end(); } catch { /* yopilgan */ } }
     clients.clear();
     if (stateTimer) clearTimeout(stateTimer);

@@ -30,6 +30,7 @@ const { createFacts } = require('./lib/facts');
 const cloudlink = require('./lib/cloudlink');
 const { createCall } = require('./lib/call');
 const { createTelegramAutomation } = require('./lib/telegram-automation');
+const { createActivity } = require('./lib/activity');
 const { createSidecarGuard } = require('./lib/sidecar-guard');
 const gemini = require('./lib/gemini');
 const { createGateway } = require('./lib/gateway');
@@ -75,6 +76,7 @@ const tg = createTelegram({ token: cfg.TOKEN, apiBase: cfg.API_BASE, log });
 const stt = createStt(cfg, log);
 const tts = createTts(cfg, log);
 const audit = createAudit({ file: path.join(cfg.DATA_DIR, 'audit.jsonl'), log });
+const activity = createActivity({ file: path.join(cfg.DATA_DIR, 'activity.json'), log });
 const startedAt = Date.now();
 const jarvis = getJarvis({ dataDir: cfg.DATA_DIR, projectsDir: cfg.PROJECTS_DIR, log });
 
@@ -160,6 +162,7 @@ const call = createCall({
   onEnd: (r) => onCallEnd(r),
   notify: (t) => say(t),
   onMessage: (msg) => telegramAutomation ? telegramAutomation.handle(msg) : notifyInbox(msg),
+  onActivity: (event) => activity.record(event),
 });
 // Qo'ng'iroq/hisob xizmati (sidecar) o'zi yoqiladi va qulasa qayta yoqiladi (sinovlarda o'chiq: haqiqiy akkauntga tegmaydi)
 const sidecarGuard = createSidecarGuard({
@@ -468,8 +471,10 @@ telegramAutomation = createTelegramAutomation({
     d.out[`auto-${peer}-${id}`] = { peer, id, who, at: Date.now(), voice: !!voice };
     relaySave();
   },
+  onEvent: (event) => activity.record(event),
 });
 telegramAutomation.syncKnownContacts();
+telegramAutomation.start();
 
 // ---------- agent egasiga telefon qiladi (CALL: qatori) ----------
 let lastAgentCall = 0;
@@ -892,6 +897,7 @@ async function confirmSend({ peer, name, text, source = 'text', replyTo = 0, msg
     }
   }
   const id = ++routeSeq;
+  activity.record({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: "Hisob xabari tasdig'i kutilyapti", detail: String(text).slice(0, 240), peer: String(peer), direction: 'out' });
   pendingSend.set(id, { peer, name, text: String(text).slice(0, 3500), ts: Date.now(), source, replyTo: replyTo || msgId || 0 });
   return say(`📱 Agent hisobidan yuboriladi\n👤 Kimga: ${name}\n💬 «${String(text).slice(0, 3500)}»\n\nYuboraymi?`,
     { markup: kb([[btn('✅ Yubor', `acc:ok:${id}`), btn('✏️ Tahrirla', `acc:edit:${id}`), btn('❌ Bekor', `acc:no:${id}`)]]) });
@@ -1923,7 +1929,10 @@ async function onCallback(cq) {
       }
       if (a === 'edit') { tg.answerCallback(cq.id); await clearButtons(cq); awaiting = { kind: 'acc-edit', pid: id, ts: Date.now() }; return void say('✏️ Yangi matnni yozing (yoki ovozli ayting):'); }
       pendingSend.delete(id);
-      if (a === 'no') { tg.answerCallback(cq.id, 'Bekor qilindi'); await clearButtons(cq); return void say('❌ Bekor qilindi. Hech narsa yuborilmadi.'); }
+      if (a === 'no') {
+        activity.record({ type: 'telegram', action: 'message_cancelled', status: 'cancelled', title: 'Xabar yuborilmadi', detail: p.name ? String(p.name).slice(0, 120) : '', peer: String(p.peer || ''), direction: 'out' });
+        tg.answerCallback(cq.id, 'Bekor qilindi'); await clearButtons(cq); return void say('❌ Bekor qilindi. Hech narsa yuborilmadi.');
+      }
       if (a === 'ok') {
         tg.answerCallback(cq.id, 'Yuborilmoqda...');
         try {
@@ -2038,6 +2047,22 @@ async function onCallback(cq) {
 }
 
 // ---------- kiruvchi xabarlar ----------
+const staleBatch = { count: 0, items: [], timer: null };
+function noteStaleMessage(text) {
+  staleBatch.count++;
+  const item = shortTitle(text || '[media]', 70);
+  if (staleBatch.items.length < 5 && !staleBatch.items.includes(item)) staleBatch.items.push(item);
+  if (staleBatch.timer) clearTimeout(staleBatch.timer);
+  staleBatch.timer = setTimeout(async () => {
+    const count = staleBatch.count;
+    const items = staleBatch.items.join('; ');
+    staleBatch.count = 0; staleBatch.items = []; staleBatch.timer = null;
+    try { await say(`⏱ Bot o'chiq payti ${count} ta eski xabar o'tkazib yuborildi${items ? `: ${items}` : ''}. Kerak bo'lsa qayta yuboring.`); }
+    catch (e) { log.warn('eski xabar xulosasi yuborilmadi:', e.message); }
+  }, 2000);
+  staleBatch.timer.unref?.();
+}
+
 async function onMessage(m) {
   const text = (m.text || '').trim();
   const cmd = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : '';
@@ -2062,7 +2087,7 @@ async function onMessage(m) {
   }
 
   if (Date.now() / 1000 - m.date > cfg.STALE_MESSAGE_SEC) {
-    await say(`⏱ Bot o'chiq payti kelgan eski xabar o'tkazib yuborildi: «${shortTitle(text || '[media]')}». Kerak bo'lsa qayta yuboring.`);
+    noteStaleMessage(text || '[media]');
     return;
   }
 
@@ -2107,6 +2132,7 @@ function getSnapshot() {
     daily: budget.series(14),
     memory: (() => { const m = memory.status(); return { ok: m.ok, notes: m.notes || 0, vault: m.ok ? path.basename(m.vault) : '', reason: m.reason || '' }; })(),
     call: { enabled: cfg.CALL_ENABLED, active: call.active(), ...(cfg.CALL_ENABLED ? call.status() : {}) },
+    activity: activity.list({ limit: 50 }),
     chat: jobs.chatJob ? jobs.serialize(jobs.chatJob) : null,
     boss: {
       name: ownerName(),
@@ -2837,7 +2863,7 @@ async function main() {
     security.registerSecret(token);
     // Mini App faqat bot tokeni va egasi ma'lum bo'lsa (Telegram imzosini tekshirish uchun ikkalasi kerak)
     const miniapp = cfg.TOKEN && OWNER ? createMiniApp({ ownerId: OWNER, botToken: cfg.TOKEN, getSnapshot, actions: panelActions, logger: log }) : null;
-    panel = createPanel({ cfg, token, getSnapshot, actions: panelActions, logger: log, extras: { audit, miniapp } });
+    panel = createPanel({ cfg, token, getSnapshot, actions: panelActions, logger: log, extras: { audit, miniapp, activity } });
     try {
       const port = await panel.start();
       log.info(`Panel: http://127.0.0.1:${port}/ (havola: Telegramda ⚙️ Sozlamalar → 🧰 Asboblar → 🖥 Panel havolasi)`);
@@ -2883,6 +2909,7 @@ async function main() {
     setInterval(warm, 10 * 60000).unref?.();
   }
   audit.add('start', `Bot ishga tushdi (rejim: ${getMode()})`);
+  activity.record({ type: 'system', action: 'bot_started', status: 'success', title: 'Bot ishlayapti', detail: `Rejim: ${modeText()} · Telegram va sidecar holati kuzatuvi yoqildi.` });
   const telemetry = startTelemetry({
     cfg, usage, version: APP_VERSION, getSettings, log, getProduct: () => brand.productName(),
     // ishlab chiqaruvchi admin panelidan hammaga yozgan xabar: egasiga bir marta

@@ -1,20 +1,20 @@
 {
-  "latestVersion": "3.3.3",
-  "currentVersion": "3.3.3",
-  "releaseName": "Makhsudov AI Agent 3.3.3",
+  "latestVersion": "3.4.0",
+  "currentVersion": "3.4.0",
+  "releaseName": "Makhsudov AI Agent 3.4.0",
   "releaseDate": "2026-12-19",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.3/Makhsudov-AI-Agent-Setup-3.3.3.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.3",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.4.0/Makhsudov-AI-Agent-Setup-3.4.0.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.4.0",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
   "assetSize": "110.6 MB",
-  "assetBytes": 115977858,
-  "sha256": "67693d6533a0b3fffcbf8e3469461f0416504207867a35c49aac3aca32c58cb5",
+  "assetBytes": 115988861,
+  "sha256": "783f54983f52304ed2f4ee4b4b9831ef376c4da268feeffb0bd97f298d4f0e16",
   "urgent": false,
   "changelog": [
-    "Telegram agent akkounti uchun confirm/auto javob rejimlari, takrorlanishga qarshi himoya, limit va ixtiyoriy AI konteksti qo'shildi.",
-    "Egasi va ruxsatli kontaktlar uchun qo'ng'iroq qoidalari, ruxsatsiz qo'ng'iroq haqida egasiga xabar berish tuzildi.",
-    "Hisobdan matnli operatsiyalar STT/TTS'dan mustaqil ishlashi va ovozli javoblar xavfsiz relay papkasi orqali yuborilishi ta'minlandi.",
-    "Chat tarixida jo'natuvchi ma'lumotlari, xabarlar uchun vaqt oralig'i va Telegram avtomatizatsiyasi testlari yaxshilandi."
+    "Classmorphism/glassmorphism uslubida yangi Jonli Faoliyat dashboard'i qo'shildi: Telegram, qo'ng'iroq va sidecar amallari yagona timeline'da.",
+    "IGF Telegram avtonomiyasi persistent dedup, rate-limit, outbox, backfill va FloodWait/privacy backoff bilan bardoshli qilindi.",
+    "Sidecar eventlari async executorga o'tkazildi; restartda eski xabar bildirishnomalari batch qilinadi.",
+    "Activity API, desktop proxy, persistent event storage va yangi avtomatizatsiya/test coverage qo'shildi."
   ]
 }

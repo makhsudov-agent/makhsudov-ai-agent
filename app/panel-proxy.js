@@ -20,6 +20,7 @@ const ALLOWED_ROUTES = {
     /^\/api\/call-status$/,
     /^\/api\/keys-status$/,
     /^\/api\/audit(\?n=\d{1,3})?$/,
+    /^\/api\/activity(\?n=\d{1,3})?$/,
     /^\/api\/logs(\?n=\d{1,3})?$/,
   ],
   POST: [

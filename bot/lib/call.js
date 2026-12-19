@@ -21,7 +21,7 @@ const { createMetrics } = require('./metrics');
 
 const MAX_BODY = 8 * 1024 * 1024;
 
-function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd, notify, onMessage = null, memory = null, metrics = null, onTool = null }) {
+function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd, notify, onMessage = null, memory = null, metrics = null, onTool = null, onActivity = null }) {
   metrics = metrics || createMetrics({ file: cfg.DATA_DIR ? path.join(cfg.DATA_DIR, 'call-metrics.jsonl') : '', log });
   let server = null;
   let session = null;
@@ -34,6 +34,12 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   let account = null;            // agent akkauntining ko'rinadigan nomi (sidecar /health dan)
 
   const enc = (s) => encodeURIComponent(String(s || '').slice(0, 400));
+  const activityEvent = (event) => {
+    try {
+      const result = onActivity?.(event);
+      if (result && typeof result.catch === 'function') result.catch((e) => log.warn?.('activity event xatosi:', e.message));
+    } catch (e) { log.warn?.('activity event xatosi:', e.message); }
+  };
 
   // Gemini Live: oqimli suhbat. Transkriptlar tarixga yoziladi (xotira, agent so'ragan qo'ng'iroq javoblari uchun).
   const live = createLive({
@@ -207,6 +213,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         const who = callerId ? ` (ID ${callerId})` : '';
         audit?.add('call', `${direction} qo'ng'iroq boshlandi${who}${reason ? ` (agent so'radi: ${reason.slice(0, 100)})` : ''}`);
         notify?.(reason ? '📞 Qo\'ng\'iroq ulandi. Men savolimni aytaman.' : `📞 Qo\'ng\'iroq ulandi${who} (${incoming ? 'kiruvchi' : 'chiquvchi'}). Gapiring, men tinglayapman.`);
+        activityEvent({ type: 'call', action: incoming ? 'call_incoming' : 'call_started', status: 'success', title: incoming ? 'Kiruvchi qo\'ng\'iroq ulandi' : 'Qo\'ng\'iroq ulandi', detail: reason || (callerId ? `Telegram ID: ${callerId}` : ''), peer: callerId ? String(callerId) : '', direction: incoming ? 'in' : 'out' });
       } else if (ev.event === 'ended') {
         const mins = session ? Math.max(1, Math.round((Date.now() - session.startedAt) / 60000)) : 0;
         const turns = session ? session.turns : 0;
@@ -221,6 +228,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         session = null;
         audit?.add('call', `qo'ng'iroq tugadi (${mins} daq, ${turns} gap${endedCaller ? `, ID ${endedCaller}` : ''})`);
         notify?.(`📞 Qo'ng'iroq tugadi (${mins} daqiqa, ${turns} ta gap).`);
+        activityEvent({ type: 'call', action: 'call_ended', status: 'info', title: 'Qo\'ng\'iroq tugadi', detail: `${mins} daqiqa · ${turns} ta gap`, peer: endedCaller ? String(endedCaller) : '', direction: ended?.incoming ? 'in' : 'out' });
         if (ended?.reason && onEnd) { // agent so'ragan bo'lsa, egasining javoblari ishni davom ettirish uchun qaytariladi
           const answers = ended.history.filter((m) => m.role === 'user' && !m.seed).map((m) => String(m.text).slice(0, 300));
           Promise.resolve(onEnd({ reason: ended.reason, answers, turns: ended.turns, transcript: ended.history.slice(-14) })).catch((e) => log.warn?.('qo\'ng\'iroq yakuni xatosi:', e.message));
@@ -234,14 +242,17 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
           text: String(ev.text || '').trim(), oldText: String(ev.old_text || '').trim(), file: String(ev.file || ''),
           ttl: Number(ev.ttl) || 0, sentAt: Number(ev.sent_at) || 0, chat: String(ev.chat || ''), edits: Number(ev.edits) || 0,
           mediaChanged: !!ev.media_changed, chatId: Number(ev.chat_id) || Number(ev.from_id) || 0, msgId: Number(ev.msg_id) || 0,
-          private: ev.private === undefined ? true : !!ev.private };
+          private: ev.private === undefined ? true : !!ev.private, backfill: !!ev.backfill };
         if (onMessage) await onMessage(msg);
         else notify?.(`📨 Agent akkaunti (${label})\n👤 ${who}\n${msg.text ? `💬 ${msg.text.slice(0, 600)}` : ''}`);
+        if (ev.backfill) activityEvent({ type: 'telegram', action: 'message_backfill', status: 'info', title: 'Uzilish vaqtida tiklangan xabar', detail: String(msg.text || '').slice(0, 240), peer: String(msg.chatId || msg.fromId || ''), direction: 'in' });
+        else if (ev.event !== 'message' || !onMessage) activityEvent({ type: 'telegram', action: ev.event === 'edited' ? 'message_edited' : 'message_deleted', status: 'info', title: ev.event === 'edited' ? 'Telegram xabari tahrirlandi' : 'Telegram xabari o\'chirildi', detail: String(msg.text || msg.oldText || '').slice(0, 240), peer: String(msg.chatId || msg.fromId || ''), direction: 'in' });
       } else if (ev.event === 'call_blocked') { // ruxsatsiz kiruvchi/chiquvchi qo'ng'iroq: sabab egasiga yetkaziladi
         const uid = Number(ev.user_id) || 0;
         const detail = String(ev.detail || 'ruxsat yo\'q').slice(0, 400);
         audit?.add('call', `qo'ng'iroq rad etildi${uid ? ` (ID ${uid})` : ''}: ${detail}`);
         notify?.(`📞 Qo\'ng\'iroq qabul qilinmadi${uid ? ` (ID ${uid})` : ''}.\n${detail}`);
+        activityEvent({ type: 'call', action: 'call_blocked', status: 'warning', title: 'Qo\'ng\'iroq ruxsati rad etildi', detail, peer: uid ? String(uid) : '', direction: 'in' });
       } else if (ev.event === 'metric') { // sidecar o'lchagan TTFA: egasi gapini tugatgandan birinchi javob ovozigacha
         const mode = ev.mode === 'live' ? 'live' : 'classic';
         const ms = Number(ev.ttfa_ms);
@@ -257,6 +268,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         authError = { msg: String(ev.detail || '').slice(0, 300), at: Date.now() };
         audit?.add('call', 'agent akkaunti ulanmagan');
         if (!(lastErr.msg === authError.msg && Date.now() - lastErr.at < 6 * 3600000)) notify?.(`⚠️ ${authError.msg}`);
+        activityEvent({ type: 'call', action: 'sidecar_auth_error', status: 'error', title: 'Telegram akkounti ulanmagan', detail: authError.msg, peer: '', direction: '' });
         lastErr = { msg: authError.msg, at: Date.now() };
       } else if (ev.event === 'error') {
         audit?.add('call', `sidecar xatosi: ${ev.detail || ''}`);
@@ -264,6 +276,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         const msg = unanswered ? '📞 Qo\'ng\'iroqqa javob berilmadi.' : `⚠️ Qo'ng'iroq xatosi: ${String(ev.detail || '').slice(0, 400)}`;
         if (!(lastErr.msg === msg && Date.now() - lastErr.at < 60000)) notify?.(msg); // bir xil xato 1 daqiqada bir marta
         lastErr = { msg, at: Date.now() };
+        activityEvent({ type: 'call', action: 'call_error', status: 'error', title: 'Qo\'ng\'iroq xatosi', detail: msg, peer: '', direction: '' });
         if (pending && onEnd) { // agent so'ragan qo'ng'iroq ulanmadi: savol matn bilan yuboriladi
           const p = pending; pending = null;
           Promise.resolve(onEnd({ reason: p.reason, answers: [], turns: 0, failed: true })).catch(() => {});
@@ -395,12 +408,14 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
     if (!data.ok) throw new Error(data.error || `HTTP ${res.status}`);
     audit?.add('inbox', `agent akkaunti orqali javob yuborildi (${kind || 'matn'})`);
+    activityEvent({ type: 'telegram', action: 'message_sent', status: 'success', title: 'Agent akkountidan xabar yuborildi', detail: String(text || kind || '').slice(0, 240), peer: String(peer), direction: 'out' });
     return data;
   }
   /** Agent akkaunti orqali yuborilgan xabarni tahrirlaydi. */
   async function editAs({ peer, id, text }) {
     const data = JSON.parse(await sidecar('/edit', { peer, id, text }) || '{}');
     if (!data.ok) throw new Error(data.error || 'tahrirlanmadi');
+    activityEvent({ type: 'telegram', action: 'message_edited', status: 'success', title: 'Agent akkounti xabari tahrirlandi', detail: String(text || '').slice(0, 240), peer: String(peer), direction: 'out' });
     return data;
   }
 
@@ -425,6 +440,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
 
   /** Egasiga qo'ng'iroq qiladi (sidecar akkaunti orqali). */
   async function place(userId, { reason = '' } = {}) {
+    activityEvent({ type: 'call', action: 'call_requested', status: 'pending', title: 'Qo\'ng\'iroq so\'raldi', detail: reason.slice(0, 240), peer: String(userId), direction: 'out' });
     audit?.add('call', reason ? `agent qo'ng'iroq qilmoqda: ${reason.slice(0, 120)}` : 'qo\'ng\'iroq so\'raldi');
     pending = reason ? { reason: String(reason).slice(0, 500), at: Date.now() } : null;
     try { return await sidecar('/call', { user_id: userId }); } catch (e) { pending = null; throw e; }
@@ -432,20 +448,43 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   async function hangup() { return sidecar('/hangup', {}); }
   /** Sidecar ishlayaptimi? { ok, reason } */
   let authError = null;
+  let lastPingOk = null;
   const lastAuthError = () => (authError && Date.now() - authError.at < 24 * 3600000 ? authError.msg : '');
+  const pingState = (ok, reason = '') => {
+    if (lastPingOk === ok) return;
+    lastPingOk = ok;
+    activityEvent({ type: 'system', action: ok ? 'sidecar_online' : 'sidecar_offline', status: ok ? 'success' : 'warning', title: ok ? 'Telegram sidecar faol' : 'Telegram sidecar uzildi', detail: reason, peer: '', direction: '' });
+  };
 
   /** { ok } — ok faqat sidecar tinglayotgan VA Telegram bilan ulangan bo'lsa. listening: jarayon tirikmi. */
   async function ping() {
     try {
       const res = await fetch(`${cfg.CALL_SIDECAR_URL}/health`, { headers: { 'x-call-secret': cfg.CALL_SECRET }, signal: AbortSignal.timeout(4000) });
-      if (res.status === 401) return { ok: false, listening: true, reason: 'qo\'ng\'iroq xizmati kaliti (CALL_SECRET) mos emas: botni qayta ishga tushiring' };
-      if (!res.ok) return { ok: false, listening: true, reason: `sidecar HTTP ${res.status}` };
+      if (res.status === 401) {
+        const reason = 'qo\'ng\'iroq xizmati kaliti (CALL_SECRET) mos emas: botni qayta ishga tushiring';
+        pingState(false, reason);
+        return { ok: false, listening: true, reason };
+      }
+      if (!res.ok) {
+        const reason = `sidecar HTTP ${res.status}`;
+        pingState(false, reason);
+        return { ok: false, listening: true, reason };
+      }
       const j = await res.json().catch(() => ({}));
-      if (j.ok === false) return { ok: false, listening: true, reason: 'agent akkaunti Telegram bilan qayta ulanmoqda (internet uzilgan bo\'lishi mumkin)' };
+      if (j.ok === false) {
+        const reason = 'agent akkaunti Telegram bilan qayta ulanmoqda (internet uzilgan bo\'lishi mumkin)';
+        pingState(false, reason);
+        return { ok: false, listening: true, reason };
+      }
       authError = null;
       if (j.name) account = { name: String(j.name).slice(0, 64), username: String(j.username || '').slice(0, 64) };
+      pingState(true);
       return { ok: true, inCall: !!j.in_call };
-    } catch (e) { return { ok: false, listening: false, reason: `qo'ng'iroq xizmati ishlamayapti (${e.cause?.code || e.message})` }; }
+    } catch (e) {
+      const reason = `qo'ng'iroq xizmati ishlamayapti (${e.cause?.code || e.message})`;
+      pingState(false, reason);
+      return { ok: false, listening: false, reason };
+    }
   }
 
   /** Matnli account operatsiyalari uchun STT/TTS/miya talab qilmagan alohida tekshiruv. */

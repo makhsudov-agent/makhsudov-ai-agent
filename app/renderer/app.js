@@ -95,6 +95,12 @@ function switchView(viewName) {
     p.classList.toggle('active', p.id === `view-${viewName}`);
   });
 
+  // Activity dashboard: start/stop polling based on view visibility
+  if (typeof ActivityDashboard !== 'undefined') {
+    if (viewName === 'activity') ActivityDashboard.activate();
+    else ActivityDashboard.deactivate();
+  }
+
   if (viewName === 'ofis') renderOfficeCanvas();
   if (viewName === 'projects') loadProjects();
   if (viewName === 'settings') { loadSettingsFromEnv(); if (typeof showSection === 'function') showSection(CC.sec); }
@@ -1610,6 +1616,7 @@ const COMMANDS = [
   { id: 'view:agents', title: 'Agentlar Dossieri & Jamoa', desc: '8 ta mutaxassis profili va ixtisosliklari', icon: '👥', cat: 'Bo\'limlar', action: () => switchView('agents') },
   { id: 'view:projects', title: 'Loyihalar & Sandbox', desc: 'Yaratilgan veb-saytlar va kodlarni ko\'rish', icon: '📁', cat: 'Bo\'limlar', action: () => switchView('projects') },
   { id: 'view:metrics', title: 'Tizim Holati & Xarajatlar Tahlili', desc: 'KPI, statistika va AI sarf-xarajati', icon: '📊', cat: 'Bo\'limlar', action: () => switchView('metrics') },
+  { id: 'view:activity', title: 'Jonli Faoliyat Dashboard', desc: 'Agentlar harakatlari real-vaqt kuzatuvi', icon: '📡', cat: 'Bo\'limlar', action: () => switchView('activity') },
   { id: 'view:terminal', title: 'Ichki Server Terminali', desc: 'Fon bot jarayoni stdout/stderr loglari', icon: '🖥️', cat: 'Bo\'limlar', action: () => switchView('terminal') },
   { id: 'view:settings', title: 'Sozlamalar', desc: 'Ruxsatlar, Telegram bot, agent hisobi, AI jamoa va kalitlar', icon: '⚙️', cat: 'Bo\'limlar', action: () => switchView('settings') },
   { id: 'view:updates', title: 'Yangilanishlar & Tizim Nazorati', desc: 'Dastur versiyasi, 1-klik yangilash va diagnostika', icon: '🚀', cat: 'Bo\'limlar', action: () => switchView('updates') },
@@ -1797,6 +1804,11 @@ window.addEventListener('DOMContentLoaded', () => {
   initUpdaterController();
   initDiagnosticsController();
   initCommandPaletteController();
+
+  // Live Activity Dashboard
+  if (typeof ActivityDashboard !== 'undefined') {
+    ActivityDashboard.init();
+  }
 
   // Load all saved settings and keys immediately on startup!
   loadSettingsFromEnv();

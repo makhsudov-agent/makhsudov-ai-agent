@@ -37,6 +37,7 @@ jobs:
       - name: Telegram avtomatizatsiyasi sinovlari
         run: |
           node bot/test/telegram-automation-test.js
+          node bot/test/activity-test.js
           python -m unittest discover -s bot/call -p 'test_*.py'
 
       - name: Update, engine va release sinovlari

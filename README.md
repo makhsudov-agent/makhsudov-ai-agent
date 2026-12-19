@@ -343,6 +343,19 @@ bot/test/             sinovlar                    bot/_backup/         avvalgi v
 
 Log: `bot/logs/bot-YYYY-MM-DD.log` (7 kun, sirlar maskalangan). Ma'lumotlar: `bot/data/` (tarix, xarajat, qulf).
 
+## Jonli Faoliyat Dashboard va Telegram Reliability
+
+Desktop ilovasida **📡 Jonli Faoliyat** bo'limi classmorphism/glassmorphism kartalarda agentning Telegram, qo'ng'iroq va tizim amallarini real-vaqtda ko'rsatadi. U `/api/activity` orqali normalized eventlarni polling qiladi; renderer bevosita network so'rov qilmaydi va panel tokeni ochilmaydi.
+
+- Kiruvchi xabar, chat ochilishi, AI javobi, ✅ tasdiq, yuborilgan xabar, qo'ng'iroq va sidecar holati yagona timeline'da.
+- Dedup, rate-limit va uzilishda qolmagan outbox `bot/data/` ichida persistent saqlanadi; restartdan keyin takror javob bermaydi.
+- Sidecar uzilganda outbox va chegaralangan backfill orqali tiklanish, FloodWait/privacy xatolarida xavfsiz backoff.
+- AI chat konteksti default o'chiq; maxfiy fayllar, tokenlar va session ma'lumotlari activity logga kirmaydi.
+
+```bash
+node bot/test/activity-test.js   # activity API, persistent dedup/outbox va proxy testlari
+```
+
 ## Sinov
 
 ```bash
