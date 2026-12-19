@@ -26,6 +26,9 @@ jobs:
       - name: Paketlar
         run: npm ci
 
+      - name: FFmpeg o'rnatish
+        run: choco install ffmpeg -y --no-progress
+
       - name: Bot sinovlari
         run: node bot/test/run-test.js
         env:
