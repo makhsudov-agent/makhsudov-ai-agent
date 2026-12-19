@@ -19,6 +19,7 @@ const { spawn, execFile } = require('child_process');
 const os = require('os');
 const { panelRequest } = require('./panel-proxy');
 const setupTools = require('./setup-tools');
+const { mergeMissingEnv, migrateSession } = require('./runtime-config');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BOT_DIR = (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')))
@@ -100,6 +101,14 @@ function ensureEnvFile() {
     } else {
       fs.writeFileSync(dirs.envFile, '# Makhsudov Agents Configuration\nPANEL_PORT=8787\nDEFAULT_MODE=xavfsiz\n', 'utf8');
     }
+  }
+  if (app.isPackaged) {
+    // Eski versiyalarda bot/.env va sessiya paket ichida qolishi mumkin edi.
+    // Runtime .env dagi to'ldirilgan qiymatlarni saqlab, faqat bo'shlarni to'ldiramiz.
+    try {
+      mergeMissingEnv(dirs.envFile, path.join(BOT_DIR, '.env'));
+      migrateSession(path.join(BOT_DIR, 'call'), path.join(dirs.dataDir, 'call'));
+    } catch { /* runtime sozlamalari keyinchalik ham tekshiriladi */ }
   }
   return dirs.envFile;
 }

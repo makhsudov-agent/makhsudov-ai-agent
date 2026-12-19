@@ -347,9 +347,18 @@ async function setGhost(el) {
   showToast('Saqlandi, darhol ishlaydi.', 'success');
 }
 
+function updateSidecarStatusChip(r) {
+  const el = document.getElementById('sidecarStatusChip');
+  if (!el) return;
+  const enabled = r?.config?.enabled;
+  el.textContent = enabled === false ? 'O\'chiq' : r?.sidecar ? (r?.ok === false ? 'Sozlanmagan' : 'Onlayn') : 'Ulanmagan';
+  el.title = r?.sidecarReason || r?.reason || r?.error || '';
+}
+
 async function loadCallStatus() {
   const r = await apiCall('/api/call-status');
   CC.callStatus = r && r.ok !== false ? r : { sidecar: null, sidecarReason: r?.error || '' };
+  updateSidecarStatusChip(CC.callStatus);
   const line = $('#ccAcctStatus');
   if (line) {
     const st = acctState();
@@ -758,8 +767,16 @@ function initSettingsController() {
   });
   window.addEventListener('resize', () => { lastChartKey = ''; if (CC.snap) renderCostChart(CC.snap.daily || []); });
 
-  loadCallStatus();
-  setInterval(() => { if (state.server?.running) loadCallStatus(); }, 30000);
+  let callStatusRetries = 0;
+  const refreshCallStatus = async () => {
+    const r = await loadCallStatus();
+    if ((!r || r.sidecar === null) && callStatusRetries < 15) {
+      callStatusRetries += 1;
+      setTimeout(refreshCallStatus, 2000);
+    }
+  };
+  refreshCallStatus();
+  setInterval(() => { loadCallStatus(); }, 30000);
 }
 
 /* Oldin bosilganda hech narsa qilmaydigan tugmalar */
@@ -769,13 +786,17 @@ function initSettingsController() {
     if (el) el.addEventListener('click', async () => { el.disabled = true; try { await run(); } finally { el.disabled = false; } });
   };
   // Qo'ng'iroq bo'limidagi holat yorlig'i (oldin doim "Tekshirilmoqda" bo'lib turardi)
-  const chip = (r) => { const el = document.getElementById('sidecarStatusChip'); if (el) el.textContent = r?.sidecar ? 'Onlayn' : 'Ulanmagan'; };
+  const chip = updateSidecarStatusChip;
   document.querySelector('.nav-item[data-view="call"]')?.addEventListener('click', async () => chip(await apiCall('/api/call-status')));
   const ping = async () => {
     const r = await apiCall('/api/call-status');
     chip(r);
-    if (r && r.sidecar) showToast('Qo\'ng\'iroq xizmati onlayn, qo\'ng\'iroqqa tayyor.', 'success');
-    else showToast(`Qo'ng'iroq xizmati ulanmagan: ${r?.sidecarReason || r?.error || 'javob yo\'q'}`, 'error');
+    if (r && r.sidecar && r.ok !== false) showToast('Qo\'ng\'iroq xizmati onlayn, qo\'ng\'iroqqa tayyor.', 'success');
+    else {
+      const reason = r?.sidecarReason || r?.reason || r?.error || 'javob yo\'q';
+      const prefix = r?.config?.enabled === false ? 'Qo\'ng\'iroq xizmati o\'chiq' : 'Qo\'ng\'iroq xizmati ulanmagan';
+      showToast(`${prefix}: ${reason}`, 'error');
+    }
   };
   on('btnTriggerTelegramCall', async () => {
     showToast('Qo\'ng\'iroq qilinmoqda, Telegramni kuzating...', 'info');
@@ -784,6 +805,8 @@ function initSettingsController() {
   });
   on('btnTestSidecarPing', ping);
   on('btnLaunchSidecar', async () => {
+    const status = await apiCall('/api/call-status');
+    if (status?.config?.enabled === false) return showToast('Avval Sozlamalar → Agent hisobi → Qo\'ng\'iroq xizmatini yoqing.', 'warn');
     const r = await desktopAPI.launchSidecar();
     if (!r?.ok) return showToast(`Ishga tushmadi: ${r?.error || ''}`, 'error');
     showToast('Qo\'ng\'iroq xizmati ishga tushirilmoqda...', 'info');

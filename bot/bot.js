@@ -2411,9 +2411,14 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
     return { ok: true, heard: userText, said: replyText, audioBase64: resAudioBase64, format };
   },
   getCallStatus: async () => {
-    let sidecar = null; let sidecarReason = '';
-    if (cfg.CALL_ENABLED) { const p = await call.ping().catch((e) => ({ ok: false, reason: e.message })); sidecar = !!p.ok; sidecarReason = p.ok ? 'agent akkaunti onlayn, qo\'ng\'iroqqa tayyor' : (call.lastAuthError?.() || p.reason || ''); }
-    return { ...call.status(), sidecar, sidecarReason, config: { enabled: cfg.CALL_ENABLED, live: cfg.CALL_LIVE, ttsEngine: cfg.CALL_TTS_ENGINE || cfg.TTS_ENGINE } };
+    const callStatus = call.status();
+    let sidecar = null; let sidecarReason = callStatus.reason || '';
+    if (cfg.CALL_ENABLED) {
+      const p = await call.ping().catch((e) => ({ ok: false, reason: e.message }));
+      sidecar = !!p.ok;
+      sidecarReason = p.ok ? 'agent akkaunti onlayn, qo\'ng\'iroqqa tayyor' : (call.lastAuthError?.() || p.reason || callStatus.reason || '');
+    }
+    return { ...callStatus, sidecar, sidecarReason, config: { enabled: cfg.CALL_ENABLED, live: cfg.CALL_LIVE, ttsEngine: cfg.CALL_TTS_ENGINE || cfg.TTS_ENGINE } };
   },
   // Paneldan qo'ng'iroq: /qongiroq bilan bir xil yo'l (avval mavjud bo'lmagan call.callAgent chaqirilib, doim xato berardi)
   triggerCall: async ({ reason } = {}) => {

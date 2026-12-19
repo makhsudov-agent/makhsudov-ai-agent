@@ -19,6 +19,7 @@ $py = if ($env:CALL_PYTHON) { $env:CALL_PYTHON } elseif (Test-Path $sourcePy) { 
 $sourceSession = Join-Path $dir 'kibriddin_call'
 $runtimeSession = Join-Path $runtimeCallDir 'kibriddin_call'
 $session = if ($env:CALL_SESSION) { $env:CALL_SESSION } elseif (Test-Path ($sourceSession + '.session')) { $sourceSession } else { $runtimeSession }
+$session = $session -replace '\.session$',''
 $requirements = Join-Path $dir 'requirements.txt'
 
 # Bitta nusxa: ikki sidecar bitta Telegram sessiyasini bir vaqtda ishlatsa, sessiya buziladi
@@ -28,6 +29,11 @@ if (-not $created) { Add-Content $log ("{0} sidecar allaqachon ishlayapti, ikkin
 
 $env:PYTHONIOENCODING = 'utf-8'
 $env:PYTHONUNBUFFERED = '1'
+# Sessiya yo'q bo'lsa Python muhitini boshlab o'rnatmaymiz; aniq sabab bilan chiqamiz.
+if (-not (Test-Path ($session + '.session'))) {
+  Add-Content $log 'agent Telegram akkaunti ulanmagan: AGENT-AKKAUNTNI-ULASH.bat bilan ulang'
+  exit 4
+}
 try {
   # Paketlangan build .venv va sessiyani saqlamaydi: birinchi ishga tushirishda
   # Python muhitini userData ichidagi runtimeCallDir ga yaratamiz.
@@ -42,11 +48,6 @@ try {
       if ($LASTEXITCODE -ne 0) { Add-Content $log "sidecar Python paketlari o'rnatilmadi"; exit 1 }
     }
   }
-  if (-not (Test-Path ($session + '.session'))) {
-    Add-Content $log 'agent Telegram akkaunti ulanmagan: AGENT-AKKAUNTNI-ULASH.bat bilan ulang'
-    exit 4
-  }
-
   $env:BOT_ENV_FILE = $envFile
   $env:BOT_DATA_DIR = $dataDir
   $env:BOT_LOG_DIR = $logDir

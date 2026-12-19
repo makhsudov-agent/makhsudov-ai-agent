@@ -1,20 +1,20 @@
 {
-  "latestVersion": "3.4.0",
-  "currentVersion": "3.4.0",
-  "releaseName": "Makhsudov AI Agent 3.4.0",
+  "latestVersion": "3.4.1",
+  "currentVersion": "3.4.1",
+  "releaseName": "Makhsudov AI Agent 3.4.1",
   "releaseDate": "2026-12-19",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.4.0/Makhsudov-AI-Agent-Setup-3.4.0.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.4.0",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.4.1/Makhsudov-AI-Agent-Setup-3.4.1.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.4.1",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
   "assetSize": "110.6 MB",
-  "assetBytes": 115988861,
-  "sha256": "783f54983f52304ed2f4ee4b4b9831ef376c4da268feeffb0bd97f298d4f0e16",
+  "assetBytes": 115991023,
+  "sha256": "f42d04344a56a726b83092403a5e7a5d65c1a0528f42bd88148cb85f6b61fe3f",
   "urgent": false,
   "changelog": [
-    "Classmorphism/glassmorphism uslubida yangi Jonli Faoliyat dashboard'i qo'shildi: Telegram, qo'ng'iroq va sidecar amallari yagona timeline'da.",
-    "IGF Telegram avtonomiyasi persistent dedup, rate-limit, outbox, backfill va FloodWait/privacy backoff bilan bardoshli qilindi.",
-    "Sidecar eventlari async executorga o'tkazildi; restartda eski xabar bildirishnomalari batch qilinadi.",
-    "Activity API, desktop proxy, persistent event storage va yangi avtomatizatsiya/test coverage qo'shildi."
+    "Paketlangan dasturning runtime .env va Telegram sessiyasi eski sozlamalardan xavfsiz ko'chirilir; mavjud qiymatlar o'zgartirilmaydi.",
+    "Sidecar guard CALL_PYTHON/CALL_SESSION yo'llarini hurmat qiladi va launcher sessiya yo'q bo'lsa venv o'rnatsa ham aniq sabab bilan to'xtaydi.",
+    "Telethon reconciliation min_date xatosi offset_date + reverse=True va datetime hisobi bilan tuzatildi.",
+    "Sidecar holati Onlayn/Ochiq/Sozlanmagan holatlarini to'g'ri ko'rsatadi; yangi runtime va guard sinovlari qo'shildi."
   ]
 }

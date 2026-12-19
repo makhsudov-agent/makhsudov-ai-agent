@@ -1,8 +1,11 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import sidecar
 from ghost import Ghost
@@ -86,6 +89,50 @@ class GhostReliabilityTest(unittest.TestCase):
 
         self.assertEqual(sidecar.flood_wait_seconds(FloodWait()), 7)
         self.assertEqual(sidecar.flood_wait_seconds(RuntimeError("xato")), 0)
+
+
+class GhostReconcileTest(unittest.TestCase):
+    def test_reconcile_uses_supported_telethon_offset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            data.mkdir()
+            captured = {}
+            now = int(time.time())
+
+            class Client:
+                async def iter_dialogs(self, limit):
+                    yield SimpleNamespace(entity=object(), is_user=True, id=20)
+
+                def iter_messages(self, entity, **kwargs):
+                    captured.update(kwargs)
+
+                    async def generate():
+                        yield SimpleNamespace(
+                            out=False, is_private=True, raw_text="salom", id=1,
+                            date=datetime.fromtimestamp(now + 5, timezone.utc), sender_id=30, get_sender=self.sender,
+                        )
+
+                    return generate()
+
+                async def sender(self):
+                    return SimpleNamespace(bot=False)
+
+            client = Client()
+            g = Ghost(client, {"GHOST_ARCHIVE_DIR": str(root / "archive")}, 10, data, lambda p: None)
+            g.last_reconcile = now - 120
+            seen = []
+
+            async def on_new(event):
+                seen.append(event.message.raw_text)
+
+            g.on_new = on_new
+            asyncio.run(g.reconcile_recent())
+            self.assertTrue(captured["reverse"])
+            self.assertIn("offset_date", captured)
+            self.assertNotIn("min_date", captured)
+            self.assertEqual(seen, ["salom"])
+            g.db.close()
 
 
 if __name__ == "__main__":

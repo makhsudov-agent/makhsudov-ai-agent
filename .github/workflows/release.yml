@@ -38,6 +38,7 @@ jobs:
         run: |
           node bot/test/telegram-automation-test.js
           node bot/test/activity-test.js
+          node bot/test/sidecar-guard-env-test.js
           python -m unittest discover -s bot/call -p 'test_*.py'
 
       - name: Update, engine va release sinovlari
@@ -48,6 +49,7 @@ jobs:
           node bot/test/additional-jobs-test.js
           node deploy/setup-tools-test.js
           node deploy/finalize-release-test.js
+          node app/runtime-config.test.js
 
       - name: setup.exe yig'ish
         run: npx electron-builder --win nsis --x64 --publish never

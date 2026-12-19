@@ -22,8 +22,15 @@ function createSidecarGuard({ callDir, logFile, ping, log = console, enabled = t
   const runtimeDataDir = path.resolve(dataDir || process.env.BOT_DATA_DIR || path.join(callDir, '..', 'data'));
   const runtimePython = path.join(runtimeDataDir, 'call', '.venv', platform === 'win32' ? 'Scripts' : 'bin', platform === 'win32' ? 'python.exe' : 'python');
   const runtimeSession = path.join(runtimeDataDir, 'call', 'kibriddin_call.session');
-  const python = hasRuntimeDir && !fs.existsSync(sourcePython) ? runtimePython : sourcePython;
-  const session = hasRuntimeDir && !fs.existsSync(sourceSession) ? runtimeSession : sourceSession;
+  const computedPython = hasRuntimeDir && !fs.existsSync(sourcePython) ? runtimePython : sourcePython;
+  const computedSession = hasRuntimeDir && !fs.existsSync(sourceSession) ? runtimeSession : sourceSession;
+  // Foydalanuvchi .env da CALL_PYTHON/CALL_SESSION ko'rsatsa, mavjud yo'l ustuvor bo'ladi.
+  // .session kengaytmasi run-sidecar.ps1 va sidecar.py uchun bazaga keltiriladi.
+  const explicitPython = String(process.env.CALL_PYTHON || '').trim();
+  const explicitSessionRaw = String(process.env.CALL_SESSION || '').trim();
+  const explicitSession = explicitSessionRaw ? ( /\.session$/i.test(explicitSessionRaw) ? explicitSessionRaw : `${explicitSessionRaw}.session` ) : '';
+  const python = explicitPython && fs.existsSync(explicitPython) ? explicitPython : computedPython;
+  const session = explicitSession && fs.existsSync(explicitSession) ? explicitSession : computedSession;
   const sessionBase = session.replace(/\.session$/i, '');
   const envPath = envFile || process.env.BOT_ENV_FILE || path.join(callDir, '..', '.env');
   let lastLaunch = 0;

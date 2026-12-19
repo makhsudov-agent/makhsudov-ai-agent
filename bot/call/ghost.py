@@ -420,9 +420,19 @@ class Ghost:
                 chat_id = int(dialog.id)
                 row = self.db.execute("SELECT MAX(date) FROM msg WHERE chat_id=?", (chat_id,)).fetchone()
                 after = max(since, int(row[0] or 0))
-                async for m in self.client.iter_messages(entity, limit=20, min_date=datetime.fromtimestamp(after, timezone.utc)):
+                # Telethon'ning qo'llab-quvvatlanadigan parametrlari: offset_date + reverse.
+                # min_date parametri yo'q; reverse=True rejimida offset_date yangi xabarlardan boshlaydi.
+                async for m in self.client.iter_messages(
+                    entity,
+                    limit=60,
+                    offset_date=datetime.fromtimestamp(after, timezone.utc),
+                    reverse=True,
+                ):
                     if sent >= 10:
                         break
+                    message_date = int(m.date.timestamp()) if getattr(m, "date", None) else 0
+                    if message_date <= after:
+                        continue
                     if m.out or not m.is_private or not (m.raw_text or "").strip():
                         continue
                     if self._row(chat_id, m.id) is not None:
