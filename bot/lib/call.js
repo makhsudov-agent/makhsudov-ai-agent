@@ -199,10 +199,14 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
       if (ev.event === 'started') {
         const reason = pending && Date.now() - pending.at < 3 * 60000 ? pending.reason : '';
         pending = null;
-        session = { id: Date.now(), startedAt: Date.now(), history: [], turns: 0, reason };
+        const callerId = Number(ev.user_id) || 0;
+        const incoming = !!ev.incoming;
+        session = { id: Date.now(), startedAt: Date.now(), history: [], turns: 0, reason, callerId, incoming };
         session.timer = setTimeout(() => { hangup().catch(() => {}); }, cfg.CALL_MAX_MIN * 60000);
-        audit?.add('call', reason ? `qo'ng'iroq boshlandi (agent so'radi: ${reason.slice(0, 100)})` : 'qo\'ng\'iroq boshlandi');
-        notify?.(reason ? '📞 Qo\'ng\'iroq ulandi. Men savolimni aytaman.' : '📞 Qo\'ng\'iroq ulandi. Gapiring, men tinglayapman.');
+        const direction = incoming ? 'kiruvchi' : 'chiquvchi';
+        const who = callerId ? ` (ID ${callerId})` : '';
+        audit?.add('call', `${direction} qo'ng'iroq boshlandi${who}${reason ? ` (agent so'radi: ${reason.slice(0, 100)})` : ''}`);
+        notify?.(reason ? '📞 Qo\'ng\'iroq ulandi. Men savolimni aytaman.' : `📞 Qo\'ng\'iroq ulandi${who} (${incoming ? 'kiruvchi' : 'chiquvchi'}). Gapiring, men tinglayapman.`);
       } else if (ev.event === 'ended') {
         const mins = session ? Math.max(1, Math.round((Date.now() - session.startedAt) / 60000)) : 0;
         const turns = session ? session.turns : 0;
@@ -213,8 +217,9 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
           const lines = ended.history.filter((m) => m.role === 'user' && !m.seed).slice(0, 10).map((m) => `- ${String(m.text).slice(0, 120)}`);
           memory.callNote(`${ended.reason ? `Agent so'radi: ${ended.reason}\n` : ''}Egasi nima haqida gaplashdi:\n${lines.join('\n')}`, { minutes: mins, turns });
         }
+        const endedCaller = ended?.callerId || Number(ev.user_id) || 0;
         session = null;
-        audit?.add('call', `qo'ng'iroq tugadi (${mins} daq, ${turns} gap)`);
+        audit?.add('call', `qo'ng'iroq tugadi (${mins} daq, ${turns} gap${endedCaller ? `, ID ${endedCaller}` : ''})`);
         notify?.(`📞 Qo'ng'iroq tugadi (${mins} daqiqa, ${turns} ta gap).`);
         if (ended?.reason && onEnd) { // agent so'ragan bo'lsa, egasining javoblari ishni davom ettirish uchun qaytariladi
           const answers = ended.history.filter((m) => m.role === 'user' && !m.seed).map((m) => String(m.text).slice(0, 300));
@@ -228,9 +233,15 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         const msg = { source: 'agent', event: ev.event, who, fromId: Number(ev.from_id) || 0, kind: String(ev.kind || 'matn'),
           text: String(ev.text || '').trim(), oldText: String(ev.old_text || '').trim(), file: String(ev.file || ''),
           ttl: Number(ev.ttl) || 0, sentAt: Number(ev.sent_at) || 0, chat: String(ev.chat || ''), edits: Number(ev.edits) || 0,
-          mediaChanged: !!ev.media_changed, chatId: Number(ev.chat_id) || Number(ev.from_id) || 0, msgId: Number(ev.msg_id) || 0 };
+          mediaChanged: !!ev.media_changed, chatId: Number(ev.chat_id) || Number(ev.from_id) || 0, msgId: Number(ev.msg_id) || 0,
+          private: ev.private === undefined ? true : !!ev.private };
         if (onMessage) await onMessage(msg);
         else notify?.(`📨 Agent akkaunti (${label})\n👤 ${who}\n${msg.text ? `💬 ${msg.text.slice(0, 600)}` : ''}`);
+      } else if (ev.event === 'call_blocked') { // ruxsatsiz kiruvchi/chiquvchi qo'ng'iroq: sabab egasiga yetkaziladi
+        const uid = Number(ev.user_id) || 0;
+        const detail = String(ev.detail || 'ruxsat yo\'q').slice(0, 400);
+        audit?.add('call', `qo'ng'iroq rad etildi${uid ? ` (ID ${uid})` : ''}: ${detail}`);
+        notify?.(`📞 Qo\'ng\'iroq qabul qilinmadi${uid ? ` (ID ${uid})` : ''}.\n${detail}`);
       } else if (ev.event === 'metric') { // sidecar o'lchagan TTFA: egasi gapini tugatgandan birinchi javob ovozigacha
         const mode = ev.mode === 'live' ? 'live' : 'classic';
         const ms = Number(ev.ttfa_ms);
@@ -437,6 +448,12 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     } catch (e) { return { ok: false, listening: false, reason: `qo'ng'iroq xizmati ishlamayapti (${e.cause?.code || e.message})` }; }
   }
 
+  /** Matnli account operatsiyalari uchun STT/TTS/miya talab qilmagan alohida tekshiruv. */
+  async function accountReady() {
+    const p = await ping();
+    return p.ok ? { ok: true } : { ok: false, reason: lastAuthError() || p.reason || 'agent akkaunti xizmati ishlamayapti' };
+  }
+
   function start() {
     return new Promise((resolve, reject) => {
       server = http.createServer((req, res) => { handle(req, res).catch((e) => { log.warn?.('call ko\'prik xatosi:', e.message); try { res.writeHead(500); res.end('xato'); } catch { /* yopilgan */ } }); });
@@ -446,7 +463,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
   function stop() { live.closeAll(); if (session?.timer) clearTimeout(session.timer); return new Promise((r) => { if (server) server.close(() => r()); else r(); }); }
 
-  return { start, stop, status, place, hangup, ping, sendAs, editAs, inbox, dialogs, readChat, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
+  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
 }
 
 module.exports = { createCall };

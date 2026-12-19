@@ -11,16 +11,17 @@
  */
 const { detectAccount, stripCase, norm } = require('./intent');
 
-const ACTIONS = ['check', 'dialogs', 'read', 'send', 'call_me', 'unknown'];
+const ACTIONS = ['check', 'dialogs', 'read', 'send', 'call', 'call_me', 'unknown'];
 
 const PLAN_SYSTEM = `You turn the owner's instruction about HIS OWN Telegram account into exactly ONE JSON object. Output ONLY the JSON.
-Schema: {"action":"check|dialogs|read|send|call_me|unknown","target":"","text":"","hours":24,"reply":""}
+Schema: {"action":"check|dialogs|read|send|call|call_me|unknown","target":"","text":"","hours":24,"reply":""}
 - check: show new incoming messages (hours = how far back, default 24).
 - dialogs: list recent chats.
 - read: show what a person wrote / open a chat with "target".
 - send: send a message from his account to "target". If he gave the words, copy them exactly (drop "deb yoz", "de"). If he asked you to compose ("chiroyli tabrik yoz", "uzr so'ra"), write a short, natural, polite message in his language. Never invent facts, dates or promises he did not state. If he did not say what to write, leave "text" empty.
+- call: he wants a call to ANOTHER person ("target"). The bot will check the owner's call permission before dialing.
 - call_me: he wants a call to HIMSELF.
-- unknown: anything else, or a call to ANOTHER person (not available). Put one short Uzbek sentence in "reply".
+- unknown: anything else. Put one short Uzbek sentence in "reply".
 - target: the person exactly as written (name, @username or numeric id), without suffixes -ga/-ka/-qa/-ning/-dan/-ni. Empty if none.`;
 
 function parseJson(s) {
@@ -49,7 +50,7 @@ function fromIntent(d) {
   if (d.kind === 'send') return normalize({ action: 'send', target: d.target, text: d.text });
   if (d.kind === 'call') {
     return d.target
-      ? normalize({ action: 'unknown', reply: `Boshqa odamlarga (${d.target}) AI ovozi bilan qo'ng'iroq qilish hozircha yoqilmagan. Faqat sizga qo'ng'iroq qila olaman: «menga qo'ng'iroq qil».` })
+      ? normalize({ action: 'call', target: d.target })
       : normalize({ action: 'call_me' });
   }
   return null;

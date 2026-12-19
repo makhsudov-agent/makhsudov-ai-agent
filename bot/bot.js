@@ -29,6 +29,7 @@ const { createMemory } = require('./lib/memory');
 const { createFacts } = require('./lib/facts');
 const cloudlink = require('./lib/cloudlink');
 const { createCall } = require('./lib/call');
+const { createTelegramAutomation } = require('./lib/telegram-automation');
 const { createSidecarGuard } = require('./lib/sidecar-guard');
 const gemini = require('./lib/gemini');
 const { createGateway } = require('./lib/gateway');
@@ -151,13 +152,14 @@ const brain = createBrain({
     if (!r.ok) reject(new Error(r.reason));
   }),
 });
+let telegramAutomation = null;
 const call = createCall({
   cfg, log, stt, tts, brain, audit, memory,
   onTool: (name, args) => callTool(name, args),
   onTask: async (t) => { await say(`📞 Qo'ng'iroqdan topshiriq: «${shortTitle(t, 120)}»`); await submitTask({ text: t, source: 'voice' }); },
   onEnd: (r) => onCallEnd(r),
   notify: (t) => say(t),
-  onMessage: (msg) => notifyInbox(msg),
+  onMessage: (msg) => telegramAutomation ? telegramAutomation.handle(msg) : notifyInbox(msg),
 });
 // Qo'ng'iroq/hisob xizmati (sidecar) o'zi yoqiladi va qulasa qayta yoqiladi (sinovlarda o'chiq: haqiqiy akkauntga tegmaydi)
 const sidecarGuard = createSidecarGuard({
@@ -261,22 +263,31 @@ const GHOST_OPTS = [
   ['offline', 'Onlayn ko\'rinmaslik', 'GHOST_OFFLINE'],
   ['groups', 'Guruh xabarlari ham', 'GHOST_GROUPS'],
   ['voice_reply', 'Javobni ovozli xabar qilib yuborish', 'GHOST_VOICE_REPLY'],
+  ['auto_call', 'Avtomatik qo\'ng\'iroq (kontaktlar)', 'GHOST_AUTO_CALL'],
+  ['ai_context', 'Xabar kontekstini AI ga berish', 'GHOST_AI_CONTEXT'],
 ];
+const GHOST_DEFAULT_FALSE = new Set(['groups', 'voice_reply', 'auto_call', 'ai_context']);
 function ghostSettings() {
   const env = (k, d) => { const v = process.env[k]; return v == null || v === '' ? d : !/^(0|false|off|no|yoq)$/i.test(v.trim()); };
   const s = {};
-  for (const [k, , e] of GHOST_OPTS) s[k] = env(e, (k === 'groups' || k === 'voice_reply') ? false : (k === 'enabled' ? NOTIFY_STRANGERS : true));
+  for (const [k, , e] of GHOST_OPTS) s[k] = env(e, GHOST_DEFAULT_FALSE.has(k) ? false : (k === 'enabled' ? NOTIFY_STRANGERS : true));
   try { Object.assign(s, JSON.parse(fs.readFileSync(GHOST_FILE, 'utf8'))); } catch {}
+  const ar = String(s.auto_reply || process.env.GHOST_AUTO_REPLY || 'confirm').toLowerCase();
+  s.auto_reply = ['off', 'confirm', 'auto'].includes(ar) ? ar : 'confirm';
+  s.call_mode = String(process.env.GHOST_CALL_MODE || s.call_mode || 'known').toLowerCase() === 'all' ? 'all' : 'known';
   return s;
 }
 function ghostMenu() {
   const s = ghostSettings();
   const lines = GHOST_OPTS.map(([k, label]) => `${s[k] ? '✅' : '⬜️'} ${label}`);
-  const text = ['👻 Agent akkaunti kuzatuvi (AyuGram uslubida, lokal)', '',
+  const text = ['👻 Agent akkaunti kuzatuvi va avtomatlashtirish', '',
     ...lines, '',
+    `🤖 Avto javob: ${s.auto_reply} · 📞 Avto qo'ng'iroq: ${s.auto_call ? 'yoqiq' : "o'chir"} (${s.call_mode}) · 🧠 AI konteksti: ${s.ai_context ? 'yoqi' : "o'chir"}`,
     'Xabarlar o\'qilgan deb belgilanmaydi, bir martalik media ochilmasdan saqlanadi.',
     `Arxiv faqat shu kompyuterda (OneDrive'dan tashqarida): ${ARCHIVE_DIR}`].join('\n');
   const kb = GHOST_OPTS.map(([k, label]) => [{ text: `${s[k] ? '✅' : '⬜️'} ${label}`, callback_data: `gh:${k}` }]);
+  kb.push([{ text: `🤖 Avto javob: ${s.auto_reply}`, callback_data: 'gh:auto_reply' }]);
+  kb.push([{ text: `📞 Qo'ng'iroq rejimi: ${s.call_mode}`, callback_data: 'gh:call_mode' }]);
   return { text, markup: { inline_keyboard: kb } };
 }
 
@@ -320,6 +331,7 @@ function knownContacts() {
 async function accountDialogs() {
   if (Date.now() - dialogCache.at < 60000 && dialogCache.list.length) return dialogCache.list;
   try { dialogCache.list = await call.dialogs({ limit: 50 }); dialogCache.at = Date.now(); } catch (e) { log.warn('suhbatlar olinmadi:', e.message); }
+  telegramAutomation?.syncKnownContacts();
   return dialogCache.list;
 }
 /** So'nggi 15 daqiqadagi agent hisobi bildirishnomasi (Reply qilinmagan javobni taklif qilish uchun). */
@@ -331,8 +343,8 @@ function lastRelayTarget() {
 
 /** Egasining javobini (matn yoki media) agent akkaunti orqali yuboradi. */
 async function relayReply(m, t) {
-  const st = call.status();
-  if (!st.ok) return say(`⚠️ Javob yuborilmadi: qo'ng'iroq sidecar'i ishlamayapti (${st.reason}).`);
+  const rd = await sidecarReady({ quiet: true });
+  if (!rd.ok) return say(`⚠️ Javob yuborilmadi: agent hisobi xizmati ishlamayapti (${rd.reason}).`);
   const text = m.text || m.caption || '';
   const mk = relayKind(m);
   const relayDir = path.join(cfg.DATA_DIR, 'tmp', 'relay');
@@ -443,6 +455,21 @@ async function notifyInbox({ source, event = 'message', who, kind, text, oldText
     if (peer) relayRemember(ids, { peer, msgId: event === 'deleted' ? 0 : msgId, who });
   } catch (e) { log.warn('inbox bildirishnomasi yuborilmadi:', e.message); }
 }
+
+telegramAutomation = createTelegramAutomation({
+  cfg, log, call, llm, tts,
+  getSettings: ghostSettings,
+  getKnownContacts: knownContacts,
+  onReport: notifyInbox,
+  onConfirm: confirmSend,
+  onNotice: (text) => say(text),
+  onSent: ({ peer, id, who, voice }) => {
+    const d = relayData();
+    d.out[`auto-${peer}-${id}`] = { peer, id, who, at: Date.now(), voice: !!voice };
+    relaySave();
+  },
+});
+telegramAutomation.syncKnownContacts();
 
 // ---------- agent egasiga telefon qiladi (CALL: qatori) ----------
 let lastAgentCall = 0;
@@ -774,19 +801,57 @@ async function chatReply(text, source = 'text') {
 
 const dname = (d) => `${d.name || d.username || d.id}${d.username && d.name && d.name !== d.username ? ' (@' + d.username + ')' : ''}`;
 
+/** 📞 Agent hisobidan boshqa kontaktga qo'ng'iroq: ruxsat lokal tekshiriladi, so'ng sidecar qo'ng'iroq qiladi. */
+async function accountCall(target, source = 'text', known = null) {
+  const rd = await sidecarReady({ quiet: true });
+  if (!rd.ok) return say(`⚠️ Qo'ng'iroq xizmati ishlamayapti: ${rd.reason}`);
+  if (call.active()) return say('📞 Qo\'ng\'iroq allaqachon davom etmoqda.');
+  const d = known || await (async () => {
+    await accountDialogs();
+    const found = resolveTarget(String(target || ''), knownContacts());
+    if (!found.match) {
+      if (found.candidates.length) {
+        const id = ++routeSeq;
+        pendingSend.set(id, { action: 'call', text: '', candidates: found.candidates, ts: Date.now(), source });
+        return say(`🔎 «${target}» — bir nechta mos kontakt bor. Qaysi biri?`, { markup: kb(found.candidates.map((c, i) => [btn(dname(c).slice(0, 40), `acc:pick:${id}:${i}`)])) });
+      }
+      return say(`🔎 «${target}» agent hisobi kontaktlarida topilmadi. @username yoki ID bilan yozing.`);
+    }
+    return found.match;
+  })();
+  if (!d || typeof d !== 'object') return undefined;
+  const peerId = Number(d.id);
+  if (!Number.isFinite(peerId) || peerId <= 0) return say('🔎 Qo\'ng\'iroq uchun raqamli Telegram ID kerak. Kontaktni suhbatlar ro\'yxatidan tanlang.');
+  const allowed = peerId === Number(OWNER) || !!telegramAutomation?.allowedCaller(peerId);
+  if (!allowed) {
+    return say(`📞 ${dname(d)} ga qo'ng'iroqqa ruxsat yo'q.\nAvtomatik qo'ng'iroq o'chirilgan yoki bu kontakt known ro'yxatida emas.\n/kuzatuv bo'limida auto_call ni yoqing va call_mode = known (kontaktlar) yoki all (barchasi) ni tanlang.`);
+  }
+  const st = call.status();
+  if (!st.ok) return say(`📞 Qo'ng'iroq uchun STT/TTS/miya sozlanmagan: ${st.reason}`);
+  const p = await call.ping();
+  if (!p.ok) return say(`⚠️ Agent akkaunti ulanmagan: ${call.lastAuthError() || p.reason}`);
+  try {
+    await call.place(peerId, { reason: `Hisob buyrug'i: ${dname(d)}` });
+    audit.add('account', `qo'ng'iroq so'raldi -> ${dname(d)} (${source})`);
+    return say(`📞 ${dname(d)} ga qo'ng'iroq qilinmoqda... Telegramda kiruvchi chaqiruvni qabul qiling.`);
+  } catch (e) {
+    return say(`⚠️ Qo'ng'iroq qilinmadi: ${security.maskSecrets(e.message).slice(0, 240)}`);
+  }
+}
+
 /** 📱 Hisob agenti: reja (qoida yoki AI, faqat buyruq matni) -> lokal ism topish -> bajarish / tasdiq. */
 async function runAccount(r, source = 'text') {
-  const st = call.status();
-  if (!st.ok) return say(`📱 Agent hisobi hozir ulanmagan: ${st.reason}\n\nSozlash: SOZLASH-QONGIROQ.bat`);
+  // Matnli o'qish/yuborish STT, TTS yoki miya sozlanmagan bo'lmasa ham ishlashi kerak.
   const rd = await sidecarReady();
   if (!rd.ok) return say(`⚠️ Agent hisobi xizmati ishlamayapti: ${rd.reason}`, { markup: kb([[btn('🔄 Qayta urinish', 'go:hisob:menyu')]]) });
   let plan;
   try { plan = await accountAgent.plan(r.text || '', { contacts: knownContacts() }); }
   catch (e) { log.warn('hisob rejasi tuzilmadi:', e.message); return say('⚠️ Buyruqni tahlil qilib bo\'lmadi. Aniqroq yozing: «hisobni tekshir» yoki «@user ga yoz: matn».'); }
   audit.add('account', `reja: ${plan.action}${plan.target ? ' -> ' + plan.target : ''} (${plan.via}, ${source})`);
-  if (plan.action === 'check') return onCommand('/hisob', 'tekshir');
+  if (plan.action === 'check') return onCommand('/hisob', `tekshir ${plan.hours || 24}`);
   if (plan.action === 'dialogs') return onCommand('/hisob', 'suhbatlar');
   if (plan.action === 'call_me') return onCommand('/qongiroq', '');
+  if (plan.action === 'call') return plan.target ? accountCall(plan.target, source) : onCommand('/qongiroq', '');
   if (plan.action === 'read' || plan.action === 'send') {
     if (!plan.target) return say(plan.action === 'send' ? '✍️ Kimga yozay? Masalan: «Dilnozaga ertaga keling deb yoz».' : 'Kimning xabarlarini ko\'rsatay? Masalan: «Dilnoza nima yozdi?»');
     await accountDialogs();
@@ -799,11 +864,12 @@ async function runAccount(r, source = 'text') {
     }
     return accountAct(plan.action, found.match, plan.text, source);
   }
-  return say(`📱 ${plan.reply || 'Bu buyruqni hisob orqali bajara olmayman.'}\n\nMisollar:\n• hisobni tekshir\n• suhbatlarni ko'rsat\n• Dilnoza nima yozdi?\n• Dilnozaga ertaga keling deb yoz\n• menga qo'ng'iroq qil`);
+  return say(`📱 ${plan.reply || 'Bu buyruqni hisob orqali bajara olmayman.'}\n\nMisollar:\n• hisobni tekshir\n• suhbatlarni ko'rsat\n• Dilnoza nima yozdi?\n• Dilnozaga ertaga keling deb yoz\n• Ali ga qo'ng'iroq qil\n• menga qo'ng'iroq qil`);
 }
 
 async function accountAct(action, d, text, source) {
   if (action === 'read') return onCommand('/hisob', `oqi ${d.id}`);
+  if (action === 'call') return accountCall(String(d.id), source, d);
   if (!text) { awaiting = { kind: 'acc-text', peer: d.id, name: dname(d), ts: Date.now() }; return say(`✍️ ${dname(d)} ga nima deb yozay? (matn yoki ovoz)`); }
   return confirmSend({ peer: d.id, name: dname(d), text, source });
 }
@@ -813,11 +879,11 @@ const OWNER_SEND_SOURCES = new Set(['text', 'voice', 'panel']);
 const autoSendOn = (source) => automation().account_auto_send === true && OWNER_SEND_SOURCES.has(source);
 
 /** Hisobdan yuborishdan oldin egasining ✅ tasdig'i (AI yozgan matn ham, egasi aytgani ham). Avto-yuborish yoqilgan bo'lsa darhol. */
-async function confirmSend({ peer, name, text, source = 'text' }) {
+async function confirmSend({ peer, name, text, source = 'text', replyTo = 0, msgId = 0 }) {
   if (autoSendOn(source)) {
     const t = String(text).slice(0, 3500);
     try {
-      const r = await accountSend({ peer, name, text: t });
+      const r = await accountSend({ peer, name, text: t, replyTo: replyTo || msgId });
       audit.add('account', `avto-yuborish (${source}) -> ${name}`);
       return say(`✅ Agent hisobidan yuborildi (avto, tasdiqsiz)${r.asVoice ? ' · ovozli xabar' : ''}\n👤 ${name}\n💬 «${t}»`);
     } catch (e) {
@@ -826,7 +892,7 @@ async function confirmSend({ peer, name, text, source = 'text' }) {
     }
   }
   const id = ++routeSeq;
-  pendingSend.set(id, { peer, name, text: String(text).slice(0, 3500), ts: Date.now(), source });
+  pendingSend.set(id, { peer, name, text: String(text).slice(0, 3500), ts: Date.now(), source, replyTo: replyTo || msgId || 0 });
   return say(`📱 Agent hisobidan yuboriladi\n👤 Kimga: ${name}\n💬 «${String(text).slice(0, 3500)}»\n\nYuboraymi?`,
     { markup: kb([[btn('✅ Yubor', `acc:ok:${id}`), btn('✏️ Tahrirla', `acc:edit:${id}`), btn('❌ Bekor', `acc:no:${id}`)]]) });
 }
@@ -837,9 +903,15 @@ async function accountSend(p) {
   try {
     if (ghostSettings().voice_reply && tts.status().ok) {
       const v = await tts.synthesize(p.text, { format: 'ogg' });
-      if (v && v.path) { file = v.path; kind = 'voice'; asVoice = true; }
+      if (v && v.path) {
+        const relayDir = path.join(cfg.DATA_DIR, 'tmp', 'relay');
+        fs.mkdirSync(relayDir, { recursive: true });
+        const target = path.join(relayDir, `account-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${path.extname(v.path) || '.ogg'}`);
+        fs.renameSync(v.path, target);
+        file = target; kind = 'voice'; asVoice = true;
+      }
     }
-    await call.sendAs({ peer: p.peer, text: asVoice ? '' : p.text, file, kind });
+    await call.sendAs({ peer: p.peer, text: asVoice ? '' : p.text, file, kind, replyTo: p.replyTo || 0 });
     audit.add('account', `yuborildi -> ${p.name}${asVoice ? ' (ovoz)' : ''}`);
     return { ok: true, asVoice };
   } finally { if (file) fs.rm(file, { force: true }, () => {}); }
@@ -1572,6 +1644,7 @@ async function onCommand(cmd, arg, m) {
       const st = await sidecarReady();
       if (!st.ok) return say(`⚠️ Agent hisobi xizmati ishlamayapti: ${st.reason}`, { markup: kb([[btn('🔄 Qayta urinish', `go:hisob:${arg || 'menyu'}`.slice(0, 64))]]) });
       const sub = (arg.split(/\s+/)[0] || 'tekshir').toLowerCase();
+      const hours = Math.max(1, Math.min(24 * 30, Number(arg.split(/\s+/)[1]) || 24));
       const accKb = kb([[btn('📥 Yangi xabarlar', 'go:hisob:tekshir'), btn('💬 Suhbatlar', 'go:hisob:suhbatlar')], [btn('✍️ Xabar yozish', 'go:hisob:yoz'), btn('👻 Kuzatuv', 'go:kuzatuv')]]);
       if (sub === 'menyu') {
         return say('📱 Agent Telegram hisobi: ulangan ✅\n\nTugmani tanlang yoki shunchaki yozing: «hisobni tekshir», «Dilnoza nima yozdi?», «Dilnozaga ertaga keling deb yoz». Yuborishdan oldin doim ✅ tasdiq so\'raladi.\n\nKelgan xabarga javob: bildirishnomaga Reply qiling.', { markup: accKb });
@@ -1588,11 +1661,11 @@ async function onCommand(cmd, arg, m) {
       const clean = (s) => security.maskSecrets(String(s || '')).replace(/\s+/g, ' ').trim();
       try {
         if (sub === 'tekshir' || sub === 'xabar' || sub === 'yangi') {
-          const since = Math.floor(Date.now() / 1000 - 24 * 3600);
+          const since = Math.floor(Date.now() / 1000 - hours * 3600);
           const msgs = await call.inbox({ since, limit: 30 });
-          if (!msgs.length) return say('📭 Agent hisobiga so\'nggi 24 soatda yangi kiruvchi xabar kelmagan.', { markup: accKb });
+          if (!msgs.length) return say(`📭 Agent hisobiga so\'nggi ${hours} soatda yangi kiruvchi xabar kelmagan.`, { markup: accKb });
           const lines = msgs.slice(0, 20).map((x) => `• ${clean(fmtWho(x))} — ${ago(x.date)} oldin${x.deleted ? ' 🗑' : ''}${x.ttl ? ' ⏳bir martalik' : ''}\n  ${x.kind}${x.has_media ? ' 📎' : ''}: ${clean(x.text) || '(matnsiz)'}`.slice(0, 350));
-          return say(`📥 Agent hisobiga kelgan xabarlar (24 soat, ${msgs.length} ta):\n\n${lines.join('\n')}${msgs.length > 20 ? '\n\n…' : ''}`, { markup: accKb });
+          return say(`📥 Agent hisobiga kelgan xabarlar (${hours} soat, ${msgs.length} ta):\n\n${lines.join('\n')}${msgs.length > 20 ? '\n\n…' : ''}`, { markup: accKb });
         }
         if (sub === 'suhbatlar' || sub === 'chatlar') {
           const ds = await call.dialogs({ limit: 15 });
@@ -1609,7 +1682,10 @@ async function onCommand(cmd, arg, m) {
           const peer = /^-?\d+$/.test(peerArg) ? Number(peerArg) : (peerArg.startsWith('@') ? peerArg : '@' + peerArg);
           const msgs = await call.readChat({ peer, limit: 15 });
           if (!msgs.length) return say('Bu chatda xabar yo\'q.');
-          const lines = msgs.slice().reverse().map((x) => `${x.out ? '➡️' : '⬅️'} ${ago(x.date)}: ${clean(x.text) || '(' + x.kind + ')'}`.slice(0, 250));
+          const lines = msgs.slice().reverse().map((x) => {
+            const who = x.out ? 'Agent' : clean(fmtWho(x));
+            return `${x.out ? '➡️' : '⬅️'} ${who} · ${ago(x.date)}: ${clean(x.text) || '(' + x.kind + ')'}`.slice(0, 250);
+          });
           return say(`💬 ${clean(String(peer))} bilan suhbat:\n\n${lines.join('\n')}`, { markup: kb([[btn('✍️ Javob yozish', `yz:${peer}`.slice(0, 64)), btn('⬅️ Suhbatlar', 'go:hisob:suhbatlar')]]) });
         }
         if (arg) return runAccount({ text: arg }, 'text');
@@ -1743,14 +1819,25 @@ async function onCallback(cq) {
   const [kind, a, b] = parts;
   try {
     if (kind === 'gh') { // /kuzatuv tugmalari: sozlama darhol sidecar'da kuchga kiradi (data/ghost.json)
-      if (!GHOST_OPTS.some(([k]) => k === a)) return void tg.answerCallback(cq.id);
       const s = ghostSettings();
-      s[a] = !s[a];
+      let notice = '';
+      if (a === 'auto_reply') {
+        s.auto_reply = s.auto_reply === 'off' ? 'confirm' : s.auto_reply === 'confirm' ? 'auto' : 'off';
+        notice = `Avto javob: ${s.auto_reply}`;
+      } else if (a === 'call_mode') {
+        s.call_mode = s.call_mode === 'all' ? 'known' : 'all';
+        notice = `Qo'ng'iroq rejimi: ${s.call_mode}`;
+      } else {
+        if (!GHOST_OPTS.some(([k]) => k === a)) return void tg.answerCallback(cq.id);
+        s[a] = !s[a];
+        notice = s[a] ? 'Yoqildi' : 'O\'chirildi';
+      }
       store.writeJsonAtomic(GHOST_FILE, s);
-      audit.add('settings', `kuzatuv: ${a} = ${s[a] ? 'yoqildi' : 'o\'chirildi'}`);
+      if (a === 'auto_call' || a === 'call_mode') telegramAutomation?.syncKnownContacts();
+      audit.add('settings', `kuzatuv: ${a} = ${notice}`);
       const m = ghostMenu();
       await tg.editText(cq.message.chat.id, cq.message.message_id, m.text, m.markup).catch(() => {});
-      return void tg.answerCallback(cq.id, s[a] ? 'Yoqildi' : 'O\'chirildi');
+      return void tg.answerCallback(cq.id, notice);
     }
     if (kind === 'nm') { // jamoa ismlari: qaysi ism o'zgaradi
       const slot = NAME_SLOTS()[a];
@@ -2318,16 +2405,16 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
     }
   },
   // Dashboard'dan agent HISOBINI bevosita boshqarish (chatni chetlab, tez va bepul)
-  account: async ({ action = 'tekshir', peer = '' } = {}) => {
+  account: async ({ action = 'tekshir', peer = '', hours = 24 } = {}) => {
     if (!cfg.CALL_ENABLED) return { ok: false, error: 'Qo\'ng\'iroq/hisob xizmati o\'chiq (CALL_ENABLED)' };
     const p = await call.ping().catch((e) => ({ ok: false, reason: e.message }));
     if (!p.ok) return { ok: false, error: call.lastAuthError?.() || p.reason || 'sidecar ishlamayapti' };
     const clean = (s) => security.maskSecrets(String(s || '')).replace(/\s+/g, ' ').trim();
     try {
       if (action === 'suhbatlar' || action === 'dialogs') return { ok: true, action, dialogs: (await call.dialogs({ limit: 20 })).map((d) => ({ ...d, name: clean(d.name) })) };
-      if (action === 'oqi' || action === 'read') { if (!peer) return { ok: false, error: 'peer kerak' }; return { ok: true, action, messages: (await call.readChat({ peer, limit: 20 })).map((x) => ({ ...x, text: clean(x.text) })) }; }
-      const since = Math.floor(Date.now() / 1000 - 24 * 3600);
-      return { ok: true, action: 'tekshir', messages: (await call.inbox({ since, limit: 40 })).map((x) => ({ ...x, from_name: clean(x.from_name), text: clean(x.text) })) };
+      if (action === 'oqi' || action === 'read') { if (!peer) return { ok: false, error: 'peer kerak' }; return { ok: true, action, messages: (await call.readChat({ peer, limit: 20 })).map((x) => ({ ...x, from_name: clean(x.from_name), username: clean(x.username), text: clean(x.text) })) }; }
+      const since = Math.floor(Date.now() / 1000 - Math.max(1, Math.min(24 * 30, Number(hours) || 24)) * 3600);
+      return { ok: true, action: 'tekshir', hours: Number(hours) || 24, messages: (await call.inbox({ since, limit: 40 })).map((x) => ({ ...x, from_name: clean(x.from_name), text: clean(x.text) })) };
     } catch (e) { return { ok: false, error: security.maskSecrets(e.message).slice(0, 200) }; }
   },
   /** MCP/panel: agent hisobidan yuborish so'rovi. Hech qachon darhol yubormaydi: egasiga ✅/❌ kartasi boradi. */

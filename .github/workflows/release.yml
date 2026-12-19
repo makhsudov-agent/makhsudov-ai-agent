@@ -34,6 +34,11 @@ jobs:
         env:
           BOT_TEST: '1'
 
+      - name: Telegram avtomatizatsiyasi sinovlari
+        run: |
+          node bot/test/telegram-automation-test.js
+          python -m unittest discover -s bot/call -p 'test_*.py'
+
       - name: Update, engine va release sinovlari
         run: |
           node bot/test/updater-test.js

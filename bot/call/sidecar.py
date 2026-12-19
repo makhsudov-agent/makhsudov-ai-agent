@@ -41,7 +41,8 @@ def load_env():
         "TG_API_ID", "TG_API_HASH", "CALL_SECRET", "CALL_PORT", "SIDECAR_PORT", "OWNER_ID",
         "BOT_ENV_FILE", "BOT_DATA_DIR", "BOT_LOG_DIR", "CALL_SESSION", "CALL_PYTHON",
     }
-    env.update({k: v for k, v in os.environ.items() if k in allowed})
+    env.update({k: v for k, v in os.environ.items()
+                if k in allowed or k.startswith("GHOST_") or k in ("CALL_LIVE", "CALL_STREAM")})
     return env
 
 
@@ -147,6 +148,54 @@ def http_post(path, data=b"", headers=None, timeout=60):
         return r.status, dict(r.headers), r.read()
 
 
+def _json_object(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except Exception:  # noqa: BLE001  (buzilgan sozlama xavfsizlik uchun o'chiq)
+        return {}
+
+
+def _env_bool(value, default=False):
+    if value is None or value == "":
+        return default
+    return str(value).strip().lower() not in ("0", "false", "off", "no", "yoq")
+
+
+def telegram_call_allowed(user_id, env=None, data_dir=None, owner_id=None):
+    """Qo'ng'iroq ruxsatini sidecar va Node bir xil qoidada tekshiring.
+
+    Egasi (OWNER_ID) har doim ruxsatli. Boshqalar uchun GHOST_AUTO_CALL va
+    GHOST_CALL_MODE/telegram-automation.json qoida qilib ishlaydi; sozlama
+    bo'lmasa ruxsat bermaymiz (fail-closed).
+    """
+    env = ENV if env is None else env
+    data_dir = DATA_DIR if data_dir is None else Path(data_dir)
+    owner_id = OWNER_ID if owner_id is None else int(owner_id)
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False, "Telegram kullanıcı ID noto'g'ri."
+    if uid <= 0:
+        return False, "Telegram kullanıcı ID topilmadi."
+    if owner_id and uid == owner_id:
+        return True, ""
+    over = _json_object(data_dir / "ghost.json")
+    auto_call = _env_bool(over.get("auto_call", env.get("GHOST_AUTO_CALL")), False)
+    if not auto_call:
+        return False, "Avtomatik qo'ng'iroq o'chirilgan. Egasi /kuzatuv bo'limida auto_call ni yoqishi kerak."
+    mode = str(over.get("call_mode", env.get("GHOST_CALL_MODE") or "known")).strip().lower()
+    if mode != "all":
+        allowed = _json_object(data_dir / "telegram-automation.json").get("allowedCallers") or []
+        try:
+            known = {int(x) for x in allowed}
+        except (TypeError, ValueError):
+            known = set()
+        if uid not in known:
+            return False, "Bu kontakt avtomatik qo'ng'iroq ro'yxatida yo'q. /kuzatuv -> call_mode = known yoki kontaktni saqlang."
+    return True, ""
+
+
 async def main():
     from aiohttp import web
     from telethon import TelegramClient
@@ -168,8 +217,8 @@ async def main():
         await client.disconnect()
         sys.exit(4)
     me = await client.get_me()
-    print(f"Sidecar akkaunti: {me.first_name} (id {me.id}). Faqat OWNER_ID={OWNER_ID} bilan qo'ng'iroq qilinadi.")
-    print("Egasi shu akkauntga qo'ng'iroq qilsa ham avtomatik javob beriladi.")
+    print(f"Sidecar akkaunti: {me.first_name} (id {me.id}). OWNER_ID={OWNER_ID}; boshqa kontaktlar auto_call qoidasi bilan.")
+    print("Egasi shu akkauntga qo'ng'iroq qilsa avtomatik javob beriladi; ruxsatsiz qo'ng'iroqlar egasiga xabarlanadi.")
     calls = PyTgCalls(client)
     loop = asyncio.get_running_loop()
 
@@ -190,9 +239,11 @@ async def main():
         """Fayl ffmpeg orqali 48 kHz mono ga o'tkaziladi: tezlik/kanal xatosi bo'lmaydi."""
         return MediaStream(str(path), audio_parameters=out_params, video_flags=MediaStream.Flags.IGNORE)
 
-    def notify(event, detail="", kind=""):
+    def notify(event, detail="", kind="", **fields):
         try:
-            http_post("/event", json.dumps({"event": event, "detail": str(detail)[:400], "kind": kind}).encode(), {"content-type": "application/json"}, timeout=10)
+            payload = {"event": event, "detail": str(detail)[:400], "kind": kind}
+            payload.update(fields)
+            http_post("/event", json.dumps(payload).encode(), {"content-type": "application/json"}, timeout=10)
         except Exception as e:  # noqa: BLE001
             print("event yuborilmadi:", e)
 
@@ -618,10 +669,12 @@ async def main():
     @calls.on_update(filters.chat_update(ChatUpdate.Status.LEFT_CALL))
     async def on_left(_, update):
         if S["user"] is not None and update.chat_id == S["user"]:
+            uid = int(S["user"])
+            incoming = bool(S.get("incoming"))
             S["user"] = None
             S["utt"].reset()
             await live_stop()
-            notify("ended")
+            notify("ended", user_id=uid, incoming=incoming)
 
     async def cleanup_call(user_id: int, keep_incoming=False):
         """py-tgcalls p2p holatini xatodan keyin tozalamaydi: eski g_a_hash qolib, KEYINGI chiquvchi urinish 'kiruvchi' deb
@@ -638,11 +691,13 @@ async def main():
             pass
 
     async def start_session(user_id: int, incoming=False):
-        if OWNER_ID and user_id != OWNER_ID:
-            raise PermissionError("faqat egasiga qo'ng'iroq qilinadi")
+        allowed, why = telegram_call_allowed(user_id, ENV, DATA_DIR, OWNER_ID)
+        if not allowed:
+            raise PermissionError(why or "bu qo'ng'iroqqa ruxsat yo'q")
         if not incoming:
             await cleanup_call(user_id)  # oldingi muvaffaqiyatsiz urinishdan qolgan eski holatni o'chirish
         S["user"] = user_id
+        S["incoming"] = bool(incoming)
         S["utt"].reset()
         S["clock"].reset()
         S["resp_first"] = True
@@ -668,7 +723,7 @@ async def main():
             print("Ovoz chiqishi: uzluksiz oqim (10 ms kadrlar, jitter bufer)")
         # kiruvchi audio: tashqi manba, kadrlar stream_frame orqali keladi
         await calls.record(user_id, RecordStream(audio=True, audio_parameters=in_params))
-        notify("started")
+        notify("started", kind="incoming" if incoming else "outgoing", user_id=int(user_id), incoming=bool(incoming))
         if await live_start():  # Gemini Live: model o'zi salomlashadi va suhbatni olib boradi
             return
         try:  # oddiy rejim: salomlashish
@@ -680,12 +735,21 @@ async def main():
 
     @calls.on_update(filters.chat_update(ChatUpdate.Status.INCOMING_CALL))
     async def on_incoming(_, update):
-        # egasi o'zi qo'ng'iroq qilsa, avtomatik qabul qilamiz (boshqalarniki rad etiladi)
-        if OWNER_ID and update.chat_id == OWNER_ID and S["user"] is None:
-            try:
-                await start_session(update.chat_id, incoming=True)
-            except Exception as e:  # noqa: BLE001
-                notify_error(e, "kiruvchi qo'ng'iroq xatosi: ")
+        # Egasi har doim, boshqalar faqat auto_call + known/all qoidasi bilan.
+        # Ruxsat bo'lmasa qo'ng'iroqni avtomatik qabul qilmaymiz va egasiga sababni yuboramiz.
+        uid = int(update.chat_id or 0)
+        if S["user"] is not None:
+            if uid != int(S["user"]):
+                notify("call_blocked", "Boshqa qo'ng'iroq hozircha davom etmoqda.", "busy", user_id=uid, incoming=True)
+            return
+        allowed, why = telegram_call_allowed(uid, ENV, DATA_DIR, OWNER_ID)
+        if not allowed:
+            notify("call_blocked", why or "Bu qo'ng'iroqqa ruxsat yo'q.", "permission", user_id=uid, incoming=True)
+            return
+        try:
+            await start_session(uid, incoming=True)
+        except Exception as e:  # noqa: BLE001
+            notify_error(e, "kiruvchi qo'ng'iroq xatosi: ")
 
     # ---- agent akkauntining arvoh kuzatuvi: kim yozsa, nima yozsa, o'chirsa, tahrirlasa -> egasiga (lokal) ----
     from ghost import Ghost
@@ -706,10 +770,14 @@ async def main():
         body = await request.json()
         if S["user"] is not None:
             return web.Response(status=409, text="qo'ng'iroq allaqachon davom etmoqda")
+        uid = int(body.get("user_id", 0) or 0)
+        allowed, why = telegram_call_allowed(uid, ENV, DATA_DIR, OWNER_ID)
+        if not allowed:
+            return web.json_response({"ok": False, "reason": "permission", "error": why}, status=403)
 
         async def run():
             try:
-                await start_session(int(body.get("user_id", 0)))
+                await start_session(uid)
             except Exception as e:  # noqa: BLE001  (javob bermadi, band, rad etdi...)
                 S["user"] = None
                 notify_error(e, "qo'ng'iroq xatosi: ")

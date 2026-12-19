@@ -33,6 +33,14 @@ DEFAULTS = {
     "groups": False,        # guruhlardagi xabarlar ham (odatda o'chiq: juda ko'p bo'ladi)
     "max_mb": 20,           # bundan katta faylni yuklamaydi (bot API cheklovi 50 MB)
     "keep_days": 30,        # lokal arxivdagi media necha kun saqlanadi
+    # Agent akkountini avtonom boshqarish sozlamalari (Node tomondagi ghost.json bilan bir xil)
+    "auto_reply": "confirm", # off = faqat hisobot, confirm = ✅ tasdiq, auto = avtomatik javob
+    "auto_call": False,     # egasi emas boshqa kontaktlarga qo'ng'iroq ruxsatlari
+    "call_mode": "known",   # known = kontaktlar, all = barcha Telegram ID'lari
+    "ai_context": False,    # AI ga chat tarixini berish (maxfiylik: default o'chiq)
+    "voice_reply": False,   # avtomatik javobni ovozli xabar qilib yuborish
+    "max_replies_minute": 5,
+    "reply_cooldown_ms": 30000,
 }
 
 SERVICE_ID = 777000  # Telegram xizmat akkaunti (kirish kodlari): kodlar yashiriladi
@@ -78,7 +86,15 @@ class Ghost:
         c["edits"] = _bool(env.get("GHOST_SAVE_EDITS"), c["edits"])
         c["offline"] = _bool(env.get("GHOST_OFFLINE"), c["offline"])
         c["groups"] = _bool(env.get("GHOST_GROUPS"), c["groups"])
-        for k, envk in (("max_mb", "GHOST_MEDIA_MAX_MB"), ("keep_days", "GHOST_KEEP_DAYS")):
+        c["auto_call"] = _bool(env.get("GHOST_AUTO_CALL"), c["auto_call"])
+        c["ai_context"] = _bool(env.get("GHOST_AI_CONTEXT"), c["ai_context"])
+        c["voice_reply"] = _bool(env.get("GHOST_VOICE_REPLY"), c["voice_reply"])
+        c["auto_reply"] = str(env.get("GHOST_AUTO_REPLY") or c["auto_reply"]).strip().lower()
+        if c["auto_reply"] not in ("off", "confirm", "auto"):
+            c["auto_reply"] = "confirm"
+        c["call_mode"] = "all" if str(env.get("GHOST_CALL_MODE") or c["call_mode"]).strip().lower() == "all" else "known"
+        for k, envk in (("max_mb", "GHOST_MEDIA_MAX_MB"), ("keep_days", "GHOST_KEEP_DAYS"),
+                        ("max_replies_minute", "GHOST_MAX_REPLIES_MINUTE"), ("reply_cooldown_ms", "GHOST_REPLY_COOLDOWN_MS")):
             try:
                 c[k] = int(env.get(envk) or c[k])
             except ValueError:
@@ -174,7 +190,7 @@ class Ghost:
             return ""
 
     def _row(self, chat_id, msg_id):
-        cur = self.db.execute("SELECT chat_id,id,sender_id,sender_name,username,date,text,kind,media_key,media_path,ttl,edits,deleted_at "
+        cur = self.db.execute("SELECT chat_id,id,sender_id,sender_name,username,date,text,kind,media_key,media_path,ttl,edits,deleted_at,private "
                               "FROM msg WHERE chat_id=? AND id=?", (chat_id, msg_id))
         return cur.fetchone()
 
@@ -206,7 +222,8 @@ class Ghost:
                 pass
         await self._send({"event": "message", "account": "agent", "from_name": name, "username": username,
                           "from_id": int(m.sender_id or 0), "kind": kind, "text": text[:3500], "file": path,
-                          "ttl": ttl, "chat": chat_title, "msg_id": m.id, "chat_id": m.chat_id})
+                          "ttl": ttl, "chat": chat_title, "msg_id": m.id, "chat_id": m.chat_id,
+                          "private": bool(m.is_private)})
 
     async def on_edit(self, event):
         m = event.message
@@ -232,7 +249,8 @@ class Ghost:
         self.db.commit()
         await self._send({"event": "edited", "account": "agent", "from_name": row[3], "username": row[4], "from_id": row[2],
                           "kind": self._kind(m), "old_text": old_text[:1700], "text": new_text[:1700], "file": path,
-                          "media_changed": new_key != old_key, "sent_at": row[5], "edits": (row[11] or 0) + 1, "msg_id": m.id, "chat_id": m.chat_id})
+                          "media_changed": new_key != old_key, "sent_at": row[5], "edits": (row[11] or 0) + 1, "msg_id": m.id, "chat_id": m.chat_id,
+                          "private": bool(getattr(m, "is_private", True))})
 
     async def on_delete(self, event):
         c = self.cfg()
@@ -252,7 +270,7 @@ class Ghost:
                 self.db.commit()
                 await self._send({"event": "deleted", "account": "agent", "from_name": row[3], "username": row[4], "from_id": row[2],
                                   "kind": row[7], "text": (row[6] or "")[:3500], "file": row[9] or "", "sent_at": row[5],
-                                  "ttl": row[10] or 0, "msg_id": msg_id, "chat_id": chat_id})
+                                  "ttl": row[10] or 0, "msg_id": msg_id, "chat_id": chat_id, "private": bool(row[12])})
 
     # ---------- so'rovlar (agent hisobni tekshirishi uchun) ----------
     def recent(self, since=0, limit=50, include_deleted=False):
@@ -288,7 +306,9 @@ class Ghost:
         ent = await self.client.get_entity(peer)
         out = []
         async for m in self.client.iter_messages(ent, limit=max(1, min(int(limit), 60))):
+            _sender, from_name, username = await self._who(m)
             out.append({"msg_id": m.id, "out": bool(m.out), "from_id": int(m.sender_id or 0),
+                        "from_name": from_name, "username": username,
                         "date": int(m.date.timestamp()) if m.date else 0, "text": (m.raw_text or "")[:1500],
                         "kind": self._kind(m), "ttl": self._ttl(m)})
         return out

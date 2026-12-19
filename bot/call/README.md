@@ -40,8 +40,16 @@ siz <──ovoz── Telegram <── sidecar <──PCM 48 kHz── bot
 Ko'prik faqat `127.0.0.1` da va `x-call-secret` bilan ishlaydi. Qo'ng'iroq davomiyligi `CALL_MAX_MIN` (15) bilan, gaplar soni `CALL_MAX_TURNS` bilan cheklangan. Suhbatda "jamoaga topshir" degan ish so'ralsa, miya `TASK:` beradi va bot uni Kibriddinga topshiradi.
 
 ## Ikki tomonlama qo'ng'iroq
-- **Siz agentga qo'ng'iroq qilasiz:** Telegramda sidecar akkauntiga (qo'ng'iroq akkaunti, ikkinchi raqam) qo'ng'iroq qiling. Sidecar uni (faqat `OWNER_ID` dan bo'lsa) avtomatik oladi, salomlashadi va suhbatlashadi. Bot'ning o'ziga qo'ng'iroq qilib bo'lmaydi (Telegram botlarga qo'ng'iroqni ruxsat etmaydi), shuning uchun akkaunt kerak.
+- **Siz agentga qo'ng'iroq qilasiz:** Telegramda sidecar akkauntiga (qo'ng'iroq akkaunti, ikkinchi raqam) qo'ng'iroq qiling. Sidecar egasi (`OWNER_ID`) ni avtomatik oladi, salomlashadi va suhbatlashadi. Boshqalar uchun `GHOST_AUTO_CALL=1` va `GHOST_CALL_MODE=known` (saqlangan kontaktlar) yoki `all` kerak; ruxsat bo'lmasa egasiga sabab xabarlanadi. Bot'ning o'ziga qo'ng'iroq qilib bo'lmaydi (Telegram botlarga qo'ng'iroqni ruxsat etmaydi), shuning uchun akkaunt kerak.
 - **Agent sizga qo'ng'iroq qiladi:** ish davomida statistika, ma'lumot yoki vazifani aniqlashtirish kerak bo'lsa, agent hisobot oxiriga `CALL: <savol>` qatorini yozadi. Bot sizga qo'ng'iroq qiladi, salomlashishda savolni o'zi aytadi, javobingizni tinglaydi, minnatdorchilik bildirib xayrlashadi va javobingizni ishni davom ettirish uchun jamoaga qaytaradi. Javob bermasangiz savol Telegramga matn bo'lib keladi. Ketma-ket qo'ng'iroqlar orasi kamida `CALL_REDIAL_MIN` (10) daqiqa. Sinash: botga `/qongiroq Qaysi shaharda yashaysiz?`
+
+## Agent akkountini avtonom boshqarish
+
+- Kiruvchi xabarlar avval egasiga hisobot sifatida boradi. `GHOST_AUTO_REPLY=off` faqat hisobot, `confirm` (standart) AI javobni ✅ tasdiq bilan, `auto` esa shaxsiy chatlarda avtomatik javob yuboradi.
+- `auto` rejimida deduplikatsiya va rate-limit bor: bir xil xabar qayta javob bermaydi, bir kontaktga 30 soniya (sozlash mumkin) va jami daqiqada 5 taga limit qo'yiladi.
+- `GHOST_AUTO_CALL=1` bo'lmaguncha egasi emas kontaklarga qo'ng'iroq qilinmaydi. `known` rejimida kontaktlar lokal `telegram-automation.json` ro'yxatida bo'lishi kerak; `all` rejimi barcha Telegram ID'lari ga ruxsat beradi.
+- `GHOST_AI_CONTEXT=1` bo'lgandagina AI ga so'nggi chat konteksti yuboriladi. Standart o'chiq; xabarlar, kontaktlar va sirlar AIga avtomatik yubormaymiz.
+- Telegramda **👻 Kuzatuv** menyusidagi tugmalar `/kuzatuv` orqali `auto_reply`, `auto_call`, `call_mode`, `ai_context` va `voice_reply` ni o'zgartiradi. Ovozli avtomatik javob sidecar'ning təhlükəsiz `tmp/relay` papkasi orqali yuboriladi.
 
 ## Qo'ng'iroq ulanmasa (xatolar)
 - `UserPrivacyRestricted`: Telegram → Settings → Privacy and Security → **Calls** → «Always allow» ga qo'ng'iroq akkauntini qo'shing (yoki uni kontaktga saqlang). Bu Telegram sozlamasi, kod xatosi emas.
@@ -63,10 +71,10 @@ Gap tugaganidan javob boshlanguncha odatda 5-9 soniya (STT ≈2,5 s + miya ≈2-
 Sidecar `py-tgcalls` 3.x API'siga yozilgan: `play(user_id, MediaStream(wav_fayl, ...))` qo'ng'iroqni boshlaydi va keyin bot ovozini uzatadi (`StreamEnded` filtri tugashni bildiradi), `record(user_id, RecordStream(audio=True, ...))` kiruvchi audioni oladi, `filters.stream_frame(Direction.INCOMING, Device.MICROPHONE)` kadrlarni yetkazadi, `leave_call` tugatadi. Boshqa versiyada nomlar o'zgarsa `sidecar.py` ni shunga moslang (manba: `bot/call/.venv/Lib/site-packages/pytgcalls`). Ko'prik (`bot/lib/call.js`) o'zgarmaydi: sidecar `/greet` va `/turn` ga WAV yuborib, PCM oladi, xolos.
 
 ## Sinash
-- `python bot/call/test_vad.py` (gap aniqlash), `.venv\Scripts\python bot\call\sidecar.py --selftest` (API moslik).
+- `python bot/call/test_vad.py` (gap aniqlash), `python -m unittest discover -s bot/call -p 'test_*.py'` (barcha Python testlari), `.venv\Scripts\python bot\call\sidecar.py --selftest` (API moslik).
 - Haqiqiy qo'ng'iroq: botda **📞 Qo'ng'iroq** → qabul qiling → "Assalomu alaykum..." salomlashishini eshitasiz → gapiring.
 
 ## Xavfsizlik eslatmalari
-- Sidecar faqat `OWNER_ID` ga qo'ng'iroq qiladi.
+- Sidecar egasi (`OWNER_ID`) ga har doim, boshqa kontaktlarga faqat aniq `auto_call` va `known/all` qoidasi bilan qo'ng'iroq qiladi; ruxsat bo'lmasa fail-closed ishlaydi.
 - `.session`, `reply.raw`, `silence.raw` fayllari `.gitignore` da.
 - Qo'ng'iroq mazmuni audit jurnaliga faqat boshlanish/tugash/davomiylik sifatida yoziladi (gaplar yozilmaydi).

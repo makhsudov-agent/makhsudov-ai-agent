@@ -1,0 +1,94 @@
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createTelegramAutomation } = require('../lib/telegram-automation');
+const { fromIntent } = require('../lib/account-agent');
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-automation-'));
+  const settings = { auto_reply: 'confirm', auto_call: false, call_mode: 'known', ai_context: false, voice_reply: false };
+  const sent = [];
+  const confirmations = [];
+  const reports = [];
+  const notices = [];
+  let now = 1000000;
+  let readChatCalls = 0;
+  let llmUser = '';
+  const call = {
+    sendAs: async (p) => { sent.push(p); return { id: sent.length + 100 }; },
+    readChat: async () => { readChatCalls++; return [{ out: false, text: 'oldingi savol' }, { out: true, text: 'oldingi javob' }]; },
+  };
+  const llm = {
+    available: () => ['fake'],
+    chat: async ({ history }) => { llmUser = history[0].text; return { text: 'Salom, yordam bera olaman.' }; },
+  };
+  const tts = {
+    status: () => ({ ok: true }),
+    synthesize: async () => {
+      const tmp = path.join(dir, 'tmp');
+      fs.mkdirSync(tmp, { recursive: true });
+      const file = path.join(tmp, 'tts-test.ogg');
+      fs.writeFileSync(file, 'fake-voice');
+      return { path: file, format: 'ogg' };
+    },
+  };
+  const automation = createTelegramAutomation({
+    cfg: { DATA_DIR: dir, OWNER_ID: 111 }, call, llm, tts,
+    getSettings: () => settings,
+    getKnownContacts: () => [{ id: 222, name: 'Ali', is_user: true }, { id: 333, name: 'Guruh', is_group: true }],
+    onReport: async (m) => reports.push(m), onConfirm: async (p) => confirmations.push(p),
+    onNotice: async (t) => notices.push(t), onSent: async () => {}, now: () => now,
+  });
+
+  assert.strictEqual(automation.settings().autoReply, 'confirm');
+  assert.strictEqual(automation.allowedCaller(111), true, 'owner har doim ruxsatli');
+  assert.strictEqual(automation.allowedCaller(222), false, 'auto_call o\'chiriganda boshqa kontakt taqiqanadi');
+  settings.auto_call = true;
+  assert.strictEqual(automation.allowedCaller(222), true, 'known kontakt ruxsatli');
+  assert.strictEqual(automation.allowedCaller(444), false, 'known mode da begona taqiqanadi');
+  settings.call_mode = 'all';
+  assert.strictEqual(automation.allowedCaller(444), true, 'all mode da barcha user ruxsatli');
+  settings.call_mode = 'known';
+
+  const msg = { event: 'message', fromId: 222, chatId: 222, msgId: 1, private: true, who: 'Ali', text: 'Salom' };
+  await automation.handle(msg);
+  assert.strictEqual(reports.length, 1);
+  assert.strictEqual(confirmations.length, 1, 'confirm rejimida tasdiq kartasi');
+  assert.strictEqual(sent.length, 0);
+
+  settings.auto_reply = 'auto';
+  now += 31000;
+  const autoMsg = { ...msg, msgId: 10 };
+  await automation.handle(autoMsg);
+  await automation.handle(autoMsg); // dedup: bir xil msg_id ikkinchi javob bermaydi
+  assert.strictEqual(sent.length, 1, 'dedup avtomatik javobni bir martalaydi');
+  now += 1000; // cooldown 30 soniya: boshqa xabar ham chekkilanadi
+  await automation.handle({ ...msg, msgId: 2 });
+  assert.strictEqual(sent.length, 1, 'cooldown rate-limit ishlaydi');
+  now += 31000;
+  await automation.handle({ ...msg, msgId: 3, private: false });
+  assert.strictEqual(sent.length, 1, 'guruh default o\'chiq');
+
+  settings.ai_context = true;
+  now += 31000;
+  await automation.handle({ ...msg, msgId: 4 });
+  assert.strictEqual(readChatCalls > 0, true, 'AI konteksti opts-in');
+  assert.ok(llmUser.includes('oldingi savol'), 'chat konteksti AI ga boradi');
+
+  settings.voice_reply = true;
+  now += 31000;
+  await automation.handle({ ...msg, msgId: 5 });
+  const voice = sent[sent.length - 1];
+  assert.strictEqual(voice.kind, 'voice');
+  assert.ok(voice.file.includes(`${path.sep}relay${path.sep}`), 'ovoz relay papkasida');
+  assert.strictEqual(fs.existsSync(voice.file), false, 'vaqtinchalik voz fayli tozalanadi');
+
+  assert.strictEqual(fromIntent({ kind: 'call', target: 'Ali' }).action, 'call');
+  assert.strictEqual(fromIntent({ kind: 'call' }).action, 'call_me');
+  assert.strictEqual(notices.length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('telegram-automation-test: OK');
+}
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });

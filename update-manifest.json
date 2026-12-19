@@ -1,20 +1,20 @@
 {
-  "latestVersion": "3.3.2",
-  "currentVersion": "3.3.2",
-  "releaseName": "Makhsudov AI Agent 3.3.2",
+  "latestVersion": "3.3.3",
+  "currentVersion": "3.3.3",
+  "releaseName": "Makhsudov AI Agent 3.3.3",
   "releaseDate": "2026-12-19",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.2/Makhsudov-AI-Agent-Setup-3.3.2.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.2",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.3.3/Makhsudov-AI-Agent-Setup-3.3.3.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.3.3",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
-  "assetSize": "110.7 MB",
-  "assetBytes": 116054595,
-  "sha256": "bef9c0d38fa28cd3969d7652863d5f8cd36b2e59bef6f5c3a097286b10f48fab",
+  "assetSize": "110.6 MB",
+  "assetBytes": 115977858,
+  "sha256": "67693d6533a0b3fffcbf8e3469461f0416504207867a35c49aac3aca32c58cb5",
   "urgent": false,
   "changelog": [
-    "Setup'dagi Node.js, Git, Python va FFmpeg o_install tugmalari Winget hamda PATH tekshiruvi bilan tuzatildi.",
-    "Claude/Antigravity'dan tashqari Codex, Gemini CLI, Qwen Code, OpenCode, Aider va custom AI CLI engine'lari avtomatik aniqlanadi.",
-    "Second Brain Obsidian vault'i tiklandi va eski profil xotira imported qilindi.",
-    "Windows release build'i va CI test infratuzilmasi tuzatildi."
+    "Telegram agent akkounti uchun confirm/auto javob rejimlari, takrorlanishga qarshi himoya, limit va ixtiyoriy AI konteksti qo'shildi.",
+    "Egasi va ruxsatli kontaktlar uchun qo'ng'iroq qoidalari, ruxsatsiz qo'ng'iroq haqida egasiga xabar berish tuzildi.",
+    "Hisobdan matnli operatsiyalar STT/TTS'dan mustaqil ishlashi va ovozli javoblar xavfsiz relay papkasi orqali yuborilishi ta'minlandi.",
+    "Chat tarixida jo'natuvchi ma'lumotlari, xabarlar uchun vaqt oralig'i va Telegram avtomatizatsiyasi testlari yaxshilandi."
   ]
 }
