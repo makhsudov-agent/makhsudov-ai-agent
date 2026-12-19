@@ -1,0 +1,30 @@
+# Admin server: Cloudflare Workers (tekin, 24/7) + D1 ma'lumotlar bazasi.
+# Manzil: https://ai-agent.<sizning-subdomeningiz>.workers.dev  (admin: /admin)
+# Birinchi o'rnatish: docs/SERVER.md, "Bulut admin server" bo'limi.
+name = "ai-agent"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[build]
+command = "node build.js"
+
+[vars]
+BRAND = "Makhsudov AI Agent"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ai-agent-db"
+database_id = "eb94f6d8-3cf8-4e93-b92f-a5e1e67e4137"
+
+# Har bir kompyuterdagi agent uchun WebSocket "uyg'otish" markazi (Durable Object, SQLite: tekin tarifda bor)
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "InstanceHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["InstanceHub"]
+
+# ADMIN_TOKEN maxfiy kalit sifatida saqlanadi (faylda emas):
+#   npx wrangler secret put ADMIN_TOKEN

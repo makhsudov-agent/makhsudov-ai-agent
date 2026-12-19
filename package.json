@@ -1,0 +1,101 @@
+{
+  "name": "jarvis-makhsudov-ecosystem",
+  "version": "3.3.0",
+  "description": "Makhsudov AI Agent: Telegram orqali boshqariladigan AI agentlar jamoasi (Claude Code yoki Google Antigravity)",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "build:win": "electron-builder --win nsis --x64",
+    "release:zip": "node deploy/make-release-zip.js",
+    "release:finalize": "node deploy/finalize-release.js",
+    "build:portable": "electron-builder --win portable",
+    "build:msix": "electron-builder --win appx",
+    "bot:start": "cd bot && node bot.js"
+  },
+  "author": "Makhsudov",
+  "license": "MIT",
+  "type": "commonjs",
+  "build": {
+    "appId": "uz.makhsudov.agents",
+    "productName": "Makhsudov AI Agent",
+    "copyright": "Copyright © 2026 Makhsudov. Barcha huquqlar himoyalangan.",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "app/icons/icon.ico",
+      "artifactName": "Makhsudov-AI-Agent-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "include": "deploy/installer.nsh",
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Makhsudov AI Agent",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "app/icons/icon.ico",
+      "uninstallerIcon": "app/icons/icon.ico"
+    },
+    "appx": {
+      "identityName": "MakhsudovAgents",
+      "publisher": "CN=Makhsudov",
+      "publisherDisplayName": "Makhsudov",
+      "displayName": "Makhsudov Agents",
+      "backgroundColor": "#0b0d11"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "app/icons/**/*",
+      "bot/**/*",
+      ".claude/agents/**/*",
+      ".agents/**/*"
+    ],
+    "files": [
+      "app/**/*",
+      "bot/**/*",
+      ".claude/agents/**/*",
+      ".agents/**/*",
+      "package.json",
+      "!bot/.env",
+      "!bot/.env.*",
+      "bot/.env.example",
+      "!bot/_backup/**",
+      "!bot/test/**",
+      "!bot/call/debug/**",
+      "!bot/**/__pycache__/**",
+      "!bot/.simple-workflow/**",
+      "!bot/state.json",
+      "!bot/history.json",
+      "!bot/data/**/*",
+      "!bot/logs/**/*",
+      "!bot/node_modules",
+      "!bot/**/.venv/**",
+      "!bot/**/*.session",
+      "!bot/**/*.session-journal",
+      "!bot/data/tmp/**/*",
+      "!dist/**/*",
+      "!**/.simple-workflow/**",
+      "!bot/call/test_*.py"
+    ],
+    "extraMetadata": {
+      "name": "makhsudov-ai-agent",
+      "productName": "Makhsudov AI Agent"
+    }
+  },
+  "devDependencies": {
+    "electron": "^44.3.0",
+    "electron-builder": "^26.15.3"
+  }
+}

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="color-scheme" content="dark light">
+  <title>Dashboard</title>
+  <link rel="stylesheet" href="/app/app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+  <script src="/app/app.js" defer></script>
+</head>
+<body>
+  <div class="gate" id="gate">
+    <div class="gate-mark" aria-hidden="true"></div>
+    <p id="gateText">Ulanmoqda…</p>
+  </div>
+
+  <main class="app" id="app" hidden>
+    <header class="top">
+      <div>
+        <h1 id="team">Boshqaruv</h1>
+        <p class="sub" id="sub">—</p>
+      </div>
+      <span class="pill" id="live"><i></i><b>onlayn</b></span>
+    </header>
+
+    <section class="view" data-view="home">
+      <div class="now card" id="now"></div>
+      <div class="kpis">
+        <div class="kpi"><span>Bugun</span><b id="kToday">$0.00</b></div>
+        <div class="kpi"><span>7 kun</span><b id="kWeek">$0.00</b></div>
+        <div class="kpi"><span>Natija</span><b id="kRate">—</b></div>
+        <div class="kpi"><span>Token, bugun</span><b id="kJobs">0</b></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>AI xarajati, 14 kun</h2><span class="muted" id="chartSum"></span></div>
+        <svg class="chart" id="chart" viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="Kunlik xarajat"></svg>
+        <div class="chart-x"><span id="cx0"></span><span>bugun</span></div>
+      </div>
+      <div class="quick">
+        <button class="q" data-act="call"><span>📞</span>Qo'ng'iroq</button>
+        <button class="q" data-act="new"><span>🆕</span>Yangi suhbat</button>
+        <button class="q" data-act="mode"><span>🔐</span><em id="qMode">Rejim</em></button>
+      </div>
+    </section>
+
+    <section class="view" data-view="task" hidden>
+      <div class="card">
+        <h2>Jamoaga vazifa</h2>
+        <p class="muted">Nima qilish kerakligini to'liq yozing: jamoa reja tuzadi, dizayn qiladi, kod yozadi va sinaydi.</p>
+        <textarea id="taskText" rows="6" maxlength="4000" placeholder="Masalan: oylik daromad va xarajatlarni ko'rsatadigan veb sahifa qil"></textarea>
+        <button class="primary" id="taskSend">Jamoaga topshirish</button>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>Navbat</h2><span class="muted" id="qCount"></span></div>
+        <ul class="list" id="queue"></ul>
+      </div>
+    </section>
+
+    <section class="view" data-view="history" hidden>
+      <div class="card">
+        <h2>So'nggi ishlar</h2>
+        <ul class="list" id="history"></ul>
+      </div>
+      <div class="card">
+        <h2>Loyihalar</h2>
+        <ul class="list" id="projects"></ul>
+      </div>
+    </section>
+
+    <section class="view" data-view="system" hidden>
+      <div class="card">
+        <h2>Tizim holati</h2>
+        <ul class="health" id="health"></ul>
+      </div>
+      <div class="card">
+        <h2>Jamoa</h2>
+        <ul class="team" id="agents"></ul>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab on" data-tab="home"><span>◉</span>Bosh</button>
+      <button class="tab" data-tab="task"><span>＋</span>Vazifa</button>
+      <button class="tab" data-tab="history"><span>☰</span>Tarix</button>
+      <button class="tab" data-tab="system"><span>⚙</span>Tizim</button>
+    </nav>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,1369 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <!--
+    A12: qat'iy CSP. Skriptlar faqat app.js dan (inline/eval yo'q). Renderer tarmoqqa chiqmaydi:
+    panel API main jarayon orqali (desktopAPI.panelApi). Iframe faqat lokal panelning sandbox'langan
+    loyiha previewi (/p/...) uchun. Audio: data:/blob:. Inline style atributlari dizaynda ko'p ishlatilgan.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src http://127.0.0.1:*; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Makhsudov AI Agent · Boshqaruv Markazi</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="control.css">
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="wizard.css">
+</head>
+<body>
+
+  <!-- Custom Windows 11 Fluent Titlebar -->
+  <header class="titlebar" id="appTitlebar">
+    <div class="titlebar-brand">
+      <img src="assets/logo.png" alt="Logo" class="titlebar-logo" id="tbLogo">
+      <span class="titlebar-title">
+        <span class="platformName">Makhsudov AI Agent</span> <span class="badge-pro">JARVIS v3.0 AUTONOMOUS</span>
+      </span>
+    </div>
+
+    <div class="titlebar-center">
+      <div class="top-chip" id="tbServerStatus">
+        <span class="dot"></span> <span id="tbServerStatusText">Server: tekshirilmoqda...</span>
+      </div>
+      <button class="top-chip search-chip" id="tbCommandPaletteBtn" title="Tezkor qidiruv & buyruqlar (Ctrl+K)">
+        <span>🔍</span> Qidiruv... <kbd class="tb-kbd">Ctrl+K</kbd>
+      </button>
+      <div class="top-chip alert pulse-alert" id="tbUpdateAlertChip" style="display:none; cursor:pointer;" title="Dasturga yangilanish keldi! Ko'rish uchun bosing">
+        🚀 <span id="tbUpdateVerText">Yangilanish: v—</span>
+      </div>
+      <div class="top-chip gold">
+        👑 <span class="ownerName">Rahbar</span> <small class="ownerTitle">Rahbar</small>
+      </div>
+      <div class="top-chip" id="tbEngineChip" title="AI Dvigateli">
+        🤖 <span id="tbEngineText">AI: Avto</span>
+      </div>
+      <div class="top-chip" id="tbModeChip" title="Ruxsat rejimi">
+        🛡 <span id="tbModeText">xavfsiz</span>
+      </div>
+    </div>
+
+    <div class="titlebar-controls">
+      <button class="tb-btn" id="btnMinimize" title="Kichraytirish">🗕</button>
+      <button class="tb-btn" id="btnMaximize" title="Kattalashtirish">🗖</button>
+      <button class="tb-btn close" id="btnClose" title="Yopish (Fonda qoladi)">✕</button>
+    </div>
+  </header>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="team-card">
+          <div class="team-avatar">👔</div>
+          <div class="team-meta">
+            <h2 id="sbTeamName" class="teamName">Makhsudov Agents</h2>
+            <p>Boshqaruvchi: <b id="sbManagerName" class="managerName">Boshqaruvchi (Executive PM)</b></p>
+          </div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebarNav">
+        <div class="nav-section-title">Asosiy ish joyi</div>
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon">◉</span> Bosh panel
+        </button>
+        <button class="nav-item" data-view="chat">
+          <span class="nav-icon">💬</span> Buyruqlar & Jonli Chat
+          <span class="nav-badge" id="navJobsBadge" style="display:none">0</span>
+        </button>
+        <button class="nav-item" data-view="ofis">
+          <span class="nav-icon">🏢</span> Virtual Ofis (Pixel HQ)
+        </button>
+        <button class="nav-item" data-view="voice">
+          <span class="nav-icon">🎙️</span> Ovozli Xabar (STT)
+        </button>
+        <button class="nav-item" data-view="call">
+          <span class="nav-icon">📞</span> Qo'ng'iroq Markazi
+          <span class="nav-badge alert" id="navCallBadge" style="display:none">Live</span>
+        </button>
+
+        <div class="nav-section-title">Jamoa va natijalar</div>
+        <button class="nav-item" data-view="agents">
+          <span class="nav-icon">👥</span> Agentlar Dossieri
+        </button>
+        <button class="nav-item" data-view="projects">
+          <span class="nav-icon">📁</span> Loyihalar & Sandbox
+        </button>
+        <button class="nav-item" data-view="metrics">
+          <span class="nav-icon">📊</span> Holat & Xarajat
+        </button>
+
+        <div class="nav-section-title">Tizim va boshqaruv</div>
+        <button class="nav-item" data-view="terminal">
+          <span class="nav-icon">🖥️</span> Ichki Terminal
+          <span class="nav-badge" id="navTerminalStatus">Live</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙️</span> Sozlamalar
+        </button>
+        <button class="nav-item" data-view="updates" id="navUpdatesBtn">
+          <span class="nav-icon">🚀</span> Yangilanishlar & Tizim
+          <span class="nav-badge alert" id="navUpdateBadge" style="display:none">Yangi!</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="server-status-card">
+          <div class="ssc-info">
+            <h4 id="sscTitle"><span class="dot" style="background:var(--emerald)"></span> Bot: Faol</h4>
+            <p id="sscSubtitle">Port: 8787 · Uptime: 0s</p>
+          </div>
+          <button class="btn-icon" id="btnRestartServer" title="Serverni qayta ishga tushirish">🔄</button>
+        </div>
+
+        <div class="footer-tools">
+          <button class="footer-tool-btn" id="btnReceptionQuick" title="Qabulxona (Reception)">
+            💁‍♀️ Qabulxona
+          </button>
+          <button class="footer-tool-btn" id="btnGeminiQuick" title="Gemini 3.8 Flash">
+            ⚡ Maslahatchi
+          </button>
+          <button class="footer-tool-btn" id="btnThemeToggle" title="Mavzuni o'zgartirish">
+            🌓 Mavzu
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-viewport" id="mainViewport">
+
+      <!-- 0. VIEW: BOSH PANEL (jonli holat, KPI, xarajat, natijalar) -->
+      <section class="view-panel active ov-view" id="view-overview">
+        <header class="ov-head">
+          <div>
+            <h2 id="ovHeadline">Jamoa holati yuklanmoqda</h2>
+            <p id="ovSub">Bot bilan aloqa o'rnatilmoqda.</p>
+          </div>
+          <div class="ov-head-actions">
+            <button class="cc-btn primary" data-go="chat" type="button">Vazifa berish</button>
+            <button class="cc-btn" data-go="settings" data-sec="automation" type="button">Ruxsatlarni boshqarish</button>
+          </div>
+        </header>
+
+        <div class="ov-status" id="ovStatus">
+          <button class="ov-cell" data-go="terminal" type="button"><span class="ov-cell-name"><span class="pip" id="ovPipBot"></span>Bot</span><span class="ov-cell-val" id="ovValBot">tekshirilmoqda</span></button>
+          <button class="ov-cell" data-go="settings" data-sec="telegram" type="button"><span class="ov-cell-name"><span class="pip" id="ovPipTg"></span>Telegram bot</span><span class="ov-cell-val" id="ovValTg">tekshirilmoqda</span></button>
+          <button class="ov-cell" data-go="settings" data-sec="account" type="button"><span class="ov-cell-name"><span class="pip" id="ovPipAcct"></span>Agent hisobi</span><span class="ov-cell-val" id="ovValAcct">tekshirilmoqda</span></button>
+          <button class="ov-cell" data-go="settings" data-sec="automation" type="button"><span class="ov-cell-name"><span class="pip" id="ovPipAi"></span>AI dvigateli</span><span class="ov-cell-val" id="ovValAi">tekshirilmoqda</span></button>
+          <button class="ov-cell" id="ovCellMode" data-go="settings" data-sec="automation" type="button"><span class="ov-cell-name"><span class="pip" id="ovPipMode"></span>Ruxsat rejimi</span><span class="ov-cell-val" id="ovValMode">tekshirilmoqda</span></button>
+        </div>
+
+        <div class="ov-kpis">
+          <div class="ov-kpi"><span class="ov-kpi-label">Bugungi xarajat</span><span class="ov-kpi-value" id="ovKpiToday">–</span><span class="ov-kpi-sub" id="ovKpiTodaySub"></span></div>
+          <div class="ov-kpi"><span class="ov-kpi-label">7 kunlik xarajat</span><span class="ov-kpi-value" id="ovKpiWeek">–</span><span class="ov-kpi-sub" id="ovKpiWeekSub"></span></div>
+          <div class="ov-kpi"><span class="ov-kpi-label">Jami ishlar</span><span class="ov-kpi-value" id="ovKpiJobs">–</span><span class="ov-kpi-sub" id="ovKpiJobsSub"></span></div>
+          <div class="ov-kpi"><span class="ov-kpi-label">Loyihalar</span><span class="ov-kpi-value" id="ovKpiProjects">–</span><span class="ov-kpi-sub" id="ovKpiProjectsSub"></span></div>
+        </div>
+
+        <div class="ov-grid">
+          <div class="ov-panel span2">
+            <div class="ov-panel-head"><h4>Kunlik AI xarajati</h4><span id="ovCostRange">so'nggi 14 kun, dollar</span></div>
+            <div class="ov-chart" id="ovCostChart"></div>
+            <button class="cc-btn ghost small ov-table-toggle" id="ovCostTableBtn" type="button" aria-expanded="false">Jadval ko'rinishi</button>
+            <div id="ovCostTable" hidden></div>
+          </div>
+          <div class="ov-panel">
+            <div class="ov-panel-head"><h4>Natijalar</h4><span id="ovOutcomeRange">oxirgi ishlar</span></div>
+            <div id="ovOutcome"></div>
+          </div>
+          <div class="ov-panel">
+            <div class="ov-panel-head"><h4>Hozir</h4><span id="ovNowMeta"></span></div>
+            <div id="ovNow"></div>
+          </div>
+          <div class="ov-panel span2">
+            <div class="ov-panel-head"><h4>So'nggi ishlar</h4><button class="cc-btn ghost small" data-go="metrics" type="button">Hammasi</button></div>
+            <ol class="ov-recent" id="ovRecent"></ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1. VIEW: MISSION CONTROL / VAZIFALAR & CHAT FEED -->
+      <section class="view-panel" id="view-chat">
+        <div class="view-header">
+          <div>
+            <h2>💬 Buyruqlar & Jonli Muloqot Markazi</h2>
+            <p>Agentlar jamoasiga to'g'ridan-to'g'ri topshiriq bering, savol-javob qiling yoki real vaqtda kod yaratishni boshlang.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small" id="btnNewSession">🆕 Yangi sessiya</button>
+            <button class="btn small danger" id="btnCancelCurrent">⏹ To'xtatish</button>
+            <button class="btn small" id="btnClearChatHistory">🧹 Chatni tozalash</button>
+          </div>
+        </div>
+
+        <!-- Quick Action Prompt Chips -->
+        <div class="quick-chips-container">
+          <span style="font-size:12px;font-weight:600;color:var(--ink-secondary)">Tezkor g'oyalar:</span>
+          <button class="chip-btn" data-prompt="Fintech sohasida zamonaviy, qorong'i dizayndagi premium landing page yaratib ber. Animatsiyalari bilan.">🚀 Fintech Landing Page</button>
+          <button class="chip-btn" data-prompt="Ushbu loyihadagi barcha fayllarni chuqur audit qil va xatoliklarni aniqlab hisobot tuz.">📊 Tizim Auditini O'tkaz</button>
+          <button class="chip-btn" data-prompt="Zamonaviy kalkulyator dasturi yarat: grafik chizish, ilmiy hisob-kitoblar va o'zbekcha interfeys bilan.">📱 Ilmiy Kalkulyator</button>
+          <button class="chip-btn" data-prompt="Menga yangi AI startap loyihasi uchun texnik topshiriq (SPEC) va MVP arxitekturasini tayyorlab ber.">📝 Startap SPEC & Arxitektura</button>
+        </div>
+
+        <!-- Two-Way Live Chat Message Feed -->
+        <div class="chat-feed-container" id="chatFeed">
+          <!-- Initial Welcome Message from manager -->
+          <div class="chat-message-row ai">
+            <div class="cm-avatar">👔</div>
+            <div class="cm-content">
+              <div class="cm-header">
+                <b>Boshqaruvchi · Executive PM</b>
+                <span class="cm-time">Hozirgina</span>
+              </div>
+              <div class="cm-body">
+                Assalomu alaykum, <span class="ownerName">Rahbar</span>! Men jamoangiz boshqaruvchisiman.
+                <br><br>
+                <b>Bizning mutaxassislar to'liq shay:</b>
+                <ul style="margin:6px 0 6px 18px">
+                  <li>📝 <b>Peter:</b> Tizim arxitekturasi va texnik topshiriqlar (SPEC)</li>
+                  <li>🎨 <b>Mark:</b> Zamonaviy UI/UX va frontend dizayn</li>
+                  <li>💻 <b>Jackson:</b> Fullstack dasturlash va murakkab backend</li>
+                  <li>🧪 <b>Tester:</b> Xavfsizlik, QA va xatolarni tuzatish</li>
+                  <li>📊 <b>Abbos:</b> Taqdimot va marketing strategiyasi</li>
+                </ul>
+                Qanday loyiha yoki topshiriq ustida ish boshlaymiz?
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Execution Pipeline (Shown when task is running) -->
+        <div class="card" id="activePipelineCard" style="display:none;margin-top:12px">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="dot" style="background:var(--accent)"></span>
+              Joriy Vazifa Ijrosi: <span id="pipelineTaskTitle" style="color:var(--ink-primary);margin-left:6px">-</span>
+            </div>
+            <span class="top-chip" id="pipelineClock">⏱ 00:00</span>
+          </div>
+          <div id="pipelineSteps" style="display:flex;flex-direction:column;gap:6px;margin:10px 0"></div>
+          <div id="pipelineOutput" style="background:var(--bg-input);padding:10px 14px;border-radius:10px;font-size:12px;max-height:160px;overflow-y:auto;white-space:pre-wrap;font-family:monospace;border:1px solid var(--border)"></div>
+        </div>
+
+        <!-- Task Composer Box -->
+        <div class="task-composer">
+          <textarea class="tc-textarea" id="taskInput" placeholder="Topshiriq yoki savolingizni yozing... (Enter - yuborish, Shift+Enter - yangi qator)"></textarea>
+
+          <div class="tc-footer">
+            <div class="tc-options">
+              <select class="form-select" id="taskTargetAgent" style="width:auto;padding:6px 12px;font-size:12.5px" title="Topshiriq qaysi agentga beriladi?">
+                <option value="all">👑 Barcha jamoaga (PM taqsimlaydi)</option>
+                <option value="kibriddin">👔 Boshqaruvchi (PM)</option>
+                <option value="peter">📝 Peter (SPEC & Arxitektura)</option>
+                <option value="mark">🎨 Mark (UI/UX & Dizayn)</option>
+                <option value="jackson">💻 Jackson (Fullstack Dasturchi)</option>
+                <option value="tester">🧪 Tester (QA & Xavfsizlik)</option>
+                <option value="abbos-marketing">📊 Abbos (Marketing & Slayd)</option>
+                <option value="reception">💁‍♀️ Qabulxona (Tezkor)</option>
+                <option value="gemini">⚡ Gemini 3.8 Core</option>
+              </select>
+
+              <select class="form-select" id="taskModeSelect" style="width:auto;padding:6px 12px;font-size:12.5px" title="Ruxsat rejimi">
+                <option value="" selected>Joriy rejimda</option>
+                <option value="safe">🛡 Xavfsiz rejimga o'tib</option>
+                <option value="full">⚡ To'liq rejimga o'tib (vaqtincha)</option>
+              </select>
+
+              <button class="btn small" id="btnAttachFile" type="button" title="Fayl yoki rasm biriktirish">
+                📎 Fayl biriktirish
+              </button>
+              <span id="attachedFileName" style="font-size:12px;color:var(--accent);font-weight:600"></span>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center">
+              <button class="btn" id="btnQuickRecord" type="button" style="background:var(--rose-soft);color:var(--rose);border-color:rgba(244,63,94,0.3)">
+                🎙️ Ovozda
+              </button>
+              <button class="btn primary" id="btnSubmitTask" type="button">
+                🚀 Yuborish
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Jobs History -->
+        <div class="card" style="margin-top:14px">
+          <div class="card-header">
+            <div class="card-title">📜 Oxirgi Bajarilgan Vazifalar Jurnali</div>
+            <button class="btn small" id="btnClearQueue">Navbatni tozalash</button>
+          </div>
+          <div id="jobsHistoryList" style="display:flex;flex-direction:column;gap:8px"></div>
+        </div>
+      </section>
+
+      <!-- 2. VIEW: VIRTUAL PIXEL OFFICE -->
+      <section class="view-panel" id="view-ofis">
+        <div class="view-header">
+          <div>
+            <h2>🏢 <span class="teamName">Makhsudov agents</span> · Virtual Ofis</h2>
+            <p>Jamoa jonli ishlaydi: kim kimga topshiriq beryapti, kim nima qilyapti. Sichqonchani ushlab otsangiz kamera o'sha tomonga aylanadi, qimirlatmay bosib tursangiz magnit tortadi, ikki marta bossangiz asl holatga qaytadi. Scroll (tepa, past, chap, o'ng) kamerani aylantiradi, pinch kattalashtiradi. Agentni bosib vazifa bering.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small primary" id="btnOfficeDemo">▶ Namoyish</button>
+            <button class="btn small gold" id="btnOfficeGemini">⚡ Gemini Maslahatchi</button>
+            <button class="btn small" id="btnOfficeSound">🔕 Ovoz o'chiq</button>
+            <button class="btn small" id="btnOfficeFull">⛶ To'liq ekran</button>
+          </div>
+        </div>
+
+        
+        <div class="pix-viewport" id="pixViewport">
+          <div class="pix-hud">
+            <div class="pix-hud-badge" id="hudActiveJob">Jamoa bo'sh, vazifa kutmoqda</div>
+            <div class="pix-hud-badge" id="hudHoverInfo" style="display:none">Agent ma'lumoti</div>
+          </div>
+          <div class="pix-canvas-wrap" id="pixwrap">
+            <div class="scene-zoom">
+              <button type="button" id="btnSceneIn" title="Kattalashtirish">+</button>
+              <button type="button" id="btnSceneOut" title="Kichiklashtirish">−</button>
+              <button type="button" id="btnSceneReset" title="Asl holat">⟲</button>
+            </div>
+            <canvas id="pix" role="img" aria-label="Agentlar jamoasining jonli sahnasi"></canvas>
+          </div>
+        </div>
+
+        <div class="off-card" id="officeAgent" hidden></div>
+        <div class="off-stats" id="officeStats"></div>
+        <h3 class="off-title">Hozirgi ish zanjiri</h3>
+        <div class="off-card" id="officePipe"></div>
+        <h3 class="off-title">Jonli harakatlar</h3>
+        <div class="off-feed" id="officeFeed" aria-live="polite"></div>
+      </section>
+
+      <!-- 3. VIEW: OVOZLI XABAR (VOICE STUDIO) -->
+      <section class="view-panel" id="view-voice">
+        <div class="view-header">
+          <div>
+            <h2>🎙️ Ovozli Xabarlar Studiyasi (STT / TTS)</h2>
+            <p>Mikrofon orqali gapiring. Tizim ovozingizni matnga o'giradi va agentlar topshiriq sifatida qabul qiladi.</p>
+          </div>
+          <div class="header-actions">
+            <span class="top-chip" id="voiceSttEngineBadge">STT: Gemini / Whisper</span>
+            <span class="top-chip" id="voiceTtsEngineBadge">TTS: Madina / Sardor</span>
+          </div>
+        </div>
+
+        <div class="voice-studio-grid">
+          <!-- Live Recorder Card -->
+          <div class="card" style="margin-bottom:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 20px">
+            <div class="recorder-ring-container">
+              <button class="voice-record-btn" id="btnRecordVoice" title="Ovoz yozishni boshlash / to'xtatish">
+                🎙️
+              </button>
+            </div>
+
+            <div class="voice-timer" id="recTimer">00:00</div>
+            <p class="voice-status-sub" id="voiceStatusHint">Mikrofon tugmasini bosing va o'zbek tilida gapiring</p>
+
+            <!-- Visualizer Waveform -->
+            <div class="voice-visualizer-wrap">
+              <canvas id="voiceVisualizer" width="460" height="70"></canvas>
+            </div>
+
+            <!-- Preview & Action Box -->
+            <div class="voice-preview-card" id="voicePreviewBox" style="display:none;width:100%;margin-top:20px;text-align:left">
+              <div style="font-size:12px;font-weight:700;color:var(--ink-secondary);text-transform:uppercase;margin-bottom:8px">
+                Aniqlangan Matn (Transkripsiya):
+              </div>
+              <div class="transcribed-text-box" id="transcribedText">
+                Tahlil qilinmoqda...
+              </div>
+
+              <audio id="audioPreview" controls style="width:100%;margin:12px 0 16px 0"></audio>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn primary" id="btnExecuteVoiceTask">🚀 Topshiriq qilib yuborish</button>
+                <button class="btn" id="btnSpeakTranscribed">🔊 Ovozda o'qish</button>
+                <button class="btn" id="btnCopyTranscribed">📋 Nusxa olish</button>
+                <button class="btn danger" id="btnDiscardRecording">🗑 Bekor qilish</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Voice History & Text-to-Speech Player -->
+          <div class="card" style="margin-bottom:0;display:flex;flex-direction:column">
+            <div class="card-header">
+              <div class="card-title">🔊 Oxirgi Ovozli Muloqotlar Tarixi</div>
+              <button class="btn small" id="btnTestVoiceReply">🔊 Test Ovoz</button>
+            </div>
+            <div class="voice-history-list" id="voiceHistoryList">
+              <div style="text-align:center;color:var(--ink-muted);padding:30px 0;font-size:13px">
+                Ovozli xabarlar tarixi hozircha bo'sh. Chapdagi mikrofon orqali birinchi topshiriqni yozib ko'ring!
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. VIEW: QO'NG'IROQ MARKAZI (TELEPHONY & VOICE CALL) -->
+      <section class="view-panel" id="view-call">
+        <div class="view-header">
+          <div>
+            <h2>📞 Qo'ng'iroq Markazi (Telephony & Jonli Audio Muloqot)</h2>
+            <p>Ilova ichida to'g'ridan-to'g'ri Boshqaruvchi (Executive PM) bilan jonli ovozda suhbatlashing.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small" id="btnTriggerTelegramCall">📱 Telegramda qo'ng'iroq qilish</button>
+          </div>
+        </div>
+
+        <div class="call-hub-container">
+          <!-- Active In-App Call Hero -->
+          <div class="active-call-hero">
+            <div class="call-avatar-wrap">
+              <div class="call-pulse-ring" id="callRing1" style="display:none"></div>
+              <div class="call-pulse-ring" id="callRing2" style="display:none"></div>
+              <div class="call-avatar">👔</div>
+            </div>
+
+            <div class="call-status-label" id="callStatusLabel">Kutish rejimida</div>
+            <div class="call-contact-name">Boshqaruvchi AI</div>
+            <p class="call-subtext">Makhsudov agents jamoasining bosh operatsion rahbari bilan real vaqtda ovozli muloqot</p>
+
+            <div class="call-timer" id="callLiveTimer">00:00</div>
+
+            <div class="call-controls">
+              <button class="call-action-btn start" id="btnStartInAppCall" title="Qo'ng'iroqni boshlash">
+                📞
+              </button>
+              <button class="call-action-btn mute" id="btnMuteInAppCall" style="display:none" title="Mikrofonni o'chirish">
+                🎤
+              </button>
+              <button class="call-action-btn end" id="btnEndInAppCall" style="display:none" title="Qo'ng'iroqni tugatish">
+                🛑
+              </button>
+            </div>
+
+            <!-- Live Call Transcript Bubbles -->
+            <div class="call-transcript-log" id="callTranscriptLog">
+              <div class="ct-bubble ai">
+                Assalomu alaykum, <span class="ownerName">Rahbar</span>! Men boshqaruvchiman. Sizni tinglayapman, qanday topshiriq yoki savolingiz bor?
+              </div>
+            </div>
+          </div>
+
+          <!-- Telegram Telephony Sidecar Status -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">📱 Telegram Sidecar Holati (Telefonga Qo'ng'iroq)</div>
+              <span class="top-chip" id="sidecarStatusChip">Tekshirilmoqda...</span>
+            </div>
+            <p style="font-size:13px;color:var(--ink-secondary);line-height:1.5;margin-bottom:12px">
+              Telegram botlari bevosita qo'ng'iroq qila olmagani sababli, alohida Python userbot (sidecar) ishlatiladi. Muhim vazifalarda agentlar sizning Telegramingizga qo'ng'iroq qilishi mumkin.
+            </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button class="btn small" id="btnTestSidecarPing">Sidecar'ni tekshirish</button>
+              <button class="btn small gold" id="btnLaunchSidecar">Sidecar'ni ishga tushirish</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. VIEW: AGENTLAR ROSTERI & DOSSIERLARI -->
+      <section class="view-panel" id="view-agents">
+        <div class="view-header">
+          <div>
+            <h2>👥 <span class="teamName">Makhsudov agents</span> · Jamoa Dossieri</h2>
+            <p>Barcha 8 ta mutaxassisning profillari, ko'nikmalari, dvigatellari va shaxsiy parametrlari.</p>
+          </div>
+          <div class="header-actions">
+            <span class="top-chip gold">8 Mutaxassis Faol</span>
+          </div>
+        </div>
+
+        <div class="agents-dossier-grid" id="agentsDossierGrid">
+          <!-- Dynamically populated or fallback cards -->
+        </div>
+      </section>
+
+      <!-- 6. VIEW: LOYIHALAR & SANDBOX -->
+      <section class="view-panel" id="view-projects">
+        <div class="view-header">
+          <div>
+            <h2>📁 Loyihalar & Interaktiv Sandbox</h2>
+            <p>Agentlar yaratgan barcha veb-saytlar, modullar va kodlarni xavfsiz iframe orqali ko'ring.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small" id="btnOpenProjectsFolder">📂 Papkani ochish (Explorer)</button>
+            <button class="btn small primary" id="btnRefreshProjects">🔄 Yangilash</button>
+          </div>
+        </div>
+
+        <div class="projects-grid" id="projectsGrid"></div>
+
+        <!-- Project Detail & Sandbox Viewer Drawer -->
+        <div class="project-detail-drawer" id="projectDetailCard" style="display:none">
+          <div class="card-header">
+            <div class="card-title" id="selectedProjTitle">Loyiha Tafsilotlari</div>
+            <div style="display:flex;gap:8px">
+              <button class="btn small" id="btnOpenSelectedInExplorer">📂 Explorer</button>
+              <button class="btn small" id="btnDownloadSelectedZip">📦 ZIP Yuklab olish</button>
+              <button class="btn small danger" id="btnCloseProjectDetail">✕ Yopish</button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:260px 1fr;gap:16px;height:520px;margin-top:12px">
+            <div style="background:var(--bg-input);border-radius:10px;padding:12px;overflow-y:auto;border:1px solid var(--border)">
+              <div style="font-size:12px;font-weight:700;color:var(--ink-secondary);margin-bottom:8px">FAYLLAR DARAXTI:</div>
+              <div id="projTreeBox" style="font-size:12.5px;font-family:monospace"></div>
+            </div>
+
+            <div style="background:#fff;border-radius:10px;overflow:hidden;border:1px solid var(--border);position:relative">
+              <iframe id="projSandboxIframe" style="width:100%;height:100%;border:none" sandbox="allow-scripts allow-forms allow-popups"></iframe>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. VIEW: METRIKALAR & XARAJAT -->
+      <section class="view-panel" id="view-metrics">
+        <div class="view-header">
+          <div>
+            <h2>📊 Tizim Holati & Xarajatlar Tahlili</h2>
+            <p>Bajarilgan ishlar soni, xarajatlar va jamoa unumdorligi ko'rsatkichlari.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small" id="btnExportHistoryCsv">📥 Tarixni yuklab olish (CSV)</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Jami Topshiriqlar</div>
+            <div class="kpi-val" id="kpiTotalJobs">0</div>
+            <div class="kpi-trend">🟢 Barcha vaqt bo'yicha</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Jami Xarajat (USD)</div>
+            <div class="kpi-val" id="kpiTotalCost">$0.00</div>
+            <div class="kpi-trend">💵 AI modellari bo'yicha</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Muvaffaqiyat Foizi</div>
+            <div class="kpi-val" id="kpiSuccessRate">100%</div>
+            <div class="kpi-trend">⚡ Sifat darajasi</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Yaratilgan Loyihalar</div>
+            <div class="kpi-val" id="kpiTotalProjects">0</div>
+            <div class="kpi-trend">📁 Projects katalogida</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Tokenlar (bugun)</div>
+            <div class="kpi-val" id="kpiTokensToday">0</div>
+            <div class="kpi-trend" id="kpiTokensTrend">🔢 7 kun: 0</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. VIEW: ICHKI TERMINAL & KONSOL -->
+      <section class="view-panel" id="view-terminal">
+        <div class="view-header">
+          <div>
+            <h2>🖥️ Ichki Terminal & Server Konsoli</h2>
+            <p>Windows PowerShell yoki CMD ochilishi shart emas: barcha server jarayonlari to'g'ridan-to'g'ri shu yerda oqib turadi.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small primary" id="btnTermStart">🟢 Ishga tushirish</button>
+            <button class="btn small danger" id="btnTermStop">🔴 To'xtatish</button>
+            <button class="btn small" id="btnTermRestart">🔄 Qayta yuklash</button>
+            <button class="btn small" id="btnTermClear">🧹 Tozalash</button>
+            <button class="btn small" id="btnTermCopy">📋 Nusxa olish</button>
+          </div>
+        </div>
+
+        <div class="terminal-window">
+          <div class="terminal-header">
+            <div class="terminal-title">
+              <span>●</span> <span class="teamName">Makhsudov Agents</span> Background Engine (stdout/stderr stream)
+            </div>
+            <div class="terminal-actions">
+              <input type="text" class="terminal-search" id="terminalFilter" placeholder="Filtrlash (qidirish)...">
+              <span id="logCountBadge" style="font-size:11px;color:var(--ink-muted)">0 ta log</span>
+            </div>
+          </div>
+          <div class="terminal-body" id="terminalLogBody"></div>
+        </div>
+      </section>
+
+      <!-- 9. VIEW: SOZLAMALAR & KALITLAR (UPGRADED 4-TAB ARCHITECTURE) -->
+      <section class="view-panel cc-view" id="view-settings">
+        <div class="cc">
+          <aside class="cc-rail" aria-label="Sozlamalar bo'limlari">
+            <div class="cc-rail-head">
+              <h2>Sozlamalar</h2>
+              <p id="ccRailSummary">Holat tekshirilmoqda</p>
+            </div>
+            <nav class="cc-nav" id="ccNav">
+              <button class="cc-nav-item active" data-sec="health"><span class="pip" data-pip="health"></span>Umumiy holat</button>
+              <button class="cc-nav-item" data-sec="automation"><span class="pip" data-pip="automation"></span>Avtomatlashtirish va ruxsatlar</button>
+              <button class="cc-nav-item" data-sec="telegram"><span class="pip" data-pip="telegram"></span>Telegram bot</button>
+              <button class="cc-nav-item" data-sec="account"><span class="pip" data-pip="account"></span>Agent hisobi</button>
+              <button class="cc-nav-item" data-sec="team"><span class="pip" data-pip="team"></span>AI jamoa</button>
+              <button class="cc-nav-item" data-sec="models"><span class="pip" data-pip="models"></span>AI modellar va kalitlar</button>
+              <button class="cc-nav-item" data-sec="voice"><span class="pip" data-pip="voice"></span>Ovoz va nutq</button>
+              <button class="cc-nav-item" data-sec="system"><span class="pip" data-pip="system"></span>Xotira va tizim</button>
+              <button class="cc-nav-item" data-sec="guide"><span class="pip pip-guide"></span>Sozlash qo'llanmasi</button>
+            </nav>
+            <div class="cc-rail-foot">
+              <button class="cc-btn primary" type="button" data-open-wizard>Sozlash ustasi</button>
+              <button class="cc-btn ghost" id="btnReloadSettingsFromDisk" type="button">Fayldan qayta o'qish</button>
+              <p class="cc-legend"><span class="tag live">darhol</span> o'zgarish shu zahoti ishlaydi. <span class="tag boot">qayta yoqish</span> bot qayta ishga tushganda kuchga kiradi.</p>
+            </div>
+          </aside>
+
+          <div class="cc-main" id="ccMain">
+
+            <!-- QO'LLANMA -->
+            <div class="cc-sec" id="sec-guide">
+              <header class="cc-sec-head">
+                <h3>Sozlash qo'llanmasi</h3>
+                <p>Yangi kompyuterda hammasini ishga tushirish uchun shu tartibda boring. Har bir bo'limni bosib oching. Kalit va tokenlar faqat shu kompyuterdagi bot/.env faylida saqlanadi.</p>
+              </header>
+
+              <p class="cc-credit brandCredit">Makhsudov AI Agent · asoschi: Makhsudov</p>
+
+              <details class="cc-guide" open>
+                <summary>O'rnatish va sozlash ustasi</summary>
+                <ol>
+                  <li><b>Makhsudov-AI-Agent-Setup.exe</b> ni ishga tushiring (GitHub sahifasidagi Releases bo'limida). Yoki repo papkasidagi <b>ORNATISH.bat</b>.</li>
+                  <li>Dastur birinchi ochilganda <b>Sozlash ustasi</b> chiqadi: nomlar, agentlar, Telegram bot, AI dvigateli, ovoz va statistika.</li>
+                  <li>Ustani istalgan payt qayta ochish: <a class="wz-link" data-open-wizard>Sozlash ustasi</a> (chapdagi tugma ham).</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Telegram bot va egasi</summary>
+                <ol>
+                  <li>Telegramda <a data-ext="https://t.me/BotFather">@BotFather</a> ga <code>/newbot</code> yozing, nom bering va tokenni nusxalang.</li>
+                  <li>Tokenni <b>Telegram bot</b> bo'limiga qo'ying (yoki ORNATISH.bat so'raganda kiriting).</li>
+                  <li>Botingizga istalgan xabar yozing: sozlash ustasi Telegram ID'ingizni o'zi topadi. Bot faqat shu ID buyrug'ini bajaradi.</li>
+                  <li>Botga <code>/start</code> yozing: pastda asosiy tugmalar paydo bo'ladi.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>AI dvigateli: Claude yoki Google Antigravity</summary>
+                <ol>
+                  <li>Jamoa (reja, dizayn, kod, sinov) <b>Claude Code</b> yoki <b>Google Antigravity</b> orqali ishlaydi.</li>
+                  <li><b>Claude Pro/Max</b> obunasi bo'lsa: Sozlash ustasi → AI dvigateli → Claude «O'rnatish», keyin «Kirish» (browser orqali).</li>
+                  <li><b>Claude'ning tekin tarifida</b> Claude Code yo'q. Unda Antigravity'ni o'rnating: Google akkaunt bilan tekin, haftalik limit.</li>
+                  <li>«Avto» rejimda Claude limiti tugasa yoki kirilmagan bo'lsa, ish o'zi Antigravity'ga (yoki zaxira kalitlarga) o'tadi. Telegramda: <code>/model</code>.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Gemini kaliti: ovoz va jonli qo'ng'iroq</summary>
+                <ol>
+                  <li><a data-ext="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a> dan bepul kalit oling.</li>
+                  <li><b>AI modellar va kalitlar</b> bo'limida Gemini maydoniga qo'ying va «Tekshirish» ni bosing.</li>
+                  <li>Shundan keyin bot ovozli xabarlarni tushunadi, ovozda javob beradi va qo'ng'iroqda jonli gaplashadi.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Agent Telegram hisobi va qo'ng'iroq</summary>
+                <ol>
+                  <li>Agent uchun alohida Telegram hisob oching (ikkinchi raqam). Agent sizga shu hisobdan qo'ng'iroq qiladi va xabar yozadi.</li>
+                  <li><a data-ext="https://my.telegram.org">my.telegram.org</a> → API development tools: <b>api_id</b> va <b>api_hash</b> oling.</li>
+                  <li><b>SOZLASH-QONGIROQ.bat</b> ni ishga tushiring: kalitlarni so'raydi va agent hisobiga QR kod orqali kirasiz.</li>
+                  <li>Chap menyudagi <b>Qo'ng'iroq Markazi</b> sahifasida «Sidecar'ni ishga tushirish» ni bosing. Holat «Onlayn» bo'lsa, «Telegramda qo'ng'iroq qilish» bilan sinab ko'ring.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Zaxira AI kalitlari</summary>
+                <ol>
+                  <li>Tezkor suhbat uchun eng kamida bitta bepul kalit qo'ying: <a data-ext="https://console.groq.com/keys">Groq</a> yoki <a data-ext="https://dashboard.cohere.com/api-keys">Cohere</a>.</li>
+                  <li>Claude limiti tugaganda jamoa uchun: <a data-ext="https://openrouter.ai/keys">OpenRouter</a> yoki DeepSeek.</li>
+                  <li>Hammasini bitta oynada: <b>SOZLASH-AI.bat</b>. Har bir kalitni «Tekshirish» tugmasi bilan sinang.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Telegram Mini App: dashboard Telegram ichida</summary>
+                <ol>
+                  <li>Telegram Mini App faqat https manzilda ochiladi. Ikki yo'l bor.</li>
+                  <li><b>Kompyuterda:</b> cloudflared ni o'rnating (ORNATISH.bat taklif qiladi), bot/.env ga <code>TUNNEL=cloudflared</code> yozing va botni qayta yoqing.</li>
+                  <li><b>Serverda:</b> o'z domeningizni panelga ulang va <code>MINIAPP_URL=https://domen</code> yozing.</li>
+                  <li>Shundan keyin botdagi «📊 Dashboard» tugmasi va chat menyusidagi «Dashboard» panelni Telegram ichida to'liq ekranda ochadi. Faqat siz kira olasiz: Telegram imzosi tekshiriladi.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Windows bilan avtomatik ishga tushirish</summary>
+                <ol>
+                  <li><b>AVTO-ISHGA-TUSHIR.bat</b>: bot Windows'ga kirganingizda oynasiz ishga tushadi.</li>
+                  <li>O'chirish: <b>AVTO-OCHIR.bat</b>. Bir vaqtda faqat bitta bot nusxasi ishlaydi.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Boshqa kompyuterga ko'chirish va yangilash</summary>
+                <ol>
+                  <li>Repo'ni yuklab oling (<code>git clone</code> yoki ZIP) va ORNATISH.bat ni ishga tushiring.</li>
+                  <li>Kalitlar repo'da yo'q: bot/.env, agent hisobi sessiyasi (.session) va bot/data faqat sizning kompyuteringizda. Ko'chirsangiz, ularni xavfsiz yo'l bilan o'zingiz o'tkazing.</li>
+                  <li>Yangilash: <code>git pull</code>, keyin ORNATISH.bat ni qayta ishga tushiring.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Agentlarga ism qo'yish</summary>
+                <ol>
+                  <li>O'rnatishda har bir agent nima qilishi tushuntiriladi va ismi so'raladi (Enter = standart ism).</li>
+                  <li>Keyin: shu yerda <b>AI jamoa</b> bo'limida ismni yozib «Saqlash» ni bosing, yoki Telegramda <b>⚙️ Sozlamalar → 👥 Jamoa ismlari</b>, kerakli agentni bosib yangi ismni yozing.</li>
+                  <li>Siz <b>Rahbar</b> bo'lib o'z ismingiz bilan ko'rinasiz. Unvonni (Egasi, Admin, Direktor) <b>AI jamoa → Unvoningiz</b> da o'zgartirasiz.</li>
+                  <li>Yangi ismlar keyingi vazifadan boshlab hisobot va Telegram xabarlarida ishlatiladi.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Kompyuter boshqaruvi</summary>
+                <ol>
+                  <li><b>Avtomatlashtirish → Kompyuter boshqaruvi</b> ni yoqing (Telegramda: <b>⚙️ Sozlamalar → 🖱 Kompyuter boshqaruvi</b>).</li>
+                  <li>Ruxsat rejimi <b>to'liq</b> bo'lsin. Shunda jamoa vazifa paytida ekranni ko'radi, sichqoncha va klaviatura bilan ishlaydi.</li>
+                  <li>Masalan: «Bloknotni ochib, bugungi rejani yozib saqla» yoki «Brauzerda sahifani ochib, skrinshot yubor».</li>
+                  <li>Favqulodda to'xtatish: sichqonchani ekranning chap yuqori burchagiga olib boring yoki shu tugmani o'chiring.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Claude Code orqali vazifa berish</summary>
+                <ol>
+                  <li>Dastur papkasida terminal oching va <code>claude</code> ni ishga tushiring.</li>
+                  <li>«Jamoaga topshir: ...» deb yozing. Claude Code vazifani <code>jamoaga_vazifa</code> asbobi bilan agentlarga beradi.</li>
+                  <li>Natija Telegramga va shu dasturdagi «Vazifalar» bo'limiga keladi. Bot ishlab turgan bo'lishi kerak.</li>
+                </ol>
+              </details>
+
+              <details class="cc-guide">
+                <summary>Muammo bo'lsa</summary>
+                <ul>
+                  <li><b>Bot javob bermaydi:</b> «Umumiy holat» bo'limini oching. Ikki nusxa ishlayotgan bo'lsa (409 xatosi), bittasini yoping.</li>
+                  <li><b>Qo'ng'iroq ulanmaydi:</b> «Qo'ng'iroq Markazi» sahifasida «Sidecar'ni tekshirish» ni bosing, kerak bo'lsa qayta ishga tushiring. Internet uzilsa, u o'zi qayta ulanadi.</li>
+                  <li><b>Jamoa ishlamaydi:</b> Sozlash ustasi → AI dvigateli → «Kirish» ni bosing va browser'dagi authentication bosqichini tugating.</li>
+                  <li><b>Telegramdan tekshirish:</b> botdagi «🩺 Tizimni tekshirish» tugmasi hamma qismni sinab, natijani yuboradi.</li>
+                </ul>
+              </details>
+            </div>
+
+            <!-- UMUMIY HOLAT -->
+            <div class="cc-sec active" id="sec-health">
+              <header class="cc-sec-head">
+                <h3>Umumiy holat</h3>
+                <p>Botni ishga tayyor qiladigan narsalar. Qizil va sariq qatorlarni bosib, kerakli bo'limga o'ting.</p>
+              </header>
+              <div class="cc-health-score" id="ccHealthScore">
+                <div class="cc-score-num" id="ccScoreNum">–</div>
+                <div class="cc-score-text">
+                  <b id="ccScoreTitle">Tekshirilmoqda</b>
+                  <span id="ccScoreSub">Bot, Telegram, agent hisobi va AI kalitlari ko'rib chiqilmoqda.</span>
+                </div>
+              </div>
+              <ul class="cc-checklist" id="ccHealthList"></ul>
+            </div>
+
+            <!-- AVTOMATLASHTIRISH VA RUXSATLAR -->
+            <div class="cc-sec" id="sec-automation">
+              <header class="cc-sec-head">
+                <h3>Avtomatlashtirish va ruxsatlar</h3>
+                <p>Agentlar kompyuteringizda nimani so'ramasdan bajara olishini va xabarlar qayerga borishini shu yerda belgilaysiz.</p>
+              </header>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Ruxsat rejimi <span class="tag live">darhol</span></div>
+                <div class="cc-dial" id="ccModeDial" role="radiogroup" aria-label="Ruxsat rejimi">
+                  <button class="cc-dial-stop" data-mode="safe" role="radio" aria-checked="false">
+                    <span class="cc-dial-name">Xavfsiz</span>
+                    <span class="cc-dial-desc">Faqat ruxsat berilgan buyruqlar. Bot fayllariga tegilmaydi.</span>
+                  </button>
+                  <button class="cc-dial-stop" data-mode="full" role="radio" aria-checked="false">
+                    <span class="cc-dial-name">To'liq, vaqtincha</span>
+                    <span class="cc-dial-desc"><span data-full-min>60</span> daqiqaga so'rovsiz ishlaydi, keyin o'zi xavfsizga qaytadi.</span>
+                  </button>
+                  <button class="cc-dial-stop" data-mode="bypass" role="radio" aria-checked="false">
+                    <span class="cc-dial-name">Bypass, doimiy</span>
+                    <span class="cc-dial-desc">Jamoa har doim to'liq ruxsat bilan ishlaydi. O'zingiz o'chirmaguncha.</span>
+                  </button>
+                </div>
+                <div class="cc-dial-now" id="ccModeNow">Joriy rejim aniqlanmoqda</div>
+                <div class="cc-confirm" id="ccBypassConfirm" hidden>
+                  <p><b>Doimiy bypass yoqilsinmi?</b> Agentlar istalgan buyruqni (o'rnatish, o'chirish, tarmoq) sizdan so'ramasdan bajaradi. Telegram hisobingiz yoki panel kaliti begona qo'lga tushsa, kompyuteringiz ham boshqariladi.</p>
+                  <p class="cc-muted">Tezkor o'chirish: Telegramda <code>/rejim xavfsiz</code> yoki shu yerdagi «Xavfsiz».</p>
+                  <div class="cc-actions">
+                    <button class="cc-btn danger" id="ccBypassYes" type="button">Doimiy bypassni yoqish</button>
+                    <button class="cc-btn ghost" id="ccBypassNo" type="button">Bekor qilish</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Agent hisobi avtomatikasi <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Buyrug'ingiz bilan tasdiqsiz yuborish</b><small>«Dilnozaga yoz: ...» desangiz, xabar ✅ kartasisiz darhol agent hisobidan ketadi. Agentlar yoki MCP o'zi so'ragan xabarlar baribir tasdiq kutadi.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-auto="account_auto_send"><i></i></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Kompyuter boshqaruvi <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Agentlar kompyuterni boshqarsin</b><small>To'liq ruxsat rejimidagi jamoa ishlari ekranni ko'radi, sichqoncha va klaviatura bilan dasturlarni boshqaradi. Parol va to'lov oynalariga yozmaydi. Favqulodda to'xtatish: sichqonchani ekranning chap yuqori burchagiga olib boring.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-auto="computer_control"><i></i></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Xabarlar yo'nalishi va AI <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Yozganingiz qayerga boradi</b><small>Avto: oddiy gap chatbotga, «bu senga vazifa» jamoaga, «...ga yoz» agent hisobiga.</small></span>
+                    <div class="cc-seg" id="ccRouteSeg" role="radiogroup" aria-label="Yo'nalish">
+                      <button data-route="auto">Avto</button><button data-route="chat">Chatbot</button><button data-route="team">Jamoa</button><button data-route="account">Hisob</button>
+                    </div>
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Agentlar dvigateli</b><small>Avto: Claude'ga kirilgan bo'lsa Claude, bo'lmasa yoki limit tugasa Google Antigravity, keyin zaxira kalitlar.</small></span>
+                    <select class="cc-select" id="ccEngineSelect" aria-label="AI dvigateli">
+                      <option value="auto">Avto (tavsiya)</option>
+                      <option value="claude">Faqat Claude</option>
+                      <option value="antigravity">Google Antigravity (tekin)</option>
+                      <option value="gateway">Shlyuz (OmniRoute)</option>
+                      <option value="openrouter">OpenRouter</option>
+                      <option value="openai">OpenAI</option>
+                      <option value="deepseek">DeepSeek</option>
+                      <option value="groq">Groq</option>
+                      <option value="gemini">Gemini</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Ishga tushish parametrlari <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list">
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Bot yoqilgandagi rejim</b><small>Doimiy bypass yoqiq bo'lsa, u ustun turadi.</small></span>
+                    <select class="cc-select" id="setDefaultMode" data-env="DEFAULT_MODE" data-default="xavfsiz">
+                      <option value="xavfsiz">Xavfsiz</option>
+                      <option value="toliq">To'liq</option>
+                    </select>
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Vaqtincha to'liq rejim davomiyligi</b><small>Daqiqa. Telegramdagi «⚡ To'liq» tugmasi va «To'liq, vaqtincha» shuncha ishlaydi.</small></span>
+                    <input class="cc-input num" type="number" min="5" max="1440" data-env="FULL_MODE_MINUTES" data-default="60">
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Bitta ishning vaqt chegarasi</b><small>Daqiqa. Oshib ketsa, ish xavfsiz to'xtatiladi.</small></span>
+                    <input class="cc-input num" type="number" min="5" max="360" id="setJobTimeoutMin" data-env="JOB_TIMEOUT_MIN" data-default="90">
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Navbatdagi ishlar soni</b><small>Shundan ko'p vazifa kelsa, yangilari rad etiladi.</small></span>
+                    <input class="cc-input num" type="number" min="1" max="50" data-env="MAX_QUEUE" data-default="5">
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Kunlik xarajat chegarasi</b><small>Dollar. 0 = cheklanmagan. Oshsa, yangi ishlar to'xtaydi.</small></span>
+                    <input class="cc-input num" type="number" min="0" step="0.5" data-env="DAILY_BUDGET_USD" data-default="0">
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Bitta ish uchun xarajat chegarasi</b><small>Dollar. 0 = cheklanmagan.</small></span>
+                    <input class="cc-input num" type="number" min="0" step="0.5" data-env="MAX_BUDGET_USD" data-default="0">
+                  </div>
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Tezkor chatbot</b><small>O'chirilsa, savollarga Claude suhbat agenti javob beradi (sekinroq, qimmatroq).</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-env="CHATBOT" data-on="1" data-off="0" data-default="1"><i></i></span>
+                  </label>
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Aqlli yo'naltirish</b><small>Oddiy savollar jamoaga emas, arzon suhbat agentiga yuboriladi.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-env="SMART_ROUTING" data-on="1" data-off="0" data-default="1"><i></i></span>
+                  </label>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Ovozli buyruqni tasdiqlash</b><small>Ovoz bilan berilgan vazifa bajarilishidan oldin so'raladimi.</small></span>
+                    <select class="cc-select" data-env="VOICE_CONFIRM" data-default="ask">
+                      <option value="ask">So'rasin</option>
+                      <option value="auto">So'ramasin</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TELEGRAM BOT -->
+            <div class="cc-sec" id="sec-telegram">
+              <header class="cc-sec-head">
+                <h3>Telegram bot</h3>
+                <p>Sizga hisobot beradigan va buyruqlaringizni qabul qiladigan bot. Faqat egasi ID'sidan kelgan xabarlar bajariladi.</p>
+              </header>
+              <div class="cc-group">
+                <div class="cc-group-title">Ulanish <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list" data-keys="telegram"></div>
+              </div>
+            </div>
+
+            <!-- AGENT HISOBI -->
+            <div class="cc-sec" id="sec-account">
+              <header class="cc-sec-head">
+                <h3>Agent hisobi</h3>
+                <p>Agentlar siz uchun yozadigan, xabarlarni o'qiydigan va qo'ng'iroq qiladigan alohida Telegram hisob. Xabarlar o'qilgan deb belgilanmaydi.</p>
+              </header>
+              <div class="cc-status-line" id="ccAcctStatus"><span class="pip"></span><span>Hisob holati tekshirilmoqda</span></div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Xabarlarni ko'rish <span class="tag live">darhol</span></div>
+                <div class="cc-actions">
+                  <button class="cc-btn" id="ccAcctInbox" type="button">Oxirgi 24 soat xabarlari</button>
+                  <button class="cc-btn" id="ccAcctDialogs" type="button">Suhbatlar ro'yxati</button>
+                </div>
+                <div class="cc-feed" id="ccAcctOut" hidden></div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Yuborish <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Buyrug'ingiz bilan tasdiqsiz yuborish</b><small>Avtomatlashtirish bo'limidagi bilan bir xil sozlama.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-auto="account_auto_send"><i></i></span>
+                  </label>
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Javobni ovozli xabar qilib yuborish</b><small>Agent hisobidan ketadigan javoblar ovozga aylantiriladi.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-ghost="voice_reply"><i></i></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Kuzatuv <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <label class="cc-row"><span class="cc-row-label"><b>Kuzatuv</b><small>Hisobga kelgan yangi xabarlar haqida sizga botda xabar beriladi.</small></span><span class="cc-switch"><input type="checkbox" data-ghost="enabled"><i></i></span></label>
+                  <label class="cc-row"><span class="cc-row-label"><b>Rasm, video va ovozni ham yuborish</b><small>Media fayllar ham botga uzatiladi.</small></span><span class="cc-switch"><input type="checkbox" data-ghost="media"><i></i></span></label>
+                  <label class="cc-row"><span class="cc-row-label"><b>Bir martalik mediani saqlash</b><small>Ochilmasdan saqlab qolinadi.</small></span><span class="cc-switch"><input type="checkbox" data-ghost="ttl"><i></i></span></label>
+                  <label class="cc-row"><span class="cc-row-label"><b>O'chirilgan xabarlarni ko'rsatish</b><small>Suhbatdosh o'chirgan xabar arxivdan sizga yuboriladi.</small></span><span class="cc-switch"><input type="checkbox" data-ghost="deleted"><i></i></span></label>
+                  <label class="cc-row"><span class="cc-row-label"><b>Tahrirlarni ko'rsatish</b><small>Xabarning oldingi va keyingi matni.</small></span><span class="cc-switch"><input type="checkbox" data-ghost="edits"><i></i></span></label>
+                  <label class="cc-row"><span class="cc-row-label"><b>Onlayn ko'rinmaslik</b><small>Agent hisobi «onlayn» bo'lib ko'rinmaydi.</small></span><span class="cc-switch"><input type="checkbox" data-ghost="offline"><i></i></span></label>
+                  <label class="cc-row"><span class="cc-row-label"><b>Guruh xabarlari ham</b><small>Guruhlardagi xabarlar ham kuzatiladi (ko'p bo'lishi mumkin).</small></span><span class="cc-switch"><input type="checkbox" data-ghost="groups"><i></i></span></label>
+                </div>
+              </div>
+
+              <div class="cc-group">
+                <div class="cc-group-title">Ulanish <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list">
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Agent hisobi va qo'ng'iroqlar</b><small>Hisob xizmati (sidecar) bot bilan birga ishga tushadi.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-env="CALL_ENABLED" data-on="1" data-off="0" data-default="0"><i></i></span>
+                  </label>
+                  <label class="cc-row">
+                    <span class="cc-row-label"><b>Jonli qo'ng'iroq (Gemini Live)</b><small>O'chirilsa, qo'ng'iroq oddiy «eshit, o'yla, gapir» tartibida ishlaydi.</small></span>
+                    <span class="cc-switch"><input type="checkbox" data-env="CALL_LIVE" data-on="1" data-off="0" data-default="1"><i></i></span>
+                  </label>
+                </div>
+                <div class="cc-list" data-keys="account"></div>
+              </div>
+            </div>
+
+            <!-- AI JAMOA -->
+            <div class="cc-sec" id="sec-team">
+              <header class="cc-sec-head">
+                <h3>AI jamoa</h3>
+                <p>Jamoa va agentlar nomlari botdagi hisobotlarda, ovozda va dashboard'da shunday ko'rinadi.</p>
+              </header>
+              <div class="cc-group">
+                <div class="cc-group-title">Jamoa <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <div class="cc-row"><span class="cc-row-label"><b>Platforma nomi</b><small>Oyna sarlavhasi, Telegram va panelda ko'rinadi.</small></span><input class="cc-input" data-team="platform_name" maxlength="40" placeholder="Makhsudov AI Agent"></div>
+                  <div class="cc-row"><span class="cc-row-label"><b>Jamoa nomi</b></span><input class="cc-input" data-team="team_name" maxlength="60"></div>
+                  <div class="cc-row"><span class="cc-row-label"><b>Boshqaruvchi</b><small>Vazifalarni taqsimlovchi agent ismi.</small></span><input class="cc-input" data-team="manager_name" maxlength="40"></div>
+                  <div class="cc-row"><span class="cc-row-label"><b>Qabulxona</b><small>Tezkor savollarga javob beruvchi.</small></span><input class="cc-input" data-team="reception_name" maxlength="40"></div>
+                  <div class="cc-row"><span class="cc-row-label"><b>Ismingiz (rahbar)</b><small>Agentlar sizni shunday atashadi.</small></span><input class="cc-input" data-team="founder_name" maxlength="60"></div>
+                  <div class="cc-row"><span class="cc-row-label"><b>Unvoningiz</b><small>Rahbar, Egasi, Admin yoki Direktor. «Ta'sischi» mahsulot asoschisiga tegishli.</small></span><input class="cc-input" data-team="owner_title" maxlength="30" placeholder="Rahbar"></div>
+                </div>
+              </div>
+              <div class="cc-group">
+                <div class="cc-group-title">Agentlar <span class="tag live">darhol</span></div>
+                <div class="cc-agents" id="ccAgents"></div>
+              </div>
+              <div class="cc-actions end">
+                <span class="cc-muted" id="ccTeamDirty"></span>
+                <button class="cc-btn primary" id="ccTeamSave" type="button">Jamoani saqlash</button>
+              </div>
+            </div>
+
+            <!-- AI MODELLAR -->
+            <div class="cc-sec" id="sec-models">
+              <header class="cc-sec-head">
+                <h3>AI modellar va kalitlar</h3>
+                <p>Kalitlar faqat shu kompyuterdagi .env faylida saqlanadi. «Tekshirish» kalitni provayderga yuborib, ishlashini sinaydi.</p>
+              </header>
+              <div class="cc-group">
+                <div class="cc-group-title">Asosiy <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list" data-keys="ai-main"></div>
+              </div>
+              <div class="cc-group">
+                <div class="cc-group-title">Zaxira provayderlar <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list" data-keys="ai-extra"></div>
+              </div>
+            </div>
+
+            <!-- OVOZ -->
+            <div class="cc-sec" id="sec-voice">
+              <header class="cc-sec-head">
+                <h3>Ovoz va nutq</h3>
+                <p>Ovozli xabarlarni tanish, javoblarni ovozda o'qish va qo'ng'iroq ovozi.</p>
+              </header>
+              <div class="cc-group">
+                <div class="cc-group-title">Nutq <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list">
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Ovozdan matnga</b><small>Ovozli xabar va qo'ng'iroqdagi gapni tanish.</small></span>
+                    <select class="cc-select" id="setSttProvider" data-env="STT_PROVIDER" data-default="gemini">
+                      <option value="gemini">Gemini (o'zbekchaga aniq)</option>
+                      <option value="groq">Groq Whisper (tez)</option>
+                      <option value="elevenlabs">ElevenLabs Scribe</option>
+                    </select>
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Matndan ovozga</b><small>Javobni ovozda gapirish dvigateli.</small></span>
+                    <select class="cc-select" id="setTtsEngine" data-env="TTS_ENGINE" data-default="edge">
+                      <option value="edge">Edge (bepul)</option>
+                      <option value="gemini">Gemini (tabiiy intonatsiya)</option>
+                      <option value="aisha">Aisha (milliy ovoz)</option>
+                    </select>
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Ovoz</b></span>
+                    <select class="cc-select" id="setTtsVoice" data-env="TTS_VOICE" data-default="uz-UZ-MadinaNeural">
+                      <option value="uz-UZ-MadinaNeural">Madina (Edge, ayol)</option>
+                      <option value="uz-UZ-SardorNeural">Sardor (Edge, erkak)</option>
+                      <option value="Aoede">Aoede (Gemini)</option>
+                      <option value="Kore">Kore (Gemini)</option>
+                      <option value="Gulnoza">Gulnoza (Aisha)</option>
+                    </select>
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Ovozli javob</b><small>Ish tugaganda hisobot qanday beriladi.</small></span>
+                    <select class="cc-select" id="setVoiceReply" data-env="VOICE_REPLY" data-default="auto">
+                      <option value="auto">Ovozga ovoz, matnga matn</option>
+                      <option value="on">Doim ovozda</option>
+                      <option value="off">Faqat matnda</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="cc-list" data-keys="voice"></div>
+                <div class="cc-actions"><button class="cc-btn" id="btnTestVoiceSettings" type="button">Tanlangan ovozni eshitish</button></div>
+              </div>
+            </div>
+
+            <!-- XOTIRA VA TIZIM -->
+            <div class="cc-sec" id="sec-system">
+              <header class="cc-sec-head">
+                <h3>Xotira va tizim</h3>
+                <p>Obsidian xotirasi, lokal panel va botni boshqarish.</p>
+              </header>
+              <div class="cc-group">
+                <div class="cc-group-title">Obsidian xotirasi <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list">
+                  <div class="cc-row stack">
+                    <span class="cc-row-label"><b>Vault papkasi</b><small>Agentlar qaydlaringizni o'qiydi, lekin faqat &lt;vault&gt;/Kibriddin/ papkasiga yozadi.</small></span>
+                    <div class="cc-field">
+                      <input class="cc-input wide" id="setObsidianVault" data-env="OBSIDIAN_VAULT" placeholder="D:\Notes\Obsidian Vault" autocomplete="off">
+                      <button class="cc-btn" id="btnBrowseObsidian" type="button">Tanlash</button>
+                      <button class="cc-btn ghost" id="btnOpenObsidianExplorer" type="button">Ochish</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="cc-group">
+                <div class="cc-group-title">Lokal panel <span class="tag boot">qayta yoqish</span></div>
+                <div class="cc-list">
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Port</b><small>http://127.0.0.1:port</small></span>
+                    <input class="cc-input num" type="number" id="setPanelPort" data-env="PANEL_PORT" data-default="8787" min="1024" max="65535">
+                  </div>
+                  <div class="cc-row stack">
+                    <span class="cc-row-label"><b>Panel himoya kaliti</b><small>Brauzerdan panelga kirish kaliti. Almashtirilsa, eski havolalar ishlamay qoladi.</small></span>
+                    <div class="cc-field">
+                      <input class="cc-input wide mono" type="password" id="setPanelToken" data-env="PANEL_TOKEN" autocomplete="off">
+                      <button class="cc-btn ghost" data-vis="setPanelToken" type="button">Ko'rish</button>
+                      <button class="cc-btn" id="btnGenerateNewPanelToken" type="button">Yangisini yaratish</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="cc-group">
+                <div class="cc-group-title">Bot</div>
+                <div class="cc-list">
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Botni qayta ishga tushirish</b><small id="ccRestartHint">Yangi .env sozlamalari shunda kuchga kiradi. Ishlab turgan vazifa to'xtaydi.</small></span>
+                    <button class="cc-btn" id="ccRestartBot" type="button">Qayta ishga tushirish</button>
+                  </div>
+                </div>
+              </div>
+              <div class="cc-group">
+                <div class="cc-group-title">Oxirgi amallar jurnali</div>
+                <ol class="cc-audit" id="ccAuditList"></ol>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="cc-savebar" id="ccSaveBar" hidden>
+          <span id="ccSaveText">O'zgarishlar saqlanmagan</span>
+          <button class="cc-btn ghost" id="ccDiscard" type="button">Bekor qilish</button>
+          <button class="cc-btn" id="btnSaveAllSettings" type="button">Saqlash</button>
+          <button class="cc-btn primary" id="ccSaveRestart" type="button">Saqlash va botni qayta yoqish</button>
+        </div>
+      </section>
+
+      <!-- 10. VIEW: YANGILANISHLAR MARKAZI & TIZIM DIAGNOSTIKASI -->
+      <section class="view-panel" id="view-updates">
+        <div class="view-header">
+          <div>
+            <h2>🚀 Yangilanishlar & Tizim Nazorati Markazi</h2>
+            <p>Dastur talqini, oxirgi yangilanishlar tarixi, 1-klikda yangilash va to'liq tizim diagnostikasi.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small primary" id="btnCheckUpdatesNow">🔄 Yangilanishlarni tekshirish</button>
+            <button class="btn small" id="btnRunFullDiagnostics">🩺 Tizim Diagnostikasi</button>
+            <button class="btn small gold" id="btnSimulateUpdateToggle" title="Sinov uchun yangilanish bildirishnomasini ko'rish">⚡ Sinov yangilanishi</button>
+          </div>
+        </div>
+
+        <!-- Update Status Hero Card -->
+        <div class="card" id="updateHeroCard">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px">
+            <div style="display:flex;align-items:center;gap:16px">
+              <div class="update-icon-box" id="updateStatusIcon">🚀</div>
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <h3 style="font-size:18px;font-weight:700;margin:0" id="updateHeroTitle" class="platformName">Makhsudov AI Agent</h3>
+                  <span class="badge-pro" id="currentVerBadge">v—</span>
+                  <span class="key-status-badge success" id="updateStateBadge">🟢 Tizim yangilangan</span>
+                </div>
+                <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:4px" id="updateHeroSubtitle">
+                  Oxirgi tekshiruv: <span id="lastCheckTime">Hozirgina</span> · Dastur eng so'nggi barqaror talqinda ishlamoqda.
+                </p>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+              <button class="btn primary" id="btnStartUpdateDownload" style="display:none">
+                ⚡ Hozir yangilash (1-Click Update)
+              </button>
+              <button class="btn small" id="btnOpenReleasesPage">🌐 GitHub Releases</button>
+            </div>
+          </div>
+
+          <!-- Live Download Progress Bar (shown when downloading) -->
+          <div id="updateDownloadBox" style="display:none;margin-top:20px;padding-top:18px;border-top:1px solid var(--border)">
+            <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;margin-bottom:8px">
+              <span id="updateProgressLabel">Yangilanish paketi yuklab olinmoqda...</span>
+              <span id="updateProgressPercent" style="color:var(--accent-text);font-family:monospace">0%</span>
+            </div>
+            <div class="progress-bar-track">
+              <div class="progress-bar-fill" id="updateProgressBarFill" style="width:0%"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:11.5px;color:var(--ink-muted);flex-wrap:wrap;gap:8px">
+              <span id="updateTransferMeta">Tezlik: — · 0 MB / —</span>
+              <button class="btn small primary" id="btnApplyUpdateRestart" style="display:none">
+                🔄 O'rnatish & Qayta ishga tushirish
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2-Column Bento: Release Notes & 6-Point Diagnostics -->
+        <div class="updates-bento-grid">
+          <!-- Release Notes Bento Card -->
+          <div class="card" style="margin-bottom:0">
+            <div class="card-header">
+              <div class="card-title">📜 Oxirgi Yangilanishlar Jurnali (Changelog)</div>
+              <span class="top-chip gold" id="changelogVerChip">v— Yangiliklari</span>
+            </div>
+            <div class="changelog-list" id="changelogItemsContainer">
+              <div class="changelog-item">
+                <span class="ci-bullet">🚀</span>
+                <div>
+                  <b>Yangilanishlar Markazi & Avto-eslatma</b>
+                  <p>Yangi versiyalarni avtomatik aniqlash, sarlavha panelida eslatma nishoni va ilova ichidan 1-klikda yuklab olish.</p>
+                </div>
+              </div>
+              <div class="changelog-item">
+                <span class="ci-bullet">⚡</span>
+                <div>
+                  <b>Tezkor Buyruqlar Palitrasi (Ctrl+K)</b>
+                  <p>Spotlight orqali klaviaturadan qo'lni uzmasdan 9 ta bo'lim, agentlar va diagnostikaga bir zumda o'tish.</p>
+                </div>
+              </div>
+              <div class="changelog-item">
+                <span class="ci-bullet">🩺</span>
+                <div>
+                  <b>Bir Zumda 6 Nuqtali Tizim Diagnostikasi</b>
+                  <p>Internet tezligi, bot serveri, .env konfiguratsiyasi, AI modellari va audio drayverlarni soniyalarda tekshirish.</p>
+                </div>
+              </div>
+              <div class="changelog-item">
+                <span class="ci-bullet">🎨</span>
+                <div>
+                  <b>taste-skill Anti-Slop Dizayn Tizimi</b>
+                  <p>Segoe UI Variable, Cascadia Code shriftlari, yuqori kontrastli toza qora interfeys va taktil interaktiv tugmalar.</p>
+                </div>
+              </div>
+              <div class="changelog-item">
+                <span class="ci-bullet">🛡️</span>
+                <div>
+                  <b>.env Xavfsiz Zaxira Tizimi</b>
+                  <p>Har bir saqlashda avtomatik .env.bak nusxalash va 11 ta AI provayderini jonli test qilish imkoniyati.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Diagnostics Bento Card -->
+          <div class="card" style="margin-bottom:0">
+            <div class="card-header">
+              <div class="card-title">🩺 6 Nuqtali Tizim Diagnostikasi</div>
+              <span class="key-status-badge success" id="diagOverallBadge">Tekshirilgan</span>
+            </div>
+            <p style="font-size:12px;color:var(--ink-secondary);margin-bottom:14px">
+              Dasturning barcha hayotiy tugunlari barqaror ishlashini bir zumda avtomat tekshirish.
+            </p>
+            <div id="diagnosticsList" style="display:flex;flex-direction:column;gap:8px">
+              <!-- Diagnostics items will render here dynamically -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Reception Quick Chat Modal -->
+  <div class="modal-overlay" id="modalReception">
+    <div class="modal-card">
+      <button class="modal-close" id="btnCloseReception">✕</button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <div style="width:48px;height:48px;border-radius:12px;background:var(--rose-soft);color:var(--rose);display:grid;place-items:center;font-size:24px">
+          💁‍♀️
+        </div>
+        <div>
+          <h3 style="margin:0;font-size:17px;font-weight:700">Qabulxona · Tezkor Reception</h3>
+          <p style="margin:2px 0 0;font-size:12.5px;color:var(--ink-secondary)">Uzoq navbatsiz, bir zumda javob berish va topshiriqlarni yo'naltirish</p>
+        </div>
+      </div>
+
+      <div style="max-height:280px;overflow-y:auto;background:var(--bg-input);padding:12px;border-radius:12px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px" id="receptionChatLog">
+        <div class="ct-bubble ai">
+          Assalomu alaykum, <span class="ownerName">Rahbar</span>! Men jamoaning tezkor qabulxona assistentiman. Qanday yangilik yoki topshiriq bor?
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px">
+        <input type="text" class="form-input" id="receptionInput" placeholder="Qabulxonaga yozing...">
+        <button class="btn primary" id="btnSendReception">Yuborish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gemini Cognitive Advisor Modal -->
+  <div class="modal-overlay" id="modalGemini">
+    <div class="modal-card">
+      <button class="modal-close" id="btnCloseGemini">✕</button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <div style="width:48px;height:48px;border-radius:12px;background:var(--cyan-soft);color:var(--cyan);display:grid;place-items:center;font-size:24px">
+          ⚡
+        </div>
+        <div>
+          <h3 style="margin:0;font-size:17px;font-weight:700">Gemini 3.8 Flash · Kognitiv Maslahatchi</h3>
+          <p style="margin:2px 0 0;font-size:12.5px;color:var(--ink-secondary)">Strategik arxitektura, kod audit va boshqaruv maslahatlari</p>
+        </div>
+      </div>
+
+      <div style="max-height:300px;overflow-y:auto;background:var(--bg-input);padding:12px;border-radius:12px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px" id="geminiChatLog">
+        <div class="ct-bubble ai">
+          Salom, <span class="ownerName">Rahbar</span>! Tizim arxitekturasi, yangi startap g'oyasi yoki kod tahlili bo'yicha qanday maslahat kerak?
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px">
+        <input type="text" class="form-input" id="geminiInput" placeholder="Gemini'dan so'rang...">
+        <button class="btn primary" id="btnSendGemini">Maslahat olish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent Customizer / Chat Modal -->
+  <div class="modal-overlay" id="modalAgentCustomizer">
+    <div class="modal-card">
+      <button class="modal-close" id="btnCloseAgentCustomizer">✕</button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <div id="custAgentAvatar" style="width:48px;height:48px;border-radius:12px;display:grid;place-items:center;font-size:24px">
+          👔
+        </div>
+        <div>
+          <h3 style="margin:0;font-size:17px;font-weight:700" id="custAgentTitle">Agent bilan Suhbat</h3>
+          <p style="margin:2px 0 0;font-size:12.5px;color:var(--ink-secondary)" id="custAgentSubtitle">Shaxsiy muloqot va topshiriq</p>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Topshiriq yoki savol</label>
+        <textarea class="form-input" id="custAgentPrompt" rows="3" placeholder="Ushbu agentga qanday vazifa berasiz?"></textarea>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class="btn" id="btnCancelAgentCustomizer">Bekor qilish</button>
+        <button class="btn primary" id="btnSaveAgentCustomizer">Yuborish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Spotlight Command Palette Modal (Ctrl+K) -->
+  <div class="command-palette-overlay" id="cmdPaletteOverlay">
+    <div class="command-palette-card">
+      <div class="cp-search-wrap">
+        <span class="cp-search-icon">🔍</span>
+        <input type="text" class="cp-search-input" id="cpSearchInput" placeholder="Istalgan bo'lim, agent yoki buyruqni qidiring... (Esc - yopish)" autocomplete="off">
+        <kbd class="cp-esc-badge" id="btnCpClose">ESC</kbd>
+      </div>
+
+      <div class="cp-results" id="cpResultsList">
+        <!-- Results grouped by category -->
+      </div>
+
+      <div class="cp-footer">
+        <span><b>↑ ↓</b> tanlash</span>
+        <span><b>Enter</b> ochish</span>
+        <span><b>ESC</b> yopish</span>
+        <span style="margin-left:auto;color:var(--accent-text);font-weight:600">Makhsudov Spotlight v2.1</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- App Logic Scripts -->
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+  <script src="control.js"></script>
+  <script src="wizard.js"></script>
+  <script src="office.js"></script>
+  <script type="module" src="office-scene.js"></script>
+</body>
+</html>

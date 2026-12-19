@@ -1,0 +1,2 @@
+# Ovozli javob (bot/tts/daemon.py). O'rnatish: install.ps1 (yoki: python -m venv .venv && .venv\Scripts\pip install -r requirements.txt)
+edge-tts==7.4.2

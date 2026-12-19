@@ -1,0 +1,85 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('desktopAPI', {
+  // Window control
+  windowAction: (action) => ipcRenderer.invoke('window:action', action),
+  isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onMaximizeChange: (cb) => {
+    const handler = (_, val) => cb(val);
+    ipcRenderer.on('window:maximized-change', handler);
+    return () => ipcRenderer.removeListener('window:maximized-change', handler);
+  },
+
+  // Server Process Manager
+  getServerStatus: () => ipcRenderer.invoke('server:status'),
+  startServer: () => ipcRenderer.invoke('server:start'),
+  stopServer: () => ipcRenderer.invoke('server:stop'),
+  restartServer: () => ipcRenderer.invoke('server:restart'),
+  getServerLogs: (limit) => ipcRenderer.invoke('server:getLogs', limit),
+  clearServerLogs: () => ipcRenderer.invoke('server:clearLogs'),
+
+  // Bot paneli API: so'rovni main jarayon token bilan yuboradi (renderer tarmoqqa chiqmaydi)
+  panelApi: (endpoint, method = 'GET', body = null) => ipcRenderer.invoke('panel:api', { endpoint, method, body }),
+
+  // Real-time server events
+  onServerLog: (cb) => {
+    const handler = (_, log) => cb(log);
+    ipcRenderer.on('server:log', handler);
+    return () => ipcRenderer.removeListener('server:log', handler);
+  },
+  onServerStatusChange: (cb) => {
+    const handler = (_, status) => cb(status);
+    ipcRenderer.on('server:status-change', handler);
+    return () => ipcRenderer.removeListener('server:status-change', handler);
+  },
+  onSetupOperation: (cb) => {
+    const handler = (_, operation) => cb(operation);
+    ipcRenderer.on('setup:operation', handler);
+    return () => ipcRenderer.removeListener('setup:operation', handler);
+  },
+
+  // Shell & Dialogs
+  openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  chooseFolder: (title) => ipcRenderer.invoke('dialog:chooseFolder', title),
+  chooseFile: (opts) => ipcRenderer.invoke('dialog:chooseFile', opts),
+
+  // Env file editor
+  readEnv: () => ipcRenderer.invoke('env:read'),
+  saveEnv: (content) => ipcRenderer.invoke('env:save', content),
+  testKey: (provider, key) => ipcRenderer.invoke('key:test', { provider, key }),
+
+  // Agent hisobi kuzatuvi (bot/data/ghost.json): darhol kuchga kiradi
+  readGhost: () => ipcRenderer.invoke('ghost:read'),
+  saveGhost: (patch) => ipcRenderer.invoke('ghost:save', patch),
+
+  // App Metadata & Updater
+  getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
+  checkUpdate: (opts) => ipcRenderer.invoke('updater:check', opts),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  applyUpdate: () => ipcRenderer.invoke('updater:apply'),
+  onUpdateProgress: (cb) => {
+    const handler = (_, progress) => cb(progress);
+    ipcRenderer.on('updater:download-progress', handler);
+    return () => ipcRenderer.removeListener('updater:download-progress', handler);
+  },
+  runDiagnostics: () => ipcRenderer.invoke('system:diagnose'),
+  launchSidecar: () => ipcRenderer.invoke('sidecar:launch'),
+  exportHistory: () => ipcRenderer.invoke('history:export'),
+  relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
+
+  // Sozlash ustasi
+  setupStatus: () => ipcRenderer.invoke('setup:status'),
+  setupRead: () => ipcRenderer.invoke('setup:read'),
+  setupSave: (payload) => ipcRenderer.invoke('setup:save', payload),
+  engineStatus: () => ipcRenderer.invoke('engine:status'),
+  engineInstall: (kind) => ipcRenderer.invoke('engine:install', kind),
+  engineLogin: (kind) => ipcRenderer.invoke('engine:login', kind),
+  detectOwner: (token) => ipcRenderer.invoke('tg:detectOwner', { token }),
+  cloudLoginStart: (token, ownerId) => ipcRenderer.invoke('cloud:loginStart', { token, ownerId }),
+  cloudLoginPoll: () => ipcRenderer.invoke('cloud:loginPoll'),
+  cloudAccount: () => ipcRenderer.invoke('cloud:account'),
+  toolsStatus: () => ipcRenderer.invoke('tools:status'),
+  toolsInstall: (id) => ipcRenderer.invoke('tools:install', id),
+});

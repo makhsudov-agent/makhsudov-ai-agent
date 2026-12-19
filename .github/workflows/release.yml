@@ -1,0 +1,53 @@
+# setup.exe'ni yig'ib GitHub Releases'ga joylaydi.
+# Ishga tushirish: `git tag v3.0.1 && git push origin v3.0.1` yoki Actions → Release → Run workflow.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Paketlar
+        run: npm ci
+
+      - name: Bot sinovlari
+        run: node bot/test/run-test.js
+        env:
+          BOT_TEST: '1'
+
+      - name: setup.exe yig'ish
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Update manifest hashi va hajmini yozish
+        run: node deploy/finalize-release.js
+
+      - name: ZIP (setup.exe + O'QING.txt)
+        run: node deploy/make-release-zip.js
+
+      - name: Releases'ga joylash
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
+          name: Makhsudov AI Agent ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
+          draft: ${{ github.ref_type != 'tag' }}
+          files: |
+            dist/Makhsudov-AI-Agent-*.zip
+            dist/Makhsudov-AI-Agent-Setup-*.exe
+            update-manifest.json
+          body: |
+            **O'rnatish:** `Makhsudov-AI-Agent-....zip` ni yuklab oling, ZIP'dan chiqaring va ichidagi `Makhsudov-AI-Agent-Setup-....exe` ni ishga tushiring. Dastur birinchi ochilganda Sozlash ustasi chiqadi: o'z Telegram botingiz, Telegram orqali hisobga kirish va o'zingizning AI kalitlaringiz.
+            Qisqa qo'llanma: [docs/ORNATISH.md](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/ORNATISH.md)

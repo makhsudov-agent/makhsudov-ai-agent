@@ -1,0 +1,52 @@
+# Dependencies (package-lock.json repoda qoladi: o'rnatish hamma joyda bir xil bo'lsin)
+node_modules/
+
+# Builds and Distribution
+dist/
+build/
+.outbox/
+
+# Environment Variables & Secrets
+.env
+bot/.env
+bot/data/
+bot/logs/
+bot/state.json
+bot/call/.venv/
+bot/call/kibriddin_call.session
+bot/call/kibriddin_call.session-journal
+# Har qanday Telegram sessiyasi (hisobga to'liq kirish beradi)
+*.session
+*.session-journal
+# Shaxsiy sozlamalar, eski nusxalar, foydalanuvchi loyihalari
+.claude/settings.local.json
+bot/_backup/
+projects/
+server/admin/data/
+**/.env
+**/.env.*
+!**/.env.example
+bot/tts/.venv/
+bot/tools/.venv/
+bot/data/tmp/
+
+# Python
+__pycache__/
+*.pyc
+bot/call/debug/
+*.bak
+
+# System and IDE
+.DS_Store
+Thumbs.db
+*.log
+.gemini/
+
+# simple-workflow plugin artifacts (local-only; delete entries to share via git)
+.simple-workflow/
+.simple-workflow
+
+# Bulut admin server: mahalliy holat, yaratilgan fayl, admin kaliti
+server/cloud/.wrangler/
+server/cloud/src/assets.generated.js
+server/cloud/.admin-token.txt

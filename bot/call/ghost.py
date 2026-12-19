@@ -1,0 +1,342 @@
+"""
+Agent akkauntining "arvoh" kuzatuvi (AyuGram uslubida, lekin to'liq LOKAL).
+
+Nima qiladi (faqat shaxsiy chatlar, egasi va botlardan tashqari):
+  * har bir kiruvchi xabar (matn, rasm, video, ovoz, dumaloq video, fayl) lokal SQLite arxivga yoziladi,
+    media kompyuterga yuklab olinadi va bot orqali egasiga yuboriladi;
+  * bir martalik (o'chib ketadigan) rasm/video/ovoz ochilmasdan oldin saqlab qolinadi;
+  * xabar o'chirilsa: kim, qachon yozgani va nima yozgani (media bilan) egasiga yuboriladi;
+  * xabar tahrirlansa: "oldin" va "keyin" matni egasiga yuboriladi.
+
+Maxfiylik va "arvoh" rejimi:
+  * hech qanday xabar O'QILGAN deb belgilanmaydi (read receipt yuborilmaydi), media ochilgan deb belgilanmaydi;
+  * akkaunt "onlayn" ko'rinmasligi uchun vaqti-vaqti bilan offline holat yuboriladi;
+  * ma'lumot faqat shu kompyuterda (~/.makhsudov-agent/agent-archive, OneDrive'dan tashqarida) saqlanadi va faqat egasining botiga yuboriladi:
+    hech qanday tashqi serverga, AI'ga yoki bulutga jo'natilmaydi.
+
+Sozlamalar: .env (GHOST_*) va bot ichidan /kuzatuv buyrug'i (bot/data/ghost.json, darhol kuchga kiradi).
+"""
+import asyncio
+import json
+import re
+import sqlite3
+import time
+from pathlib import Path
+
+DEFAULTS = {
+    "enabled": True,        # butun kuzatuv
+    "media": True,          # media fayllarni yuklab, botga yuborish
+    "ttl": True,            # bir martalik / o'chib ketadigan media
+    "deleted": True,        # o'chirilgan xabarlarni ko'rsatish
+    "edits": True,          # tahrirlarni ko'rsatish (oldin -> keyin)
+    "offline": True,        # akkauntni onlayn ko'rsatmaslik
+    "groups": False,        # guruhlardagi xabarlar ham (odatda o'chiq: juda ko'p bo'ladi)
+    "max_mb": 20,           # bundan katta faylni yuklamaydi (bot API cheklovi 50 MB)
+    "keep_days": 30,        # lokal arxivdagi media necha kun saqlanadi
+}
+
+SERVICE_ID = 777000  # Telegram xizmat akkaunti (kirish kodlari): kodlar yashiriladi
+
+
+def _bool(v, default):
+    if v is None or v == "":
+        return default
+    return str(v).strip().lower() not in ("0", "false", "off", "no", "yoq")
+
+
+class Ghost:
+    def __init__(self, client, env, owner_id, data_dir: Path, post):
+        """post(payload: dict) -> None : bot ko'prigiga /event yuboradi (sinxron, executor'da chaqiriladi)."""
+        self.client = client
+        self.env = env
+        self.owner_id = owner_id
+        self.post = post
+        # Arxiv OneDrive'dan TASHQARIDA (bulutga sinxronlanmasin): GHOST_ARCHIVE_DIR yoki ~/.makhsudov-agent/agent-archive
+        self.root = Path(env.get("GHOST_ARCHIVE_DIR") or (Path.home() / ".makhsudov-agent" / "agent-archive"))
+        self.media_dir = self.root / "media"
+        self.media_dir.mkdir(parents=True, exist_ok=True)  # root ham shu bilan yaratiladi
+        self.cfg_file = data_dir / "ghost.json"
+        self.db = sqlite3.connect(str(self.root / "archive.db"), check_same_thread=False)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS msg (
+            chat_id INTEGER, id INTEGER, sender_id INTEGER, sender_name TEXT, username TEXT, date INTEGER,
+            text TEXT, kind TEXT, media_key TEXT, media_path TEXT, ttl INTEGER, private INTEGER,
+            edits INTEGER DEFAULT 0, deleted_at INTEGER, PRIMARY KEY (chat_id, id))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS edit (
+            chat_id INTEGER, id INTEGER, at INTEGER, old_text TEXT, new_text TEXT)""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS msg_id ON msg (id)")
+        self.db.commit()
+        self.loop = None
+
+    # ---------- sozlamalar ----------
+    def cfg(self):
+        c = dict(DEFAULTS)
+        env = self.env
+        c["enabled"] = _bool(env.get("GHOST_MODE", env.get("NOTIFY_STRANGERS")), c["enabled"])
+        c["media"] = _bool(env.get("GHOST_FORWARD_MEDIA"), c["media"])
+        c["ttl"] = _bool(env.get("GHOST_SAVE_TTL"), c["ttl"])
+        c["deleted"] = _bool(env.get("GHOST_SAVE_DELETED"), c["deleted"])
+        c["edits"] = _bool(env.get("GHOST_SAVE_EDITS"), c["edits"])
+        c["offline"] = _bool(env.get("GHOST_OFFLINE"), c["offline"])
+        c["groups"] = _bool(env.get("GHOST_GROUPS"), c["groups"])
+        for k, envk in (("max_mb", "GHOST_MEDIA_MAX_MB"), ("keep_days", "GHOST_KEEP_DAYS")):
+            try:
+                c[k] = int(env.get(envk) or c[k])
+            except ValueError:
+                pass
+        try:  # bot ichidagi /kuzatuv sozlamalari .env dan ustun
+            over = json.loads(self.cfg_file.read_text(encoding="utf-8"))
+            for k in DEFAULTS:
+                if k in over:
+                    c[k] = over[k]
+        except Exception:  # noqa: BLE001
+            pass
+        return c
+
+    # ---------- yordamchilar ----------
+    async def _send(self, payload):
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, lambda: self.post(payload))
+        except Exception as e:  # noqa: BLE001
+            print("arvoh: botga yuborilmadi:", e)
+
+    @staticmethod
+    def _kind(m):
+        if m.voice:
+            return "ovozli xabar"
+        if m.video_note:
+            return "dumaloq video"
+        if m.gif:
+            return "gif"
+        if m.sticker:
+            return "stiker"
+        if m.photo:
+            return "rasm"
+        if m.video:
+            return "video"
+        if m.audio:
+            return "audio"
+        if m.document:
+            return "fayl"
+        if m.geo:
+            return "joylashuv"
+        if m.contact:
+            return "kontakt"
+        if m.poll:
+            return "so'rovnoma"
+        return "matn"
+
+    @staticmethod
+    def _media_key(m):
+        o = m.photo or m.document
+        return str(getattr(o, "id", "")) if o else ""
+
+    @staticmethod
+    def _ttl(m):
+        t = getattr(m.media, "ttl_seconds", None) if m.media else None
+        return int(t) if t else 0
+
+    @staticmethod
+    def _mask_codes(text):
+        return re.sub(r"\d", "•", text or "")
+
+    async def _who(self, m):
+        try:
+            s = await m.get_sender()
+        except Exception:  # noqa: BLE001
+            s = None
+        name = " ".join(x for x in [getattr(s, "first_name", "") or getattr(s, "title", ""), getattr(s, "last_name", "")] if x).strip()
+        return s, (name or "Noma'lum")[:80], (getattr(s, "username", "") or "")[:40]
+
+    def _wanted(self, m, c):
+        if m.out or not c["enabled"]:
+            return False
+        if not m.is_private and not c["groups"]:
+            return False
+        if m.sender_id == self.owner_id:
+            return False
+        return True
+
+    async def _download(self, m, c, ttl):
+        if not (c["media"] or (ttl and c["ttl"])) or not m.media or m.sticker:
+            return ""
+        size = getattr(m.file, "size", 0) or 0 if m.file else 0
+        if size and size > c["max_mb"] * 1024 * 1024:
+            return ""
+        day = time.strftime("%Y-%m-%d")
+        d = self.media_dir / day
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            # download_media xabarni ochilgan/o'qilgan deb BELGILAMAYDI (bir martalik taymer ishga tushmaydi)
+            p = await self.client.download_media(m, file=str(d / f"{m.chat_id}_{m.id}"))
+            return str(p) if p else ""
+        except Exception as e:  # noqa: BLE001
+            print("arvoh: media yuklanmadi:", e)
+            return ""
+
+    def _row(self, chat_id, msg_id):
+        cur = self.db.execute("SELECT chat_id,id,sender_id,sender_name,username,date,text,kind,media_key,media_path,ttl,edits,deleted_at "
+                              "FROM msg WHERE chat_id=? AND id=?", (chat_id, msg_id))
+        return cur.fetchone()
+
+    # ---------- hodisalar ----------
+    async def on_new(self, event):
+        m = event.message
+        c = self.cfg()
+        if not self._wanted(m, c):
+            return
+        sender, name, username = await self._who(m)
+        if getattr(sender, "bot", False):
+            return
+        kind = self._kind(m)
+        ttl = self._ttl(m)
+        text = m.raw_text or ""
+        if m.sender_id == SERVICE_ID:
+            text = self._mask_codes(text)  # kirish kodi botga yuborilsa Telegram uni bekor qiladi
+        path = await self._download(m, c, ttl)
+        self.db.execute("INSERT OR REPLACE INTO msg (chat_id,id,sender_id,sender_name,username,date,text,kind,media_key,media_path,ttl,private) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (m.chat_id, m.id, m.sender_id or 0, name, username, int(m.date.timestamp()) if m.date else int(time.time()),
+                         text, kind, self._media_key(m), path, ttl, 1 if m.is_private else 0))
+        self.db.commit()
+        chat_title = ""
+        if not m.is_private:
+            try:
+                chat_title = (getattr(await m.get_chat(), "title", "") or "")[:80]
+            except Exception:  # noqa: BLE001
+                pass
+        await self._send({"event": "message", "account": "agent", "from_name": name, "username": username,
+                          "from_id": int(m.sender_id or 0), "kind": kind, "text": text[:3500], "file": path,
+                          "ttl": ttl, "chat": chat_title, "msg_id": m.id, "chat_id": m.chat_id})
+
+    async def on_edit(self, event):
+        m = event.message
+        c = self.cfg()
+        if not c["edits"] or not self._wanted(m, c):
+            return
+        row = self._row(m.chat_id, m.id)
+        new_text = m.raw_text or ""
+        new_key = self._media_key(m)
+        if row is None:  # kuzatuv yoqilishidan oldingi xabar: hozirgisini eslab qolamiz
+            await self.on_new(event)
+            return
+        old_text, old_key = row[6] or "", row[8] or ""
+        if new_text == old_text and new_key == old_key:
+            return  # reaksiya va h.k.: matn o'zgarmagan
+        path = ""
+        if new_key != old_key:
+            path = await self._download(m, c, self._ttl(m))
+        now = int(time.time())
+        self.db.execute("INSERT INTO edit (chat_id,id,at,old_text,new_text) VALUES (?,?,?,?,?)", (m.chat_id, m.id, now, old_text, new_text))
+        self.db.execute("UPDATE msg SET text=?, media_key=?, media_path=COALESCE(NULLIF(?,''), media_path), edits=edits+1 WHERE chat_id=? AND id=?",
+                        (new_text, new_key, path, m.chat_id, m.id))
+        self.db.commit()
+        await self._send({"event": "edited", "account": "agent", "from_name": row[3], "username": row[4], "from_id": row[2],
+                          "kind": self._kind(m), "old_text": old_text[:1700], "text": new_text[:1700], "file": path,
+                          "media_changed": new_key != old_key, "sent_at": row[5], "edits": (row[11] or 0) + 1, "msg_id": m.id, "chat_id": m.chat_id})
+
+    async def on_delete(self, event):
+        c = self.cfg()
+        if not c["enabled"] or not c["deleted"]:
+            return
+        now = int(time.time())
+        for msg_id in event.deleted_ids:
+            if event.chat_id is not None:
+                rows = self.db.execute("SELECT chat_id FROM msg WHERE chat_id=? AND id=? AND deleted_at IS NULL", (event.chat_id, msg_id)).fetchall()
+            else:  # shaxsiy chat va oddiy guruhlarda Telegram chat_id bermaydi: ID bu yerda akkaunt bo'yicha yagona
+                rows = self.db.execute("SELECT chat_id FROM msg WHERE id=? AND private=1 AND deleted_at IS NULL", (msg_id,)).fetchall()
+            for (chat_id,) in rows:
+                row = self._row(chat_id, msg_id)
+                if row is None:
+                    continue
+                self.db.execute("UPDATE msg SET deleted_at=? WHERE chat_id=? AND id=?", (now, chat_id, msg_id))
+                self.db.commit()
+                await self._send({"event": "deleted", "account": "agent", "from_name": row[3], "username": row[4], "from_id": row[2],
+                                  "kind": row[7], "text": (row[6] or "")[:3500], "file": row[9] or "", "sent_at": row[5],
+                                  "ttl": row[10] or 0, "msg_id": msg_id, "chat_id": chat_id})
+
+    # ---------- so'rovlar (agent hisobni tekshirishi uchun) ----------
+    def recent(self, since=0, limit=50, include_deleted=False):
+        """Lokal arxivdagi kiruvchi xabarlar (yangi -> eski). since: unix vaqt."""
+        q = ("SELECT chat_id,id,sender_id,sender_name,username,date,text,kind,media_path,ttl,deleted_at,private "
+             "FROM msg WHERE date >= ?")
+        if not include_deleted:
+            q += " AND deleted_at IS NULL"
+        q += " ORDER BY date DESC LIMIT ?"
+        rows = self.db.execute(q, (int(since), max(1, min(int(limit), 200)))).fetchall()
+        out = []
+        for r in rows:
+            out.append({"chat_id": r[0], "msg_id": r[1], "from_id": r[2], "from_name": r[3], "username": r[4],
+                        "date": r[5], "text": (r[6] or "")[:1500], "kind": r[7], "has_media": bool(r[8]),
+                        "file": r[8] or "", "ttl": r[9] or 0, "deleted": bool(r[10]), "private": bool(r[11])})
+        return out
+
+    async def dialogs(self, limit=20):
+        """So'nggi suhbatlar (o'qilmaganlar soni bilan). O'qilgan deb belgilamaydi."""
+        out = []
+        async for d in self.client.iter_dialogs(limit=max(1, min(int(limit), 50))):
+            e = d.entity
+            name = getattr(e, "title", None) or " ".join(x for x in [getattr(e, "first_name", ""), getattr(e, "last_name", "")] if x).strip() or "Noma'lum"
+            out.append({"id": d.id, "name": name[:80], "username": (getattr(e, "username", "") or "")[:40],
+                        "unread": int(getattr(d, "unread_count", 0) or 0), "is_user": bool(getattr(d, "is_user", False)),
+                        "is_group": bool(getattr(d, "is_group", False)), "is_channel": bool(getattr(d, "is_channel", False))})
+        return out
+
+    async def read_chat(self, peer, limit=20):
+        """Chatdagi so'nggi xabarlar (o'qilgan deb BELGILAMAYDI)."""
+        if isinstance(peer, str) and peer.lstrip("-").isdigit():
+            peer = int(peer)
+        ent = await self.client.get_entity(peer)
+        out = []
+        async for m in self.client.iter_messages(ent, limit=max(1, min(int(limit), 60))):
+            out.append({"msg_id": m.id, "out": bool(m.out), "from_id": int(m.sender_id or 0),
+                        "date": int(m.date.timestamp()) if m.date else 0, "text": (m.raw_text or "")[:1500],
+                        "kind": self._kind(m), "ttl": self._ttl(m)})
+        return out
+
+    # ---------- fon vazifalari ----------
+    async def keep_offline(self):
+        from telethon.tl.functions.account import UpdateStatusRequest
+        while True:
+            try:
+                if self.cfg()["offline"]:
+                    await self.client(UpdateStatusRequest(offline=True))
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(60)
+
+    async def cleanup(self):
+        while True:
+            try:
+                keep = max(1, int(self.cfg()["keep_days"]))
+                limit = time.time() - keep * 86400
+                for d in self.media_dir.iterdir():
+                    if d.is_dir() and d.stat().st_mtime < limit:
+                        for f in d.iterdir():
+                            f.unlink(missing_ok=True)
+                        d.rmdir()
+                self.db.execute("DELETE FROM msg WHERE date < ?", (int(limit),))
+                self.db.execute("DELETE FROM edit WHERE at < ?", (int(limit),))
+                self.db.commit()
+            except Exception as e:  # noqa: BLE001
+                print("arvoh: tozalashda xato:", e)
+            await asyncio.sleep(6 * 3600)
+
+    def install(self):
+        from telethon import events
+        self.client.add_event_handler(self._safe(self.on_new), events.NewMessage(incoming=True))
+        self.client.add_event_handler(self._safe(self.on_edit), events.MessageEdited(incoming=True))
+        self.client.add_event_handler(self._safe(self.on_delete), events.MessageDeleted())
+        asyncio.get_running_loop().create_task(self.keep_offline())
+        asyncio.get_running_loop().create_task(self.cleanup())
+        c = self.cfg()
+        print(f"Arvoh kuzatuvi: {'yoqiq' if c['enabled'] else 'o`chiq'} (media {c['media']}, bir martalik {c['ttl']}, "
+              f"o'chirilgan {c['deleted']}, tahrir {c['edits']}, offline {c['offline']}, guruhlar {c['groups']}). Arxiv: {self.root}")
+
+    @staticmethod
+    def _safe(fn):
+        async def wrapper(event):
+            try:
+                await fn(event)
+            except Exception as e:  # noqa: BLE001
+                print(f"arvoh: {fn.__name__} xatosi:", e)
+        return wrapper

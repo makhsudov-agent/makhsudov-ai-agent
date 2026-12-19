@@ -1,0 +1,7 @@
+*.session
+*.session-journal
+*.raw
+.venv/
+__pycache__/
+
+debug/

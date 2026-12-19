@@ -1,0 +1,108 @@
+/* Studio dizayn tizimi: style.css ustidagi yagona qatlam (ranglar, shakl, harakat, ikonkalar). */
+:root {
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --tt-cyan: #25f4ee;
+  --tt-red: #fe2c55;
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* qorong'i mavzu: toza qora zamin, yumshoq oynasimon yuzalar */
+:root:not([data-theme="light"]) {
+  --bg-app: #050507;
+  --bg-sidebar: #08080c;
+  --bg-surface: #0f0f15;
+  --bg-surface-elevated: #17171f;
+  --bg-surface-subtle: #0b0b10;
+  --bg-card: #0f0f15;
+  --bg-input: #09090d;
+  --bg-glass: rgba(15, 15, 21, 0.72);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-hover: rgba(255, 255, 255, 0.2);
+  --border-focus: rgba(37, 244, 238, 0.6);
+  --ink-primary: #f7f7fa;
+  --ink-secondary: #a3a3b2;
+  --ink-muted: #72727f;
+  --accent: #fe2c55;
+  --accent-hover: #e51f47;
+  --accent-soft: rgba(254, 44, 85, 0.14);
+  --accent-glow: rgba(254, 44, 85, 0.32);
+  --accent-text: #25f4ee;
+  --shadow-glow: 0 0 24px rgba(254, 44, 85, 0.18);
+}
+
+body { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.view-header h2 { display: flex; align-items: center; gap: 12px; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -0.015em; }
+
+/* ikonkalar */
+.si { width: 100%; height: 100%; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.si .si-w { stroke: currentColor; }
+.si .si-c { stroke: var(--tt-cyan); }
+.si .si-r { stroke: var(--tt-red); }
+.si-box { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 6px; border-radius: 10px; background: #08080d; color: #fff; border: 1px solid rgba(255, 255, 255, 0.11); transition: transform 0.35s var(--ease-soft), box-shadow 0.35s var(--ease-soft); }
+.view-header h2 .si-box { width: 44px; height: 44px; padding: 9px; border-radius: 14px; }
+.footer-tool-btn .si-box { width: 22px; height: 22px; padding: 4px; border-radius: 7px; margin-right: 4px; }
+.team-avatar .si, .btn-icon .si { width: 20px; height: 20px; color: var(--ink-primary); }
+.team-avatar { display: grid; place-items: center; background: #08080d; }
+.nav-item { gap: 11px; }
+.nav-item:hover .si-box { transform: translateY(-1px) scale(1.06); }
+.nav-item.active .si-box { box-shadow: -3px 0 12px -4px var(--tt-cyan), 3px 0 12px -4px var(--tt-red); border-color: rgba(255, 255, 255, 0.28); }
+.nav-item.active { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.08); }
+
+/* yumshoq harakat */
+.nav-item, .btn, .btn-icon, .card, .footer-tool-btn, input, select, textarea {
+  transition: background-color 0.28s var(--ease-soft), border-color 0.28s var(--ease-soft), color 0.28s var(--ease-soft), transform 0.35s var(--ease-soft), box-shadow 0.35s var(--ease-soft);
+}
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(0) scale(0.98); }
+.btn.primary { color: #fff; box-shadow: 0 6px 18px -8px var(--accent-glow); }
+.card:hover { border-color: var(--border-hover); }
+.view-panel.active { animation: studio-in 0.32s var(--ease-soft); }
+@keyframes studio-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+:focus-visible { outline: 2px solid var(--tt-cyan); outline-offset: 2px; }
+html { scroll-behavior: smooth; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border: 3px solid transparent; background-clip: padding-box; border-radius: 9px; }
+
+/* boshqaruv markazi kartalari ham shu palitrada */
+:root:not([data-theme="light"]) {
+  --cc-surface: #0f0f15;
+  --cc-raised: #17171f;
+  --cc-line: rgba(255, 255, 255, 0.09);
+  --cc-line-strong: rgba(255, 255, 255, 0.18);
+  --cc-accent: #fe2c55;
+  --cc-accent-ink: #ffd3dc;
+  --bar: #25f4ee;
+}
+.adc-avatar.si-done { display: grid; place-items: center; background: #08080d; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; color: #fff; }
+.adc-avatar .si { width: 26px; height: 26px; }
+.footer-tools { flex-wrap: wrap; }
+.footer-tool-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 0; padding: 6px 4px; font-size: 11px; white-space: nowrap; }
+.footer-tool-btn { font-size: 10.5px; gap: 0; }
+.footer-tool-btn .si-box { width: 18px; height: 18px; padding: 3px; margin-right: 3px; }
+.footer-tool-btn:nth-child(2) { flex: 1.5; }
+
+/* ikonkalar fon va ramkasiz: faqat rangli belgining o'zi */
+.si-box, .view-header h2 .si-box, .footer-tool-btn .si-box { background: none; border: 0; padding: 2px; border-radius: 0; }
+.si-box { width: 24px; height: 24px; }
+.view-header h2 .si-box { width: 36px; height: 36px; }
+.footer-tool-btn .si-box { width: 16px; height: 16px; padding: 0; }
+.nav-item.active .si-box { box-shadow: none; filter: drop-shadow(0 0 6px rgba(37, 244, 238, 0.55)); }
+.team-avatar, .adc-avatar.si-done { background: none; border: 0; box-shadow: none; }
+.adc-avatar .si { width: 36px; height: 36px; filter: drop-shadow(0 0 8px rgba(254, 44, 85, 0.45)); }
+.team-avatar .si { width: 30px; height: 30px; }
+
+.si-inline { width: 16px; height: 16px; padding: 0; margin-right: 7px; vertical-align: -3px; }
+h3 > .si-inline, h4 > .si-inline { width: 20px; height: 20px; margin-right: 9px; }
+
+/* kartalar: chuqurlik va yorug' qirra */
+:root:not([data-theme="light"]) .card, :root:not([data-theme="light"]) .ov-card, :root:not([data-theme="light"]) .ov-kpis, :root:not([data-theme="light"]) .ov-status {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 130px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 18px 40px -28px rgba(0, 0, 0, 0.9);
+}
+:root:not([data-theme="light"]) .main-viewport { background-image: radial-gradient(900px 420px at 85% -10%, rgba(254, 44, 85, 0.09), transparent 70%), radial-gradient(820px 420px at 5% 0%, rgba(37, 244, 238, 0.07), transparent 70%); background-attachment: local; }
+.btn.primary { background-image: linear-gradient(100deg, #fe2c55, #ff5478); border-color: transparent; }
+.call-avatar .si { width: 46px; height: 46px; color: #fff; }

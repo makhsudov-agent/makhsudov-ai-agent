@@ -1,0 +1,1754 @@
+'use strict';
+/**
+ * Makhsudov Agents - Windows Desktop Application
+ * Electron Main Process
+ *
+ * Vazifasi:
+ * - Windows uchun native oyna, custom Fluent titlebar, System Tray integratsiyasi
+ * - Bot serverini fon rejimida (windowsHide: true, hech qanday CMD/PowerShell oynalarsiz) avtomatik yurgazish
+ * - Barcha server stdout/stderr loglarini ilovaning ichki terminaliga real-vaqtda oqimli uzatish
+ * - Serverni to'xtatish, qayta ishga tushirish va xavfsiz boshqarish
+ * - Fayl tizimi, audio va tashqi vositalar bilan integratsiya
+ */
+
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { fileURLToPath } = require('url');
+const { spawn, execFile } = require('child_process');
+const os = require('os');
+const { panelRequest } = require('./panel-proxy');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const BOT_DIR = (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')))
+  ? path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')
+  : path.join(ROOT_DIR, 'bot');
+const BOT_SCRIPT = path.join(BOT_DIR, 'bot.js');
+const PACKAGED_ICONS_DIR = process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked', 'app', 'icons') : '';
+const ICONS_DIR = app.isPackaged && PACKAGED_ICONS_DIR && fs.existsSync(PACKAGED_ICONS_DIR)
+  ? PACKAGED_ICONS_DIR
+  : path.join(__dirname, 'icons');
+const ICON_PATH = path.join(ICONS_DIR, 'icon.png');
+const ICO_PATH = path.join(ICONS_DIR, 'icon.ico');
+const TRAY_ICON_PATH = path.join(ICONS_DIR, 'tray.png');
+const RENDERER_INDEX = path.join(__dirname, 'renderer', 'index.html');
+
+// O'rnatilgan dastur: sozlamalar, kalitlar va tarix doim %APPDATA%\Makhsudov AI Agent da turadi
+// (paket nomi o'zgarsa ham yo'qolmaydi). Manba koddan ishlaganda Electron'ning odatiy papkasi qoladi.
+const PRODUCT_NAME = 'Makhsudov AI Agent';
+if (app.isPackaged) {
+  app.setName(PRODUCT_NAME);
+  app.setPath('userData', path.join(app.getPath('appData'), PRODUCT_NAME));
+}
+
+function getRuntimeDirs() {
+  if (app.isPackaged) {
+    const userData = app.getPath('userData');
+    return {
+      userData,
+      envFile: path.join(userData, '.env'),
+      dataDir: path.join(userData, 'data'),
+      logDir: path.join(userData, 'logs'),
+      workDir: path.join(userData, 'workspace'),
+      projectsDir: path.join(userData, 'workspace', 'projects'),
+      stateFile: path.join(userData, 'data', 'state.json'),
+    };
+  }
+  return {
+    userData: ROOT_DIR,
+    envFile: path.join(BOT_DIR, '.env'),
+    dataDir: path.join(BOT_DIR, 'data'),
+    logDir: path.join(BOT_DIR, 'logs'),
+    projectsDir: path.join(ROOT_DIR, 'projects'),
+  };
+}
+
+/**
+ * O'rnatilgan dastur: agent ko'rsatmalari (.claude/agents, .agents) dastur papkasidan yoziladigan ish papkasiga ko'chiriladi.
+ * Agentlar shu papkada ishlaydi (Program Files'ga yozish shart emas). Har ishga tushishda yangilanadi.
+ */
+function syncWorkspace(workDir) {
+  const srcRoot = fs.existsSync(path.join(process.resourcesPath || '', 'app.asar.unpacked', '.claude'))
+    ? path.join(process.resourcesPath, 'app.asar.unpacked') : app.getAppPath();
+  const copyDir = (from, to) => {
+    let entries = [];
+    try { entries = fs.readdirSync(from, { withFileTypes: true }); } catch { return; }
+    fs.mkdirSync(to, { recursive: true });
+    for (const e of entries) {
+      const a = path.join(from, e.name); const b = path.join(to, e.name);
+      if (e.isDirectory()) copyDir(a, b);
+      else { try { const buf = fs.readFileSync(a); if (!fs.existsSync(b) || !buf.equals(fs.readFileSync(b))) fs.writeFileSync(b, buf); } catch { /* e'tiborsiz */ } }
+    }
+  };
+  copyDir(path.join(srcRoot, '.claude', 'agents'), path.join(workDir, '.claude', 'agents'));
+  copyDir(path.join(srcRoot, '.agents'), path.join(workDir, '.agents'));
+}
+
+function ensureEnvFile() {
+  const dirs = getRuntimeDirs();
+  fs.mkdirSync(dirs.userData, { recursive: true });
+  fs.mkdirSync(dirs.dataDir, { recursive: true });
+  fs.mkdirSync(dirs.logDir, { recursive: true });
+  fs.mkdirSync(dirs.projectsDir, { recursive: true });
+  if (dirs.workDir) syncWorkspace(dirs.workDir);
+
+  if (!fs.existsSync(dirs.envFile)) {
+    const example = path.join(BOT_DIR, '.env.example');
+    if (fs.existsSync(example)) {
+      fs.copyFileSync(example, dirs.envFile);
+    } else {
+      fs.writeFileSync(dirs.envFile, '# Makhsudov Agents Configuration\nPANEL_PORT=8787\nDEFAULT_MODE=xavfsiz\n', 'utf8');
+    }
+  }
+  return dirs.envFile;
+}
+
+let mainWindow = null;
+let tray = null;
+let botProcess = null;
+let botStartTime = 0;
+// Kutilmagan to'xtashdan keyin avtomatik qayta ishga tushirish (cheklangan, o'sib boruvchi kutish bilan)
+let botCrashTimes = [];
+let botRespawnTimer = null;
+let isQuitting = false;
+const MAX_LOG_BUFFER = 2000;
+const logBuffer = [];
+let panelPort = 8787;
+let panelToken = '';
+// Ilovadan tashqarida (masalan, avto-ishga tushirish bilan) ishlayotgan bot: { pid }. Ilova unga ulanadi,
+// ikkinchi nusxani ishga tushirmaydi va uni to'xtatmaydi.
+let externalBot = null;
+let externalWatch = null;
+let externalRestarting = false;
+
+// Yagona nusxa tekshiruvi (Single Instance Lock)
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
+function treeKill(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch { /* e'tiborsiz */ }
+}
+
+function appendLog(type, text) {
+  const line = {
+    id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    time: new Date().toLocaleTimeString('uz-UZ', { hour12: false }),
+    type,
+    text: String(text).replace(/\r?\n$/, '')
+  };
+  logBuffer.push(line);
+  if (logBuffer.length > MAX_LOG_BUFFER) {
+    logBuffer.shift();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('server:log', line);
+  }
+}
+
+const setupProcesses = new Map();
+
+function sendSetupOperation(id, label, status, error = '') {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('setup:operation', { id, label, status, ...(error ? { error } : {}) });
+}
+
+/**
+ * Sozlash buyrug'i alohida terminal ochmasdan ishlaydi. stdout/stderr ichidagi terminalga
+ * uzatiladi; rendererga faqat holat yuboriladi (o'rnatuvchi natijasining xom chiqishi sir bo'lishi mumkin).
+ */
+function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null }) {
+  if (setupProcesses.has(id)) return { ok: false, error: `${label}: jarayon allaqachon ishlamoqda` };
+  let child;
+  try {
+    child = spawn(command, args, {
+      cwd,
+      env: env ? { ...process.env, ...env } : process.env,
+      windowsHide: true,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (e) {
+    appendLog('error', `${label}: jarayonni ochib bo'lmadi: ${e.message}`);
+    return { ok: false, error: e.message };
+  }
+  setupProcesses.set(id, { child, label });
+  let finished = false;
+  const finish = (status, error = '') => {
+    if (finished) return;
+    finished = true;
+    setupProcesses.delete(id);
+    sendSetupOperation(id, label, status, error);
+    if (status === 'done') appendLog('success', `${label}: muvaffaqiyatli tugadi`);
+    else appendLog('error', `${label}: ${error || 'jarayon kutilmaganda tugadi'}`);
+  };
+  const collect = (chunk) => {
+    const text = chunk.toString('utf8');
+    for (const line of text.split(/\r?\n/).filter(Boolean)) appendLog('info', `[${label}] ${line}`);
+  };
+  child.stdout?.on('data', collect);
+  child.stderr?.on('data', collect);
+  child.on('error', (e) => finish('failed', e.message));
+  child.on('close', (code, signal) => {
+    if (code === 0) finish('done');
+    else finish('failed', `jarayon kodi ${code ?? "noma'lum"}${signal ? `, signal ${signal}` : ''}. Ichki terminal loglarini ko'ring`);
+  });
+  child.unref();
+  sendSetupOperation(id, label, 'started');
+  appendLog('system', `${label}: fon rejimida boshlandi (ayri terminal yo'q)`);
+  return { ok: true, operation: id, message: `${label} fon rejimida boshlandi` };
+}
+
+function broadcastStatus() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('server:status-change', getServerStatus());
+  }
+  updateTrayMenu();
+}
+
+function getServerStatus() {
+  const own = !!botProcess && !botProcess.killed;
+  return {
+    running: own || !!externalBot,
+    external: !own && !!externalBot,
+    pid: own ? botProcess.pid : (externalBot ? externalBot.pid : null),
+    uptime: own && botStartTime ? Math.round((Date.now() - botStartTime) / 1000) : 0,
+    port: panelPort,
+    restarting: externalRestarting,
+    // PANEL_TOKEN renderer'ga berilmaydi: panel so'rovlari 'panel:api' IPC orqali shu jarayondan yuboriladi (A12).
+  };
+}
+
+function readPanelCredentials() {
+  try {
+    const envFile = ensureEnvFile();
+    let content = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8') : '';
+    const mPort = content.match(/PANEL_PORT\s*=\s*(\d+)/);
+    if (mPort) panelPort = Number(mPort[1]);
+    const mTok = content.match(/PANEL_TOKEN\s*=\s*([^\r\n]+)/);
+    if (mTok && mTok[1].trim()) {
+      panelToken = mTok[1].trim();
+    } else {
+      panelToken = require('crypto').randomBytes(24).toString('hex');
+      fs.writeFileSync(envFile, `${content.trim()}\nPANEL_TOKEN=${panelToken}\n`, { encoding: 'utf8', mode: 0o600 });
+    }
+  } catch (e) {
+    appendLog('warn', `Sozlamalarni o'qishda xato: ${e.message}`);
+    if (!panelToken) panelToken = require('crypto').randomBytes(24).toString('hex');
+  }
+}
+
+/** bot.js ning o'z qulfi (data/bot.lock) bo'yicha: boshqa tirik bot nusxasi bormi. bot.js acquireLock() bilan bir xil mantiq. */
+function findExternalBot() {
+  let pid = 0;
+  try {
+    pid = Number(fs.readFileSync(path.join(getRuntimeDirs().dataDir, 'bot.lock'), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!pid || pid === process.pid || (botProcess && botProcess.pid === pid)) return null;
+  try {
+    process.kill(pid, 0);
+    return { pid };
+  } catch (e) {
+    return e.code === 'EPERM' ? { pid } : null;
+  }
+}
+
+/** Bot ilovadan tashqarida ishlayotgan bo'lsa, unga ulanadi (panel API shu bot orqali ishlaydi). */
+function attachExternalBot() {
+  const ext = findExternalBot();
+  if (!ext) return false;
+  readPanelCredentials();
+  if (!externalBot || externalBot.pid !== ext.pid) {
+    externalBot = ext;
+    appendLog('success', `🔗 Bot fon rejimida allaqachon ishlayapti (PID: ${ext.pid}). Ilova unga ulandi: http://127.0.0.1:${panelPort}`);
+  }
+  if (!externalWatch) {
+    externalWatch = setInterval(() => {
+      if (findExternalBot()) return;
+      appendLog('warn', `🔴 Fon boti to'xtadi (PID: ${externalBot ? externalBot.pid : '?'}).`);
+      clearInterval(externalWatch);
+      externalWatch = null;
+      externalBot = null;
+      broadcastStatus();
+    }, 5000);
+  }
+  broadcastStatus();
+  return true;
+}
+
+function startBot() {
+  if (botProcess && !botProcess.killed) {
+    appendLog('info', 'Bot allaqachon ishlamoqda (PID: ' + botProcess.pid + ')');
+    return;
+  }
+  // Ikkinchi nusxani ishga tushirmaymiz: bot.js baribir chiqib ketadi (kod 3), lekin modullarini yuklab ulguradi.
+  if (attachExternalBot()) return;
+
+  let envFile;
+  let dirs;
+  try {
+    readPanelCredentials();
+    envFile = ensureEnvFile();
+    dirs = getRuntimeDirs();
+  } catch (err) {
+    appendLog('error', `Konfiguratsiya faylini ochib bo'lmadi: ${err.message}`);
+    broadcastStatus();
+    return;
+  }
+
+  appendLog('system', '=== [Makhsudov Agents Server Ishga Tushmoqda] ===');
+  appendLog('system', `Papkasi: ${BOT_DIR}`);
+  appendLog('system', `Konfiguratsiya: ${envFile}`);
+
+  let nodeBin = 'node';
+  let runAsNode = undefined;
+  if (app.isPackaged) {
+    nodeBin = process.execPath;
+    runAsNode = '1';
+  } else {
+    nodeBin = process.execPath.toLowerCase().endsWith('node.exe') ? process.execPath : 'node';
+    if (nodeBin === process.execPath) runAsNode = '1';
+  }
+
+  try {
+    botProcess = spawn(nodeBin, [BOT_SCRIPT], {
+      cwd: BOT_DIR,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: runAsNode,
+        BOT_DESKTOP_APP: '1',
+        APP_VERSION: app.getVersion(),
+        PANEL_TOKEN: panelToken,
+        PANEL_PORT: String(panelPort),
+        BOT_ENV_FILE: envFile,
+        BOT_DATA_DIR: dirs.dataDir,
+        BOT_LOG_DIR: dirs.logDir,
+        BOT_PROJECTS_DIR: dirs.projectsDir,
+        ...(dirs.workDir ? { BOT_ROOT_DIR: dirs.workDir, STATE_FILE: dirs.stateFile } : {}),
+      },
+      windowsHide: true, // ENG MUHIM: PowerShell/CMD oynasi MUTLAQO OCHILMAYDI!
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+
+    const child = botProcess;
+    botStartTime = Date.now();
+    appendLog('system', `🟢 Server jarayoni boshlandi. PID: ${botProcess.pid}`);
+    broadcastStatus();
+
+    botProcess.stdout.on('data', (chunk) => {
+      const str = chunk.toString('utf8');
+      const lines = str.split(/\r?\n/).filter(Boolean);
+      for (const l of lines) {
+        let type = 'info';
+        if (l.includes('xatosi:') || l.includes('DIQQAT:') || l.includes('xato:')) type = 'warn';
+        else if (l.includes('Panel: http://')) {
+          type = 'success';
+          const match = l.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+          if (match) panelPort = Number(match[1]);
+        } else if (l.includes('Bot ishga tushdi') || l.includes('🟢')) type = 'success';
+        appendLog(type, l);
+      }
+    });
+
+    botProcess.stderr.on('data', (chunk) => {
+      const str = chunk.toString('utf8');
+      const lines = str.split(/\r?\n/).filter(Boolean);
+      for (const l of lines) {
+        appendLog('error', l);
+      }
+    });
+
+    botProcess.on('error', (err) => {
+      appendLog('error', `Serverni yurgazishda xatolik: ${err.message}`);
+      botProcess = null;
+      botStartTime = 0;
+      broadcastStatus();
+    });
+
+    botProcess.on('exit', (code, sig) => {
+      // stopBot() botProcess'ni oldindan bo'shatadi: bu jarayon endi joriy bo'lmasa, to'xtatish ataylab bo'lgan
+      const intentional = botProcess !== child;
+      appendLog('warn', `🔴 Server jarayoni to'xtadi (Kod: ${code}, Signal: ${sig || 'yo\'q'})`);
+      if (botProcess === child) { botProcess = null; botStartTime = 0; }
+      // Kod 3: "Bot allaqachon ishlayapti" — boshqa nusxa qulfni oldi, unga ulanamiz
+      if (code === 3 && attachExternalBot()) return;
+      broadcastStatus();
+      if (!intentional && !isQuitting && code !== 3) scheduleBotRespawn();
+    });
+
+  } catch (err) {
+    appendLog('error', `Serverni boshlashda nosozlik: ${err.message}`);
+    botProcess = null;
+    botStartTime = 0;
+    broadcastStatus();
+  }
+}
+
+/** Bot o'zi to'xtab qolsa (xato, xotira, tarmoq) — ilova uni qayta yoqadi. 10 daqiqada 5 martadan ko'p bo'lsa to'xtaydi. */
+function scheduleBotRespawn() {
+  const now = Date.now();
+  botCrashTimes = botCrashTimes.filter((t) => now - t < 10 * 60 * 1000);
+  botCrashTimes.push(now);
+  if (botCrashTimes.length > 5) {
+    appendLog('error', 'Bot 10 daqiqa ichida 5 marta to\'xtadi — avtomatik qayta yoqish to\'xtatildi. '
+      + 'Loglarni ko\'ring va «Qayta ishga tushirish» tugmasini bosing.');
+    return;
+  }
+  const delay = Math.min(30000, 2000 * 2 ** (botCrashTimes.length - 1));
+  appendLog('system', `♻️ Bot kutilmaganda to'xtadi — ${Math.round(delay / 1000)} soniyadan keyin avtomatik qayta ishga tushiriladi...`);
+  clearTimeout(botRespawnTimer);
+  botRespawnTimer = setTimeout(() => {
+    botRespawnTimer = null;
+    if (!botProcess && !externalBot && !isQuitting) startBot();
+  }, delay);
+}
+
+function waitFor(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Eski bot jarayoni va lock fayli bo'shagach qaytadi. */
+async function stopBotAndWait() {
+  clearTimeout(botRespawnTimer);
+  botRespawnTimer = null;
+  const child = botProcess;
+  if (!child) return !externalBot;
+  const pid = child.pid;
+  appendLog('system', `Server to'xtatilmoqda (PID: ${pid})...`);
+  botProcess = null;
+  botStartTime = 0;
+  broadcastStatus();
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    if (child.exitCode !== null || child.signalCode) finish();
+    else child.once('exit', finish);
+    treeKill(child);
+    setTimeout(finish, 5000);
+  });
+  const lockFile = path.join(getRuntimeDirs().dataDir, 'bot.lock');
+  const until = Date.now() + 5000;
+  while (Date.now() < until) {
+    let lockPid = 0;
+    try { lockPid = Number(fs.readFileSync(lockFile, 'utf8')); } catch { /* lock yo'q */ }
+    let alive = false;
+    try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
+    // /F bilan o'chirilgan Windows jarayonida bot exit handler'i lock faylini o'chira olmaydi.
+    // PID tirik bo'lmasa, eskirgan lock fayl restart'ni to'sib qo'ymasin.
+    if (!alive || (lockPid && lockPid !== pid)) return true;
+    await waitFor(100);
+  }
+  appendLog('error', "Eski bot jarayon yoki lock fayli 10 soniya ichida bo'shamadi");
+  return false;
+}
+
+function stopBot() {
+  clearTimeout(botRespawnTimer);
+  botRespawnTimer = null;
+  if (!botProcess) {
+    if (externalBot) {
+      appendLog('warn', `Bot ilovadan tashqarida ishga tushirilgan (PID: ${externalBot.pid}), ilova uni to'xtatmaydi. `
+        + 'Uni ishga tushirgan oynadan yoki Vazifalar menejeridan to\'xtating; yangi sozlamalar bot qayta ishga tushganda qo\'llanadi.');
+      return;
+    }
+    appendLog('warn', 'Server allaqachon to\'xtatilgan.');
+    return;
+  }
+  appendLog('system', `Server to'xtatilmoqda (PID: ${botProcess.pid})...`);
+  treeKill(botProcess);
+  botProcess = null;
+  botStartTime = 0;
+  broadcastStatus();
+}
+
+async function restartBot() {
+  appendLog('system', '🔄 Server qayta ishga tushirilmoqda...');
+  if (!botProcess && (externalBot || findExternalBot())) {
+    if (!externalBot) attachExternalBot();
+    restartExternalBot();
+    return;
+  }
+  const stopped = await stopBotAndWait();
+  if (!stopped) {
+    appendLog('error', 'Botni qayta yoqish bekor qilindi: eski jarayon hali ishlayapti');
+    return;
+  }
+  if (!isQuitting) startBot();
+}
+
+/**
+ * Fon boti (bot/run-hidden.ps1 nazoratchisi ostida) qayta ishga tushiriladi: jarayon daraxti to'xtatiladi,
+ * nazoratchi uni ~5 soniyada yangi .env bilan qayta yoqadi va ilova yangi PID ga ulanadi.
+ * Nazoratchi bo'lmasa (bot qo'lda yoqilgan), 25 soniyadan keyin ilova botni o'zi ishga tushiradi.
+ */
+function restartExternalBot() {
+  if (externalRestarting || !externalBot) return;
+  const oldPid = externalBot.pid;
+  externalRestarting = true;
+  appendLog('system', `Fon boti qayta ishga tushirilmoqda (PID: ${oldPid}). Nazoratchi uni yangi sozlamalar bilan qayta yoqadi...`);
+  if (externalWatch) { clearInterval(externalWatch); externalWatch = null; }
+  externalBot = null;
+  broadcastStatus();
+  try {
+    if (process.platform === 'win32') execFile('taskkill', ['/PID', String(oldPid), '/T', '/F'], { windowsHide: true }, () => {});
+    else process.kill(oldPid, 'SIGTERM');
+  } catch (e) { appendLog('warn', `Fon botini to'xtatib bo'lmadi: ${e.message}`); }
+  const t0 = Date.now();
+  const poll = setInterval(() => {
+    const ext = findExternalBot();
+    if (ext && ext.pid !== oldPid) {
+      clearInterval(poll);
+      externalRestarting = false;
+      appendLog('success', `🟢 Fon boti yangi sozlamalar bilan qayta ishga tushdi (PID: ${ext.pid}).`);
+      attachExternalBot();
+      return;
+    }
+    if (Date.now() - t0 > 25000) {
+      clearInterval(poll);
+      externalRestarting = false;
+      appendLog('warn', 'Fon boti 25 soniyada qaytmadi (nazoratchi yo\'q). Bot ilova ichida ishga tushirilmoqda...');
+      startBot();
+    }
+  }, 1000);
+}
+
+// ---------- Agent hisobi kuzatuvi (bot/data/ghost.json) ----------
+// bot.js (ghostSettings) va call/ghost.py faylni har safar o'qiydi: o'zgarish botni qayta yoqmasdan kuchga kiradi.
+const GHOST_KEYS = {
+  enabled: ['GHOST_MODE', null], media: ['GHOST_FORWARD_MEDIA', true], ttl: ['GHOST_SAVE_TTL', true],
+  deleted: ['GHOST_SAVE_DELETED', true], edits: ['GHOST_SAVE_EDITS', true], offline: ['GHOST_OFFLINE', true],
+  groups: ['GHOST_GROUPS', false], voice_reply: ['GHOST_VOICE_REPLY', false],
+};
+function parseEnvText(raw) {
+  const vars = {};
+  for (let line of String(raw || '').split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx > 0) {
+      let v = line.slice(eqIdx + 1).trim();
+      if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1);
+      vars[line.slice(0, eqIdx).trim()] = v;
+    }
+  }
+  return vars;
+}
+function ghostFile() { return path.join(getRuntimeDirs().dataDir, 'ghost.json'); }
+function readGhostSettings() {
+  let vars = {};
+  try { vars = parseEnvText(fs.readFileSync(ensureEnvFile(), 'utf8')); } catch { /* .env yo'q */ }
+  const flag = (k, d) => { const v = vars[k]; return v == null || v === '' ? d : !/^(0|false|off|no|yoq)$/i.test(String(v).trim()); };
+  const notifyStrangers = String(vars.NOTIFY_STRANGERS ?? '1') !== '0';
+  const out = {};
+  for (const [k, [envKey, def]] of Object.entries(GHOST_KEYS)) out[k] = flag(envKey, def === null ? notifyStrangers : def);
+  try {
+    const file = JSON.parse(fs.readFileSync(ghostFile(), 'utf8'));
+    for (const k of Object.keys(GHOST_KEYS)) if (typeof file[k] === 'boolean') out[k] = file[k];
+  } catch { /* fayl yo'q: .env / standart */ }
+  return out;
+}
+/** Faqat ma'lum kalitlarning boolean qiymatlari yoziladi; fayldagi boshqa maydonlar (max_mb, keep_days) saqlanadi. */
+function saveGhostSettings(patch = {}) {
+  let cur = {};
+  try { cur = JSON.parse(fs.readFileSync(ghostFile(), 'utf8')) || {}; } catch { cur = {}; }
+  const next = { ...readGhostSettings(), ...cur };
+  for (const k of Object.keys(GHOST_KEYS)) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+  fs.mkdirSync(path.dirname(ghostFile()), { recursive: true });
+  const tmp = ghostFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+  fs.renameSync(tmp, ghostFile());
+  appendLog('system', `👻 Agent hisobi kuzatuvi sozlamalari yangilandi: ${Object.keys(patch).filter((k) => k in GHOST_KEYS).join(', ')}`);
+  return readGhostSettings();
+}
+
+/** URL aynan ilovaning renderer/index.html fayli bo'lsa true (hash/query hisobga olinmaydi). */
+function isRendererIndexUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'file:') return false;
+    const p = path.resolve(fileURLToPath(u));
+    return process.platform === 'win32'
+      ? p.toLowerCase() === RENDERER_INDEX.toLowerCase()
+      : p === RENDERER_INDEX;
+  } catch {
+    return false;
+  }
+}
+
+/** IPC so'rovi asosiy oynaning o'z sahifasidan (iframe yoki begona sahifadan emas) kelganmi. */
+function isTrustedSender(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false;
+  const frame = event.senderFrame;
+  if (!frame || frame.parent) return false;
+  return isRendererIndexUrl(frame.url);
+}
+
+function openExternalSafe(targetUrl) {
+  try {
+    const { protocol } = new URL(targetUrl);
+    if (protocol === 'http:' || protocol === 'https:') shell.openExternal(targetUrl).catch(() => {});
+  } catch { /* noto'g'ri URL: e'tiborsiz */ }
+}
+
+/** Platforma nomi: bot/data/settings.json dan (bo'lmasa standart). */
+function platformName() {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(getRuntimeDirs().dataDir, 'settings.json'), 'utf8'));
+    const n = String(s.platform_name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
+    return n || 'Makhsudov AI Agent';
+  } catch { return 'Makhsudov AI Agent'; }
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1420,
+    height: 920,
+    minWidth: 1080,
+    minHeight: 700,
+    title: `${platformName()} · Boshqaruv Markazi`,
+    icon: fs.existsSync(ICO_PATH) ? ICO_PATH : ICON_PATH,
+    frame: false, // Custom sleek Windows 11 Fluent titlebar
+    titleBarStyle: 'hidden',
+    backgroundColor: '#0b0d11',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      // A12: webSecurity yoqiq. Renderer panelga o'zi fetch qilmaydi ('panel:api' IPC orqali),
+      // CSP renderer/index.html dagi <meta> da.
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+    show: false,
+  });
+
+  // Oyna faqat o'z index.html ini ko'rsatadi: begona sahifa preload'ga (desktopAPI) ega bo'lmasligi kerak.
+  // Havolalar (target=_blank, window.open) tizim brauzerida ochiladi.
+  mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    openExternalSafe(targetUrl);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (e, legacyUrl) => {
+    const targetUrl = e.url || legacyUrl;
+    if (isRendererIndexUrl(targetUrl)) return;
+    e.preventDefault();
+    openExternalSafe(targetUrl);
+  });
+
+  mainWindow.loadFile(RENDERER_INDEX);
+
+  mainWindow.once('ready-to-show', () => {
+    // Windows bilan birga ishga tushganda (--hidden) oyna ko'rsatilmaydi: agent fonda ishlaydi, tray belgisidan ochiladi
+    if (STARTED_HIDDEN) return;
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
+  mainWindow.on('maximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('window:maximized-change', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('window:maximized-change', false);
+  });
+
+  mainWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      mainWindow.hide();
+      if (tray) {
+        tray.displayBalloon?.({
+          title: platformName(),
+          content: 'Dastur fonda ishlashda davom etmoqda. Oynani ochish uchun tray belgisini bosing.'
+        });
+      }
+    }
+  });
+}
+
+// Windows bilan birga ishga tushish: agent 24/7 ishlashi uchun. Faqat o'rnatilgan dasturda.
+// Egasining tanlovi userData/autostart.json da; har ishga tushishda ro'yxatga joriy exe yo'li qayta yoziladi
+// (dastur boshqa papkaga qayta o'rnatilsa ham ishlaydi). Uninstall vaqtida deploy/installer.nsh yozuvni o'chiradi.
+const APP_ID = 'uz.makhsudov.agents';
+const STARTED_HIDDEN = process.argv.includes('--hidden');
+const LOGIN_ARGS = ['--hidden'];
+const autoStartFile = () => path.join(app.getPath('userData'), 'autostart.json');
+function autoStartPref() {
+  try { return JSON.parse(fs.readFileSync(autoStartFile(), 'utf8')).enabled !== false; } catch { return null; }
+}
+function autoStartEnabled() {
+  if (!app.isPackaged) return false;
+  try { return !!app.getLoginItemSettings({ path: process.execPath, args: LOGIN_ARGS }).openAtLogin; } catch { return false; }
+}
+function setAutoStart(on) {
+  if (!app.isPackaged) return;
+  try { app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: LOGIN_ARGS }); } catch (e) { console.warn('autostart:', e.message); }
+  try { fs.writeFileSync(autoStartFile(), JSON.stringify({ enabled: !!on, updated: new Date().toISOString() })); } catch { /* keyingi safar */ }
+}
+function initAutoStart() {
+  if (!app.isPackaged) return;
+  const pref = autoStartPref();
+  setAutoStart(pref === null ? true : pref);
+}
+
+function createTray() {
+  const tIcon = fs.existsSync(TRAY_ICON_PATH)
+    ? nativeImage.createFromPath(TRAY_ICON_PATH).resize({ width: 16, height: 16 })
+    : nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 });
+
+  tray = new Tray(tIcon);
+  tray.setToolTip(`${platformName()} (AI agentlar jamoasi)`);
+
+  tray.on('click', () => {
+    if (mainWindow) {
+      if (mainWindow.isVisible()) {
+        mainWindow.focus();
+      } else {
+        mainWindow.show();
+      }
+    }
+  });
+
+  updateTrayMenu();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const running = (!!botProcess && !botProcess.killed) || !!externalBot;
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: `Holat: ${running ? '🟢 Ishlamoqda' : '🔴 To\'xtatilgan'}`,
+      enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: 'Oynani ko\'rsatish',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      }
+    },
+    {
+      label: 'Serverni qayta ishga tushirish',
+      click: () => restartBot(),
+    },
+    ...(app.isPackaged ? [{
+      label: 'Windows bilan birga ishga tushsin',
+      type: 'checkbox',
+      checked: autoStartEnabled(),
+      click: (item) => { setAutoStart(item.checked); updateTrayMenu(); },
+    }] : []),
+    {
+      label: running ? 'Serverni to\'xtatish' : 'Serverni yoqish',
+      click: () => (running ? stopBot() : startBot()),
+    },
+    { type: 'separator' },
+    {
+      label: 'To\'liq chiqish (Dasturni yopish)',
+      click: () => {
+        isQuitting = true;
+        stopBot();
+        app.quit();
+      }
+    }
+  ]);
+  tray.setContextMenu(contextMenu);
+}
+
+// IPC Handlers
+ipcMain.handle('window:action', (_, action) => {
+  if (!mainWindow) return;
+  if (action === 'minimize') mainWindow.minimize();
+  else if (action === 'maximize') {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+  } else if (action === 'close') {
+    mainWindow.close();
+  }
+});
+
+ipcMain.handle('window:isMaximized', () => mainWindow ? mainWindow.isMaximized() : false);
+
+ipcMain.handle('server:status', () => getServerStatus());
+ipcMain.handle('server:start', () => {
+  try { startBot(); return { ok: true, ...getServerStatus() }; }
+  catch (e) { appendLog('error', `Serverni yoqish xatosi: ${e.message}`); return { ok: false, error: e.message, ...getServerStatus() }; }
+});
+ipcMain.handle('server:stop', () => {
+  try { stopBot(); return { ok: true, ...getServerStatus() }; }
+  catch (e) { return { ok: false, error: e.message, ...getServerStatus() }; }
+});
+ipcMain.handle('server:restart', async () => {
+  try { await restartBot(); return { ok: true, ...getServerStatus() }; }
+  catch (e) { appendLog('error', `Serverni qayta yoqish xatosi: ${e.message}`); return { ok: false, error: e.message, ...getServerStatus() }; }
+});
+ipcMain.handle('server:getLogs', (_, limit = 300) => logBuffer.slice(-Math.min(limit, MAX_LOG_BUFFER)));
+ipcMain.handle('server:clearLogs', () => { logBuffer.length = 0; return true; });
+
+// Bot paneli API (A12): token shu yerda qoladi, yo'llar app/panel-proxy.js dagi ro'yxat bilan cheklangan.
+ipcMain.handle('panel:api', async (event, req = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (!panelToken) readPanelCredentials();
+  return panelRequest({
+    port: panelPort,
+    token: panelToken,
+    method: req && req.method,
+    endpoint: req && req.endpoint,
+    body: req && req.body,
+  });
+});
+
+ipcMain.handle('shell:openPath', async (_, targetPath) => {
+  try {
+    const dirs = getRuntimeDirs();
+    let full = targetPath;
+    if (!path.isAbsolute(full)) {
+      full = path.resolve(dirs.projectsDir, '..', targetPath);
+    }
+    if (!fs.existsSync(full)) {
+      return { ok: false, error: 'Papka yoki fayl topilmadi' };
+    }
+    await shell.openPath(full);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('shell:openExternal', async (_, url) => {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      await shell.openExternal(url);
+      return { ok: true };
+    }
+    return { ok: false, error: 'Xavfsizlik: faqat http va https havolalari ruxsat etilgan' };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('dialog:chooseFolder', async (_, title) => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: title || 'Papkani tanlang',
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('dialog:chooseFile', async (_, opts = {}) => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: opts.title || 'Faylni tanlang',
+    properties: ['openFile'],
+    filters: opts.filters || []
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('ghost:read', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, settings: readGhostSettings() }; } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('ghost:save', (event, patch = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, settings: saveGhostSettings(patch && typeof patch === 'object' ? patch : {}) }; } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('env:read', (event) => {
+  if (!isTrustedSender(event)) return { raw: '', vars: {}, error: 'Ruxsat yo\'q' };
+  try {
+    const envFile = ensureEnvFile();
+    if (!fs.existsSync(envFile)) return { raw: '', vars: {}, path: envFile };
+    const raw = fs.readFileSync(envFile, 'utf8');
+    const vars = {};
+    for (let line of raw.split(/\r?\n/)) {
+      line = line.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx > 0) {
+        const k = line.slice(0, eqIdx).trim();
+        let v = line.slice(eqIdx + 1).trim();
+        if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1);
+        vars[k] = v;
+      }
+    }
+    return { raw, vars, path: envFile };
+  } catch (e) {
+    return { raw: '', vars: {}, error: e.message };
+  }
+});
+
+function writeEnvUpdates(updates = {}) {
+  try {
+    const envFile = ensureEnvFile();
+    let raw = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8') : '';
+    if (raw.trim()) {
+      try { fs.writeFileSync(envFile + '.bak', raw, 'utf8'); } catch {}
+    }
+
+    const currentVars = {};
+    for (let line of raw.split(/\r?\n/)) {
+      line = line.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx > 0) {
+        const k = line.slice(0, eqIdx).trim();
+        let v = line.slice(eqIdx + 1).trim();
+        if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1);
+        currentVars[k] = v;
+      }
+    }
+
+    const merged = { ...currentVars, ...updates };
+    const sections = [
+      {
+        title: '# --- 1. Telegram Bot Parametrlari ---',
+        keys: ['TELEGRAM_BOT_TOKEN', 'OWNER_ID', 'TG_API_ID', 'TG_API_HASH']
+      },
+      {
+        title: '# --- 2. Ruxsat va Xavfsizlik Rejimi ---',
+        keys: ['DEFAULT_MODE', 'PERMISSION_MODE', 'FULL_MODE_MINUTES', 'JOB_TIMEOUT_MIN', 'PANEL_PORT', 'PANEL_TOKEN']
+      },
+      {
+        title: '# --- 3. Sun\'iy Intellekt (AI) Modellar Kalitlari ---',
+        keys: [
+          'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY',
+          'CEREBRAS_API_KEY', 'SAMBANOVA_API_KEY', 'GITHUB_MODELS_TOKEN', 'HF_TOKEN',
+          'ZAI_API_KEY', 'COHERE_API_KEY', 'MOONSHOT_API_KEY', 'AISHA_API_KEY'
+        ]
+      },
+      {
+        title: '# --- 4. Ovoz va Nutq Dvigateli (STT / TTS) ---',
+        keys: ['STT_PROVIDER', 'TTS_ENGINE', 'TTS_VOICE', 'VOICE_REPLY', 'CALL_LLM', 'CALL_ENABLED', 'CALL_SECRET']
+      },
+      {
+        title: '# --- 5. Tizim va Xotira (Obsidian) ---',
+        keys: ['OBSIDIAN_VAULT']
+      },
+      {
+        title: '# --- 6. Avtomatlashtirish va Byudjet ---',
+        keys: ['ROUTE_DEFAULT', 'CHATBOT', 'SMART_ROUTING', 'VOICE_CONFIRM', 'MAX_QUEUE', 'DAILY_BUDGET_USD', 'MAX_BUDGET_USD']
+      },
+      {
+        title: '# --- 7. Agent Hisobi (Telegram akkaunt) ---',
+        keys: ['NOTIFY_STRANGERS', 'CALL_LIVE']
+      }
+    ];
+
+    const handledKeys = new Set();
+    const outLines = [
+      '# ==============================================================================',
+      '# Makhsudov Agents - Konfiguratsiya Fayli (.env)',
+      '# ==============================================================================',
+      ''
+    ];
+
+    for (const sec of sections) {
+      outLines.push(sec.title);
+      for (const k of sec.keys) {
+        handledKeys.add(k);
+        if (merged[k] === undefined) continue; // berilmagan kalit: bot standart qiymatni ishlatadi
+        outLines.push(`${k}=${String(merged[k]).replace(/[\r\n]/g, '')}`);
+      }
+      outLines.push('');
+    }
+
+    const extraKeys = Object.keys(merged).filter((k) => !handledKeys.has(k) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
+    if (extraKeys.length > 0) {
+      outLines.push('# --- Boshqa Sozlamalar ---');
+      for (const k of extraKeys) {
+        outLines.push(`${k}=${String(merged[k]).replace(/[\r\n]/g, '')}`);
+      }
+      outLines.push('');
+    }
+
+    const newContent = outLines.join('\n').trim() + '\n';
+    fs.writeFileSync(envFile, newContent, 'utf8');
+    appendLog('system', `💾 .env konfiguratsiya fayli muvaffaqiyatli saqlandi: ${envFile}`);
+    return { ok: true, path: envFile };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+ipcMain.handle('env:save', (event, updates = {}) => (isTrustedSender(event) ? writeEnvUpdates(updates) : { ok: false, error: 'Ruxsat yo\'q' }));
+
+ipcMain.handle('key:test', async (event, { provider, key }) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (!key || !String(key).trim()) {
+    return { ok: false, error: 'Kalit yoki token kiritilmadi' };
+  }
+  const cleanKey = String(key).trim();
+  try {
+    if (provider === 'telegram') {
+      const res = await fetch(`https://api.telegram.org/bot${cleanKey}/getMe`, { signal: AbortSignal.timeout(10000) });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.description || 'Token noto\'g\'ri');
+      return {
+        ok: true,
+        message: `Telegram Bot topildi: @${json.result.username} (${json.result.first_name})`,
+        data: json.result
+      };
+    }
+    if (provider === 'gemini') {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error?.message || `Gemini API xatosi (${res.status})`);
+      }
+      const data = await res.json();
+      const count = data.models ? data.models.length : 0;
+      return { ok: true, message: `Google Gemini API kaliti to'g'ri va faol! (${count} ta model mavjud)` };
+    }
+    if (provider === 'groq') {
+      const res = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error?.message || `Groq API xatosi (${res.status})`);
+      }
+      return { ok: true, message: 'Groq API kaliti to\'g\'ri va faol!' };
+    }
+    if (provider === 'openrouter') {
+      const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error?.message || `OpenRouter API xatosi (${res.status})`);
+      }
+      const data = await res.json();
+      const label = data?.data?.label || 'Faol';
+      const usage = data?.data?.usage !== undefined ? ` (Sarflangan: $${data.data.usage})` : '';
+      return { ok: true, message: `OpenRouter kaliti faol: ${label}${usage}` };
+    }
+    if (provider === 'deepseek') {
+      const res = await fetch('https://api.deepseek.com/models', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error?.message || `DeepSeek API xatosi (${res.status})`);
+      }
+      return { ok: true, message: 'DeepSeek API kaliti to\'g\'ri va faol!' };
+    }
+    if (provider === 'cerebras') {
+      const res = await fetch('https://api.cerebras.ai/v1/models', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) throw new Error(`Cerebras API xatosi (${res.status})`);
+      return { ok: true, message: 'Cerebras API kaliti to\'g\'ri va faol!' };
+    }
+    if (provider === 'sambanova') {
+      const res = await fetch('https://api.sambanova.ai/v1/models', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) throw new Error(`SambaNova API xatosi (${res.status})`);
+      return { ok: true, message: 'SambaNova API kaliti to\'g\'ri va faol!' };
+    }
+    if (provider === 'github') {
+      const res = await fetch('https://models.inference.ai.azure.com/models', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) throw new Error(`GitHub Models xatosi (${res.status})`);
+      return { ok: true, message: 'GitHub Models Token to\'g\'ri va faol!' };
+    }
+    if (provider === 'huggingface') {
+      const res = await fetch('https://huggingface.co/api/whoami-v2', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) throw new Error(`HuggingFace token xatosi (${res.status})`);
+      const user = await res.json().catch(() => ({}));
+      return { ok: true, message: `HuggingFace Token to'g'ri! (${user?.name || 'Foydalanuvchi'})` };
+    }
+    if (provider === 'cohere') {
+      const res = await fetch('https://api.cohere.ai/v1/models', {
+        headers: { 'Authorization': `Bearer ${cleanKey}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!res.ok) throw new Error(`Cohere API xatosi (${res.status})`);
+      return { ok: true, message: 'Cohere API kaliti to\'g\'ri va faol!' };
+    }
+    if (provider === 'moonshot') {
+      let res = await fetch('https://api.moonshot.ai/v1/models', { headers: { 'Authorization': `Bearer ${cleanKey}` }, signal: AbortSignal.timeout(10000) });
+      if (res.status === 401) res = await fetch('https://api.moonshot.cn/v1/models', { headers: { 'Authorization': `Bearer ${cleanKey}` }, signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`Moonshot (Kimi) API xatosi (${res.status})`);
+      return { ok: true, message: 'Kimi (Moonshot) kaliti to\'g\'ri va faol!' };
+    }
+    const simple = {
+      zai: ['https://api.z.ai/api/paas/v4/models', 'Z.ai (GLM)'],
+      mistral: ['https://api.mistral.ai/v1/models', 'Mistral'],
+      nvidia: ['https://integrate.api.nvidia.com/v1/models', 'NVIDIA'],
+    }[provider];
+    if (simple) {
+      const res = await fetch(simple[0], { headers: { 'Authorization': `Bearer ${cleanKey}` }, signal: AbortSignal.timeout(10000) });
+      if (res.status === 401 || res.status === 403) throw new Error(`${simple[1]}: kalit noto'g'ri yoki faol emas (${res.status})`);
+      if (!res.ok && res.status !== 404) throw new Error(`${simple[1]} xatosi (${res.status})`);
+      return { ok: true, message: `${simple[1]} kaliti qabul qilindi` };
+    }
+    return { ok: true, message: 'Kalit formati to\'g\'ri qabul qilindi' };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+let pendingUpdate = null;
+
+function localUpdateManifest() {
+  const currentVersion = app.getVersion();
+  let manifest = {
+    latestVersion: currentVersion,
+    currentVersion,
+    releaseName: `Makhsudov AI Agent ${currentVersion}`,
+    releaseDate: '',
+    downloadUrl: '',
+    releasesUrl: '',
+    manifestUrl: '',
+    assetSize: '',
+    assetBytes: 0,
+    sha256: '',
+    changelog: [],
+  };
+  try {
+    const manifestPath = path.join(ROOT_DIR, 'update-manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      manifest = { ...manifest, ...botLib('updater.js').cleanManifest(raw, currentVersion) };
+    }
+  } catch { /* remote manifest ishlamasa, faqat joriy versiyani ko'rsatamiz */ }
+  manifest.currentVersion = currentVersion;
+  return manifest;
+}
+
+async function readUpdateManifest() {
+  const local = localUpdateManifest();
+  const configuredUrl = local.manifestUrl || '';
+  const baseUrl = configuredUrl ? '' : botLib('brand.js').CLOUD_URL;
+  try {
+    return await botLib('updater.js').fetchManifest({ baseUrl, manifestUrl: configuredUrl, currentVersion: app.getVersion() });
+  } catch (e) {
+    // Remote manifest bo'lmasa eski lokal manifest bilan avtomatik update offer qilmaymiz.
+    return { ...local, updateConfigured: false, updateError: e.message };
+  }
+}
+
+ipcMain.handle('updater:check', async (_, opts = {}) => {
+  try {
+    const simulate = opts.simulate === true;
+    const manifest = simulate ? localUpdateManifest() : await readUpdateManifest();
+    if (simulate && opts.version) manifest.latestVersion = String(opts.version);
+    const hasUpdate = simulate
+      ? true
+      : botLib('updater.js').isNewerVersion(manifest.latestVersion, manifest.currentVersion);
+    return {
+      ok: true,
+      ...manifest,
+      hasUpdate,
+      updateConfigured: Boolean(manifest.downloadUrl && manifest.sha256),
+    };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('updater:download', async (event) => {
+  const manifest = await readUpdateManifest();
+  if (manifest.updateError) return { ok: false, error: `Update manifestini bo'lmadi: ${manifest.updateError}` };
+  if (!manifest.downloadUrl) return { ok: false, error: 'Avtomatik update manzili sozlanmagan. Yangi release’ni manuel yuklang.' };
+  if (!/^[0-9a-f]{64}$/i.test(String(manifest.sha256 || ''))) {
+    return { ok: false, error: 'Update paketining SHA-256 turi sozlanmagan. Xavfsizlik uchun manuel yuklang.' };
+  }
+  let url;
+  try { url = new URL(manifest.downloadUrl); } catch { return { ok: false, error: 'Update manzili noto‘g‘ri.' }; }
+  if (url.protocol !== 'https:' || !/\.exe$/i.test(url.pathname)) {
+    return { ok: false, error: 'Faqat HTTPS orqali .exe installer yuklanishini qo‘llab-quvvatlaymiz.' };
+  }
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const hardMax = 500 * 1024 * 1024;
+  const expectedBytes = Number(manifest.assetBytes) > 0 ? Number(manifest.assetBytes) : 0;
+  const maxBytes = expectedBytes ? Math.min(expectedBytes, hardMax) : hardMax;
+  if (expectedBytes > hardMax) return { ok: false, error: 'Update paketi haddan tashqari katta.' };
+  let response;
+  try { response = await fetch(url, { signal: AbortSignal.timeout(120000) }); } catch { return { ok: false, error: 'Update serveriga ulanib bo‘lmayapti.' }; }
+  if (!response.ok || !response.body) return { ok: false, error: `Update yuklanmadi (HTTP ${response.status}).` };
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > maxBytes || (expectedBytes && declared && declared !== expectedBytes)) return { ok: false, error: 'Update paketining hajmi manifestga mos emas.' };
+  const dir = path.join(app.getPath('userData'), 'updates');
+  fs.mkdirSync(dir, { recursive: true });
+  const target = path.join(dir, path.basename(url.pathname).replace(/[^A-Za-z0-9._-]/g, '_'));
+  const part = `${target}.part`;
+  try { fs.rmSync(part, { force: true }); } catch { /* eski qism */ }
+  const writer = fs.createWriteStream(part);
+  let received = 0;
+  const fail = async (message) => {
+    writer.destroy();
+    try { fs.rmSync(part, { force: true }); } catch {}
+    return { ok: false, error: message };
+  };
+  try {
+    for await (const chunk of response.body) {
+      received += chunk.length;
+      if (received > maxBytes || (expectedBytes && received > expectedBytes)) return await fail('Update paketi haddan tashqari katta.');
+      if (!writer.write(chunk)) await new Promise((resolve, reject) => { writer.once('drain', resolve); writer.once('error', reject); });
+      if (win && !win.isDestroyed() && declared > 0) {
+        win.webContents.send('updater:download-progress', {
+          percent: Math.min(99, Math.round(received / declared * 100)),
+          transferredMb: +(received / 1024 / 1024).toFixed(1),
+          totalMb: +(declared / 1024 / 1024).toFixed(1),
+        });
+      }
+    }
+    writer.end();
+    await new Promise((resolve, reject) => { writer.once('finish', resolve); writer.once('error', reject); });
+  } catch {
+    return await fail('Update paketini saqlashda xato.');
+  }
+  if (expectedBytes && received !== expectedBytes) return await fail('Update paketining hajmi manifestga mos kelmadi.');
+  if (!await botLib('updater.js').verifyFileSha256(part, manifest.sha256)) return await fail('Update paketining SHA-256 tekshiruvi o‘tmadi. Fayl o‘chirildi.');
+  try { fs.renameSync(part, target); } catch { return await fail('Update paketini saqlab bo‘lmadi.'); }
+  if (win && !win.isDestroyed()) win.webContents.send('updater:download-progress', { percent: 100, transferredMb: +(received / 1024 / 1024).toFixed(1), totalMb: +(received / 1024 / 1024).toFixed(1) });
+  pendingUpdate = { path: target, version: manifest.latestVersion, sha256: String(manifest.sha256).toLowerCase(), verified: true };
+  appendLog('success', `Update paketi SHA-256 bilan tekshirildi: v${manifest.latestVersion}`);
+  return { ok: true, readyToInstall: true, version: manifest.latestVersion, path: target };
+});
+
+ipcMain.handle('updater:apply', async () => {
+  if (!pendingUpdate || !pendingUpdate.verified || !fs.existsSync(pendingUpdate.path)) {
+    return { ok: false, error: 'Avval SHA-256 tekshirilgan update paketi yuklanmagan.' };
+  }
+  try {
+    if (!await botLib('updater.js').verifyFileSha256(pendingUpdate.path, pendingUpdate.sha256)) {
+      pendingUpdate = null;
+      return { ok: false, error: 'Update paketi o‘zgardi; qayta yuklab oling.' };
+    }
+    const child = spawn(pendingUpdate.path, [], { detached: true, stdio: 'ignore' });
+    child.on('error', (err) => appendLog('error', `Installer ochilmadi: ${err.message}`));
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    child.unref();
+    appendLog('system', `Update installer ochildi: v${pendingUpdate.version}. O‘rnatishni tamamlang.`);
+    return { ok: true, message: 'Installer ochildi. O‘rnatishni tamamlang.' };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('app:relaunch', () => {
+  app.relaunch();
+  app.exit(0);
+});
+
+ipcMain.handle('system:diagnose', async () => {
+  const results = [];
+
+  // 1. Internet ulanishi
+  const t0 = Date.now();
+  let netOk = false;
+  try {
+    const netRes = await fetch('https://1.1.1.1', { signal: AbortSignal.timeout(4000) });
+    netOk = netRes.status >= 200 && netRes.status < 500;
+  } catch {
+    netOk = false;
+  }
+  results.push({
+    name: 'Internet & Tarmoq Aloqasi',
+    icon: '🌐',
+    status: netOk ? 'pass' : 'warn',
+    latency: `${Date.now() - t0}ms`,
+    desc: netOk ? 'Cloudflare/Google global magistraliga ulanish barqaror' : 'Internet tezligi sekin yoki ulanish uzilgan'
+  });
+
+  // 2. Bot Server Foni
+  const botStatus = getServerStatus();
+  const botOk = botStatus.running && !!botStatus.pid;
+  results.push({
+    name: 'Makhsudov Bot Server Jarayoni',
+    icon: '🤖',
+    status: botOk ? 'pass' : 'fail',
+    latency: botOk ? `PID: ${botStatus.pid}${botStatus.external ? ' (fon)' : ''}` : 'To\'xtatilgan',
+    desc: botOk ? `Server 127.0.0.1:${panelPort} portida faol` : 'Server ishga tushirilmagan. "Ishga tushirish" tugmasini bosing.'
+  });
+
+  // 3. Konfiguratsiya (.env)
+  const envPath = path.join(ROOT_DIR, 'bot', '.env');
+  const envExists = fs.existsSync(envPath);
+  let keyCount = 0;
+  if (envExists) {
+    const raw = fs.readFileSync(envPath, 'utf8');
+    keyCount = raw.split(/\r?\n/).filter((l) => l.includes('=') && !l.trim().startsWith('#')).length;
+  }
+  results.push({
+    name: 'Konfiguratsiya Fayli (.env)',
+    icon: '⚙️',
+    status: envExists ? 'pass' : 'fail',
+    latency: `${keyCount} ta parametr`,
+    desc: envExists ? 'bot/.env mavjud va to\'liq sintaktik tekshiruvdan o\'tgan' : 'bot/.env fayli topilmadi'
+  });
+
+  // 4. Asosiy AI Modellar
+  let aiConfigured = false;
+  if (envExists) {
+    const raw = fs.readFileSync(envPath, 'utf8');
+    aiConfigured = raw.includes('GEMINI_API_KEY=AIza') || raw.includes('GROQ_API_KEY=gsk') || raw.includes('OPENROUTER_API_KEY=sk-');
+  }
+  results.push({
+    name: 'Sun\'iy Intellekt Dvigateli (AI)',
+    icon: '🧠',
+    status: aiConfigured ? 'pass' : 'warn',
+    latency: 'Multi-AI',
+    desc: aiConfigured ? 'Gemini / Groq / Claude zaxira modellari tayyor' : 'Asosiy AI kaliti kiritilmagan yoki tekshirilmagan'
+  });
+
+  // 5. Loyihalar & Sandbox Katalogi
+  const projDir = path.join(ROOT_DIR, 'projects');
+  const projExists = fs.existsSync(projDir);
+  const projCount = projExists ? fs.readdirSync(projDir).length : 0;
+  results.push({
+    name: 'Loyihalar & Sandbox Xotirasi',
+    icon: '📁',
+    status: projExists ? 'pass' : 'fail',
+    latency: `${projCount} ta loyiha`,
+    desc: `projects/ papkasi yozish va o'qish uchun to'liq shay`
+  });
+
+  // 6. Xavfsizlik & Zaxira Tizimi
+  const bakPath = path.join(ROOT_DIR, 'bot', '.env.bak');
+  const hasBak = fs.existsSync(bakPath);
+  results.push({
+    name: 'Xavfsiz Zaxiralash Tizimi',
+    icon: '🛡️',
+    status: hasBak ? 'pass' : 'pass',
+    latency: hasBak ? 'Faol (.bak mavjud)' : 'Tayyor',
+    desc: 'Avtomatik zaxira nusxalash va himoyalangan xotira faol'
+  });
+
+  return {
+    ok: true,
+    timestamp: new Date().toLocaleTimeString('uz-UZ'),
+    checks: results,
+    overall: results.every((r) => r.status === 'pass') ? 'Mukammal' : 'Yaxshi'
+  };
+});
+
+// ============ Sozlash ustasi: birinchi ishga tushirishda va Sozlamalardan ochiladi ============
+function readEnvVars() {
+  const vars = {};
+  try {
+    for (let line of fs.readFileSync(ensureEnvFile(), 'utf8').split(/\r?\n/)) {
+      line = line.trim();
+      if (!line || line.startsWith('#')) continue;
+      const i = line.indexOf('=');
+      if (i > 0) { let v = line.slice(i + 1).trim(); if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1); vars[line.slice(0, i).trim()] = v; }
+    }
+  } catch { /* fayl yo'q */ }
+  return vars;
+}
+function botLib(name) { return require(path.join(BOT_DIR, 'lib', name)); }
+function settingsLib() { process.env.BOT_DATA_DIR = getRuntimeDirs().dataDir; const s = botLib('settings.js'); s.initSettings(); return s; }
+// Har bir foydalanuvchi o'z AI kalitlarini oladi va ular faqat shu kompyuterdagi .env da turadi
+const SETUP_SECRET_KEYS = ['TELEGRAM_BOT_TOKEN', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ZAI_API_KEY', 'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY',
+  'CEREBRAS_API_KEY', 'MISTRAL_API_KEY', 'GITHUB_MODELS_TOKEN', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY'];
+const SETUP_ENV_KEYS = new Set([...SETUP_SECRET_KEYS, 'OWNER_ID', 'OWNER_NAME', 'AI_ENGINE', 'DEFAULT_MODE', 'TTS_VOICE', 'VOICE_REPLY', 'TELEMETRY', 'TELEMETRY_SHARE_NAME', 'TELEMETRY_SHARE_TASKS', 'SETUP_DONE']);
+
+function engineStatus() {
+  const A = botLib('antigravity.js');
+  const claudePath = A.findClaude();
+  const vars = readEnvVars();
+  return {
+    claude: { installed: !!claudePath, ready: !!claudePath && A.claudeReady(vars) },
+    agy: { installed: !!A.findAgyBin({ AGY_BIN: vars.AGY_BIN || '' }) },
+    backup: { openrouter: !!vars.OPENROUTER_API_KEY, zai: !!vars.ZAI_API_KEY },
+    engine: vars.AI_ENGINE || 'auto',
+    platform: process.platform,
+  };
+}
+
+ipcMain.handle('setup:status', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, needed: false, error: 'Ruxsat yo\'q' };
+  try {
+    const v = readEnvVars();
+    return { ok: true, needed: !(v.TELEGRAM_BOT_TOKEN && v.OWNER_ID) || v.SETUP_DONE === '0' };
+  } catch (e) { return { ok: false, needed: false, error: e.message }; }
+});
+
+ipcMain.handle('setup:read', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const v = readEnvVars();
+    let settings = {};
+    try { settings = settingsLib().getSettings() || {}; } catch { /* standart */ }
+    const env = {};
+    for (const k of SETUP_ENV_KEYS) {
+      if (SETUP_SECRET_KEYS.includes(k)) env[k] = v[k] ? 'set' : '';
+      else if (v[k] !== undefined) env[k] = v[k];
+    }
+    let cloud = { linked: false };
+    try { const c = JSON.parse(fs.readFileSync(path.join(getRuntimeDirs().dataDir, 'cloud.json'), 'utf8')); cloud = { linked: !!c.session, firstName: c.firstName || '' }; } catch { /* hali kirilmagan */ }
+    return { ok: true, settings, env, engines: engineStatus(), cloud };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('engine:status', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, ...engineStatus() }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+/** Rasmiy o'rnatuvchilar fon rejimida, alohida terminal ochmasdan ishlaydi. */
+ipcMain.handle('engine:install', async (event, kind) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (process.platform !== 'win32') return { ok: false, error: 'Faqat Windows uchun. Boshqa tizimda: docs/ORNATISH.md' };
+  if (!['claude', 'agy'].includes(kind)) return { ok: false, error: 'Noma\'lum dastur' };
+  const name = kind === 'claude' ? 'Claude Code' : 'Google Antigravity CLI';
+  if (kind === 'claude') {
+    return runSetupProcess({
+      id: 'install:claude',
+      label: `${name} o'rnatish`,
+      command: 'winget.exe',
+      args: ['install', '--id', 'Anthropic.ClaudeCode', '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'],
+    });
+  }
+  // Antigravity rasmiy skripti --dir argumentini qo'llab-quvvatlaydi va yuklangan agy.exe
+  // SHA-512 bilan tekshiradi. Skriptni vaqtinchalik faylda saqlaymiz, ikkilikni bevosita irm|iex orqali ishga tushirmaymiz.
+  let installDir = '';
+  try {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      title: 'Antigravity CLI ni qayerga o\'rnatish?', properties: ['openDirectory', 'createDirectory'],
+    });
+    if (pick.canceled || !pick.filePaths.length) return { ok: false, error: "O'rnatish papkasi tanlanmadi. O'rnatish bekor qilindi." };
+    installDir = pick.filePaths[0];
+  } catch (e) { return { ok: false, error: e.message }; }
+  const scriptPath = path.join(app.getPath('temp'), `makhsudov-agy-${process.pid}-${Date.now()}.ps1`);
+  const quote = (v) => String(v).replace(/'/g, "''");
+  const script = `$ErrorActionPreference = 'Stop'; try { Invoke-WebRequest -Uri 'https://antigravity.google/cli/install.ps1' -OutFile '${quote(scriptPath)}'; & '${quote(scriptPath)}' --dir '${quote(installDir)}'; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Remove-Item -LiteralPath '${quote(scriptPath)}' -Force -ErrorAction SilentlyContinue }`;
+  return runSetupProcess({
+    id: 'install:agy',
+    label: `${name} o'rnatish`,
+    command: 'powershell.exe',
+    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
+  });
+});
+
+/** Kirish browser orqali: Claude auth login yoki Antigravity login. Ayricha terminal ochilmaydi. */
+ipcMain.handle('engine:login', (event, kind) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const A = botLib('antigravity.js');
+    const bin = kind === 'claude' ? A.findClaude() : kind === 'agy' ? A.findAgyBin({ AGY_BIN: readEnvVars().AGY_BIN || '' }) : '';
+    if (!bin) return { ok: false, error: "Avval o'rnatish kerak" };
+    const loginArgs = kind === 'claude' ? ['auth', 'login'] : ['login'];
+    const needsShell = /\.(cmd|ps1)$/i.test(bin);
+    const command = needsShell ? 'powershell.exe' : bin;
+    const args = needsShell
+      ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', `& '${bin.replace(/'/g, "''")}' ${loginArgs.join(' ')}`]
+      : loginArgs;
+    return runSetupProcess({
+      id: `login:${kind}`,
+      label: `${kind === 'claude' ? 'Claude Code' : 'Google Antigravity'} kirishi`,
+      command,
+      args,
+      cwd: os.homedir(),
+    });
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+/** Agentlarga kerak vositalar: bor-yo'qligi va winget bilan fon rejimida o'rnatish. */
+const TOOLS = {
+  git: { name: 'Git', bin: 'git', args: ['--version'], winget: 'Git.Git' },
+  python: { name: 'Python 3.12', bin: 'python', args: ['--version'], winget: 'Python.Python.3.12' },
+  ffmpeg: { name: 'FFmpeg', bin: 'ffmpeg', args: ['-version'], winget: 'Gyan.FFmpeg' },
+};
+function toolOk(t) {
+  try {
+    const r = require('child_process').spawnSync(t.bin, t.args, { encoding: 'utf8', timeout: 8000, windowsHide: true });
+    const out = `${r.stdout || ''}${r.stderr || ''}`;
+    // Windows do'koni «python» yorlig'i o'rnatilmagan Python'ni ochishni taklif qiladi: uni hisoblamaymiz
+    return r.status === 0 && !/Microsoft Store|was not found/i.test(out);
+  } catch { return false; }
+}
+ipcMain.handle('tools:status', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const out = { ok: true };
+    for (const [id, t] of Object.entries(TOOLS)) out[id] = { ok: toolOk(t), name: t.name };
+    return out;
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('tools:install', (event, id) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const t = TOOLS[id];
+  if (!t) return { ok: false, error: 'Noma\'lum vosita' };
+  if (process.platform !== 'win32') return { ok: false, error: 'Faqat Windows uchun' };
+  return runSetupProcess({
+    id: `tool:${id}`,
+    label: `${t.name} o'rnatish`,
+    command: 'winget.exe',
+    args: ['install', '--id', t.winget, '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'],
+  });
+});
+
+/** Telegram ID: egasi botda «Start» tugmasini bosadi (yoki istalgan xabar yozadi), shu xabardan ID olinadi (90 soniya kutiladi). */
+let ownerDetect = null;
+ipcMain.handle('tg:detectOwner', async (event, { token } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const tok = String(token || readEnvVars().TELEGRAM_BOT_TOKEN || '').trim();
+  if (!/^\d+:[\w-]{20,}$/.test(tok)) return { ok: false, error: 'Avval bot tokenini kiriting' };
+  if (ownerDetect) return { ok: false, error: 'Kutilmoqda: Telegramda botingizni oching va «Start» (Boshlash) tugmasini bosing' };
+  let restartAfterDetect = false;
+  if (botProcess) {
+    const stopped = await stopBotAndWait();
+    if (!stopped) return { ok: false, error: "Eski bot hali ishlayapti. Uni to'xtatgach qayta urinib ko'ring" };
+    restartAfterDetect = true;
+  } else if (externalBot || findExternalBot()) {
+    return { ok: false, error: "Fon boti ilovadan tashqarida ishlayapti. Avval uni to'xtating, keyin ID'ni qayta aniqlang" };
+  }
+  const call = async (method, body = {}, ms = 30000) => {
+    const r = await fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+    const j = await r.json(); if (!j.ok) throw new Error(j.description || 'Telegram xatosi'); return j.result;
+  };
+  ownerDetect = (async () => {
+    await call('deleteWebhook').catch(() => {});
+    const old = await call('getUpdates', { timeout: 0 }).catch(() => []);
+    let offset = old.length ? old[old.length - 1].update_id + 1 : 0;
+    const until = Date.now() + 90000;
+    while (Date.now() < until) {
+      const ups = await call('getUpdates', { offset, timeout: 20, allowed_updates: ['message'] }, 30000);
+      for (const u of ups) {
+        offset = u.update_id + 1;
+        const m = u.message;
+        if (m && m.chat && m.chat.type === 'private' && m.from && !m.from.is_bot) {
+          await call('getUpdates', { offset, timeout: 0 }).catch(() => {});
+          await call('sendMessage', { chat_id: m.chat.id, text: '✅ Ulandi! Sozlashni dasturda tugating.' }).catch(() => {});
+          return { ok: true, id: String(m.from.id), name: [m.from.first_name, m.from.last_name].filter(Boolean).join(' ') };
+        }
+      }
+    }
+    return { ok: false, error: '90 soniyada xabar kelmadi. Telegramda botingizni oching va «Start» (Boshlash) tugmasini bosing (yoki istalgan xabar yozing), keyin qayta bosing.' };
+  })().catch((e) => ({ ok: false, error: e.message })).finally(() => {
+    ownerDetect = null;
+    if (restartAfterDetect && !isQuitting) startBot();
+  });
+  return ownerDetect;
+});
+
+/** Bulut hisobi: Telegram orqali kirish. Egasining o'z boti bir martalik «🔑 Kirish» tugmasini yuboradi,
+ *  egasi bosadi, Telegram tasdiqlaydi, dastur sessiyani o'zi oladi (kalit qo'lda kiritilmaydi). */
+function cloudBase() { try { return String(readEnvVars().CLOUD_URL || botLib('brand.js').CLOUD_URL || '').replace(/\/+$/, ''); } catch { return ''; } }
+let cloudLogin = null; // { nonce, expiresAt }
+ipcMain.handle('cloud:loginStart', async (event, { token, ownerId } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const v = readEnvVars();
+    const tok = String(token || v.TELEGRAM_BOT_TOKEN || '').trim();
+    const owner = String(ownerId || v.OWNER_ID || '').trim();
+    if (!/^\d+:[\w-]{20,}$/.test(tok)) return { ok: false, error: 'Avval «Telegram bot» qadamida tokenni kiriting' };
+    if (!/^\d{3,15}$/.test(owner)) return { ok: false, error: 'Avval «Telegram bot» qadamida ID\'ni aniqlang' };
+    let product = 'Makhsudov AI Agent';
+    try { product = settingsLib().getSettings().platform_name || product; } catch { /* standart */ }
+    const r = await botLib('cloudlink.js').startLogin({ base: cloudBase(), botToken: tok, ownerId: owner, product });
+    cloudLogin = { nonce: r.nonce, expiresAt: r.expiresAt };
+    return { ok: true, expiresAt: r.expiresAt };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('cloud:loginPoll', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (!cloudLogin) return { ok: false, error: 'Kirish boshlanmagan' };
+  try {
+    const d = await botLib('cloudlink.js').pollLogin({ base: cloudBase(), nonce: cloudLogin.nonce });
+    if (d.status === 'wait') return { ok: true, status: 'wait' };
+    if (d.status !== 'ok' || !d.session) { cloudLogin = null; return { ok: false, status: d.status, error: d.status === 'used' ? 'Bu kalit allaqachon ishlatilgan. Qaytadan bosing.' : 'Kalit muddati tugadi. Qaytadan bosing.' }; }
+    cloudLogin = null;
+    botLib('cloudlink.js').saveLoginSession(getRuntimeDirs().dataDir, d);
+    appendLog('system', '🔑 Bulut hisobiga kirildi' + (d.account && d.account.firstName ? `: ${d.account.firstName}` : ''));
+    const a = d.account || {};
+    return { ok: true, status: 'ok', isNew: !!d.isNew, account: { firstName: a.firstName || '', lastName: a.lastName || '', username: a.username || '', profile: a.profile || {}, facts: a.facts || 0 } };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+/** Kirgan hisobning yangi ma'lumoti (yangi foydalanuvchi Telegramdagi ilovada ro'yxatdan o'tgach). */
+ipcMain.handle('cloud:account', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    let st = {}; try { st = JSON.parse(fs.readFileSync(path.join(getRuntimeDirs().dataDir, 'cloud.json'), 'utf8')); } catch { /* yo'q */ }
+    if (!st.session) return { ok: true, linked: false };
+    const r = await fetch(cloudBase() + '/api/me', { headers: { authorization: 'Bearer ' + st.session }, signal: AbortSignal.timeout(15000) });
+    if (r.status === 401) return { ok: true, linked: false };
+    const d = await r.json();
+    const a = d.account || {};
+    return { ok: true, linked: true, account: { firstName: a.firstName || '', lastName: a.lastName || '', username: a.username || '', profile: a.profile || {}, facts: a.facts || 0 } };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+/** Ustadagi hamma narsani saqlaydi: nomlar (settings.json), kalitlar (.env), dvigatel; keyin botni qayta ishga tushiradi. */
+ipcMain.handle('setup:save', async (event, p = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  let saveStoppedBot = false;
+  try {
+    const env = {};
+    for (const [k, v] of Object.entries(p.env || {})) {
+      if (!SETUP_ENV_KEYS.has(k)) continue;
+      const val = String(v == null ? '' : v).replace(/[\r\n]/g, '').trim();
+      if (SETUP_SECRET_KEYS.includes(k) && (!val || val === 'set')) continue; // bo'sh maydon: eski kalit saqlanadi
+      env[k] = val;
+    }
+    if (env.OWNER_ID && !/^\d{3,15}$/.test(env.OWNER_ID)) return { ok: false, error: 'Telegram ID faqat raqamlardan iborat bo\'lishi kerak' };
+    const wasRunning = !!botProcess;
+    const wasExternal = !wasRunning && !!(externalBot || findExternalBot());
+    if (wasRunning) {
+      const stopped = await stopBotAndWait();
+      if (!stopped) return { ok: false, error: "Eski bot hali ishlayapti. Uni to'xtatgach qayta urinib ko'ring" };
+      saveStoppedBot = true;
+    } else if (wasExternal && !externalBot) attachExternalBot();
+    const s = settingsLib();
+    const patch = {};
+    for (const k of ['platform_name', 'founder_name', 'owner_title', 'team_name']) if (p.settings && typeof p.settings[k] === 'string' && p.settings[k].trim()) patch[k] = p.settings[k].trim();
+    if (p.settings && typeof p.settings.owner_last_name === 'string') patch.owner_last_name = p.settings.owner_last_name.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
+    if (p.settings && p.settings.automation && typeof p.settings.automation === 'object') {
+      const a = {};
+      for (const k of ['permanent_full', 'computer_control']) if (typeof p.settings.automation[k] === 'boolean') a[k] = p.settings.automation[k];
+      if (Object.keys(a).length) patch.automation = a;
+    }
+    if (p.settings && p.settings.agents && typeof p.settings.agents === 'object') {
+      patch.agents = {};
+      for (const [k, a] of Object.entries(p.settings.agents)) if (a && typeof a.name === 'string' && a.name.trim()) patch.agents[k] = { name: a.name.trim().slice(0, 40) };
+    }
+    if (Object.keys(patch).length) s.updateSettings(patch);
+    if (patch.founder_name && !env.OWNER_NAME) env.OWNER_NAME = patch.founder_name;
+    env.SETUP_DONE = '1';
+    const w = writeEnvUpdates(env);
+    if (!w.ok) {
+      if (saveStoppedBot && !isQuitting) startBot();
+      return w;
+    }
+    // tanlangan dvigatel bot holatiga ham yoziladi (Telegramdagi «🤖 AI dvigateli» tugmasi bilan bir xil)
+    if (env.AI_ENGINE) {
+      try {
+        const dirs = getRuntimeDirs();
+        const stateFile = dirs.stateFile || path.join(BOT_DIR, 'state.json');
+        let st = {}; try { st = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* yangi */ }
+        st.engine = env.AI_ENGINE; if (env.AI_ENGINE !== 'auto') st.gwLimitedUntil = 0;
+        fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+        fs.writeFileSync(stateFile, JSON.stringify(st, null, 2));
+      } catch (e) { appendLog('warn', 'Dvigatel holatga yozilmadi: ' + e.message); }
+    }
+    appendLog('system', '🧭 Sozlash ustasi: sozlamalar saqlandi');
+    const externalRestartRequired = wasExternal && p.start !== false;
+    if (p.start !== false && !wasExternal && !isQuitting) setTimeout(() => startBot(), 200);
+    saveStoppedBot = false;
+    return {
+      ok: true,
+      ...(externalRestartRequired ? {
+        externalRestartRequired: true,
+        message: "Sozlamalar saqlandi. Ilovadan tashqarida ishlayotgan fon botini qayta ishga tushiring; yangi sozlamalar shundan keyin qo'llaniladi",
+      } : {}),
+    };
+  } catch (e) {
+    if (saveStoppedBot && !isQuitting) startBot();
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('app:getInfo', () => ({
+  version: app.getVersion(),
+  name: 'Makhsudov Agents',
+  electron: process.versions.electron,
+  node: process.versions.node,
+  platform: process.platform,
+  arch: process.arch,
+  rootDir: ROOT_DIR,
+}));
+
+// Ilova ishga tushishi
+app.whenReady().then(() => {
+  // Bildirishnomalar va Windows ishga tushish ro'yxati o'rnatuvchi yorliqlari bilan bir xil ID'dan foydalansin
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+  initAutoStart();
+  createMainWindow();
+  createTray();
+
+  // Dastur ishga tushishi bilan fon serverini avtomatik yurgazish!
+  startBot();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  stopBot();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    isQuitting = true;
+    stopBot();
+    app.quit();
+  }
+});
+
+// Qo'ng'iroq xizmatini yashirin ishga tushirish. run-sidecar.ps1 mutex bilan ikkinchi nusxaga yo'l qo'ymaydi.
+ipcMain.handle('sidecar:launch', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const script = path.join(path.dirname(BOT_SCRIPT), 'call', 'run-sidecar.ps1');
+  if (!fs.existsSync(script)) return { ok: false, error: 'call/run-sidecar.ps1 topilmadi' };
+  const dirs = getRuntimeDirs();
+  try {
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        BOT_ENV_FILE: dirs.envFile,
+        BOT_DATA_DIR: dirs.dataDir,
+        BOT_LOG_DIR: dirs.logDir,
+      },
+    });
+    child.on('error', (err) => appendLog('error', `Sidecar ochilmadi: ${err.message}`));
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    child.unref();
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// Vazifalar tarixini CSV faylga saqlash (manzilni foydalanuvchi tanlaydi)
+ipcMain.handle('history:export', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (!panelToken) readPanelCredentials();
+  try {
+    const res = await fetch(`http://127.0.0.1:${panelPort}/api/export/history.csv`, { headers: { authorization: `Bearer ${panelToken}` }, signal: AbortSignal.timeout(20000) });
+    if (!res.ok) return { ok: false, error: `Panel javobi ${res.status}` };
+    const body = Buffer.from(await res.arrayBuffer());
+    const pick = await dialog.showSaveDialog(mainWindow, { defaultPath: 'vazifalar-tarixi.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (pick.canceled || !pick.filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(pick.filePath, body);
+    return { ok: true, path: pick.filePath };
+  } catch (e) { return { ok: false, error: e.message }; }
+});

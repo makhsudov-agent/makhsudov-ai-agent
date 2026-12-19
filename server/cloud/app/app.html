@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="color-scheme" content="dark light">
+  <title>Makhsudov AI Agent</title>
+  <link rel="stylesheet" href="/app/app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+  <script src="/app/app.js" defer></script>
+</head>
+<body>
+  <div class="gate" id="gate">
+    <div class="gate-mark" aria-hidden="true"></div>
+    <p id="gateText">Telegram orqali kirilmoqda…</p>
+    <button class="ghost" id="gateRetry" hidden>Qayta urinish</button>
+  </div>
+
+  <!-- Dasturga kirish tasdiqlangandan keyin -->
+  <section class="solo" id="loginDone" hidden>
+    <div class="solo-box">
+      <div class="okmark" aria-hidden="true">✓</div>
+      <h1 id="ldTitle">Kirish tasdiqlandi</h1>
+      <p class="muted" id="ldText">Kompyuterdagi dasturga qayting: u hisobingizga o'zi kiradi.</p>
+      <form class="card reg" id="regForm" hidden>
+        <h2>Hisobingizni yarating</h2>
+        <p class="muted">Bu ma'lumotlar hisobingizda saqlanadi va har qanday kompyuterda kirganingizda tiklanadi.</p>
+        <div class="grid2">
+          <label>Ism<input id="rFirst" maxlength="60" autocomplete="given-name" required></label>
+          <label>Familiya<input id="rLast" maxlength="60" autocomplete="family-name"></label>
+        </div>
+        <label>Agentlar sizga qanday murojaat qilsin<input id="rTitle" maxlength="60" placeholder="Masalan: Janob, Ustoz, Aka"></label>
+        <label>Jamoa nomi<input id="rTeam" maxlength="60" placeholder="Masalan: Mening agentlarim"></label>
+        <p class="lbl">Agentlaringiz ismlari</p>
+        <div class="agent-names" id="rAgents"></div>
+        <button class="primary" type="submit">Hisobni saqlash</button>
+      </form>
+      <button class="primary" id="ldOpen" hidden>Boshqaruvni ochish</button>
+    </div>
+  </section>
+
+  <main class="shell" id="app" hidden>
+    <aside class="rail">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span><b id="brandName">Makhsudov AI Agent</b><small id="brandUser"></small></span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Bo'limlar">
+        <button class="tab on" data-tab="home" role="tab"><span aria-hidden="true">◉</span>Bosh</button>
+        <button class="tab" data-tab="cmd" role="tab"><span aria-hidden="true">⌘</span>Buyruq</button>
+        <button class="tab" data-tab="memory" role="tab"><span aria-hidden="true">✦</span>Xotira</button>
+        <button class="tab" data-tab="settings" role="tab"><span aria-hidden="true">⚙</span>Sozlash</button>
+      </nav>
+      <div class="rail-foot muted" id="railFoot"></div>
+    </aside>
+
+    <div class="main">
+      <header class="top">
+        <div>
+          <h1 id="team">Boshqaruv</h1>
+          <p class="sub" id="sub">—</p>
+        </div>
+        <button class="pill" id="live" title="Kompyuter holati"><i></i><b>tekshirilmoqda</b></button>
+      </header>
+      <div class="banner" id="offline" hidden>Kompyuteringiz hozir oflayn. Buyruqlar navbatda turadi va dastur ishga tushishi bilan bajariladi.</div>
+
+      <!-- BOSH -->
+      <section class="view" data-view="home">
+        <div class="cols">
+          <div>
+            <div class="now card" id="now"></div>
+            <div class="kpis">
+              <div class="kpi"><span>Bugun</span><b id="kToday">$0.00</b></div>
+              <div class="kpi"><span>7 kun</span><b id="kWeek">$0.00</b></div>
+              <div class="kpi"><span>Natija</span><b id="kRate">—</b></div>
+              <div class="kpi"><span>Token, bugun</span><b id="kTok">0</b></div>
+            </div>
+            <div class="quick">
+              <button class="q" data-act="call"><span>📞</span>Qo'ng'iroq</button>
+              <button class="q" data-act="new_session"><span>🆕</span>Yangi suhbat</button>
+              <button class="q" data-act="mode"><span>🔐</span><em id="qMode">Rejim</em></button>
+            </div>
+          </div>
+          <div>
+            <div class="card">
+              <div class="card-h"><h2>AI xarajati, 14 kun</h2><span class="muted" id="chartSum"></span></div>
+              <svg class="chart" id="chart" viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="Kunlik xarajat"></svg>
+              <div class="chart-x"><span id="cx0"></span><span>bugun</span></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><h2>So'nggi ishlar</h2><span class="muted" id="qCount"></span></div>
+              <ul class="list" id="history"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BUYRUQ -->
+      <section class="view" data-view="cmd" hidden>
+        <div class="cols cmd-cols">
+          <div class="card composer">
+            <h2>Agentga buyruq</h2>
+            <p class="muted">Istalgan ishni oddiy so'z bilan yozing: sayt, hujjat, taqdimot, video, kompyuterda biror amal. Fayl bilan ish bo'lsa, faylni botga yuboring va izohiga buyruqni yozing.</p>
+            <div class="seg" role="radiogroup" aria-label="Buyruq turi">
+              <button class="seg-b on" data-kind="task" role="radio" aria-checked="true"><b>🧠 Jamoa vazifasi</b><small>reja, bajarish, sinov</small></button>
+              <button class="seg-b" data-kind="chat" role="radio" aria-checked="false"><b>💬 Tezkor javob</b><small>savol, maslahat, qisqa ish</small></button>
+            </div>
+            <textarea id="cmdText" rows="6" maxlength="6000" placeholder="Masalan: Ish stolidagi «Hisobot» papkasidagi rasmlardan 30 soniyalik video yasab ber"></textarea>
+            <button class="primary" id="cmdSend">Yuborish</button>
+            <div class="ideas" id="ideas"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h2>Buyruqlar tarixi</h2><span class="muted" id="cmdCount"></span></div>
+            <ul class="thread" id="thread"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- XOTIRA -->
+      <section class="view" data-view="memory" hidden>
+        <div class="cols">
+          <div class="card">
+            <h2>Agentni o'rgating</h2>
+            <p class="muted">Agent bu yerdagi faktlar va qoidalarni har bir ishda hisobga oladi. Hisobingizda saqlanadi: boshqa kompyuterda kirsangiz ham agent sizni taniydi.</p>
+            <div class="seg small" role="radiogroup" aria-label="Yozuv turi">
+              <button class="seg-b on" data-mkind="fact" role="radio" aria-checked="true"><b>Fakt</b><small>men haqimda, ishim haqida</small></button>
+              <button class="seg-b" data-mkind="rule" role="radio" aria-checked="false"><b>Qoida</b><small>doim shunday qil</small></button>
+            </div>
+            <textarea id="memText" rows="3" maxlength="400" placeholder="Masalan: Hisobotlarni doim PDF qilib, o'zbek tilida tayyorla"></textarea>
+            <button class="primary" id="memAdd">Xotiraga qo'shish</button>
+          </div>
+          <div class="card">
+            <div class="card-h"><h2>Xotira</h2><span class="muted" id="memCount"></span></div>
+            <input class="search" id="memFind" placeholder="Qidirish" aria-label="Xotiradan qidirish">
+            <ul class="mem" id="memList"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SOZLASH -->
+      <section class="view" data-view="settings" hidden>
+        <div class="cols">
+          <form class="card" id="profForm">
+            <h2>Hisob va jamoa</h2>
+            <div class="grid2">
+              <label>Ism<input id="pFirst" maxlength="60" autocomplete="given-name"></label>
+              <label>Familiya<input id="pLast" maxlength="60" autocomplete="family-name"></label>
+            </div>
+            <label>Murojaat<input id="pTitle" maxlength="60" placeholder="Masalan: Janob"></label>
+            <label>Jamoa nomi<input id="pTeam" maxlength="60"></label>
+            <p class="lbl">Agentlar ismlari</p>
+            <div class="agent-names" id="pAgents"></div>
+            <button class="primary" type="submit">Saqlash</button>
+          </form>
+          <div>
+            <div class="card">
+              <h2>Ish rejimi</h2>
+              <div class="rows">
+                <div class="row"><span><b>Ruxsat rejimi</b><small>To'liq rejimda agent kompyuterni so'rovsiz boshqaradi</small></span><button class="chip" id="sMode">—</button></div>
+                <div class="row"><span><b>AI dvigateli</b><small>Kalitlar faqat sizning kompyuteringizda</small></span>
+                  <select id="sEngine" aria-label="AI dvigateli">
+                    <option value="auto">Avto</option><option value="claude">Claude</option><option value="antigravity">Google Antigravity</option><option value="gateway">Tekin modellar</option>
+                  </select></div>
+              </div>
+            </div>
+            <div class="card">
+              <h2>Kompyuterlar</h2>
+              <ul class="list" id="computers"></ul>
+            </div>
+            <div class="card">
+              <h2>Hisob</h2>
+              <p class="muted" id="accInfo"></p>
+              <button class="ghost danger-t" id="logout">Bu qurilmada chiqish</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

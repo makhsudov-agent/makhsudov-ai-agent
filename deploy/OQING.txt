@@ -1,0 +1,43 @@
+MAKHSUDOV AI AGENT: O'RNATISH
+==============================
+
+Sizga kerak: Windows 10 yoki 11, internet va Telegram.
+
+1. O'RNATISH
+   - Shu papkadagi "Makhsudov-AI-Agent-Setup-....exe" ni ikki marta bosing.
+   - Windows "Windows protected your PC" desa: "More info", keyin "Run anyway".
+   - "Install", keyin "Finish". Dastur o'zi ochiladi.
+
+2. SOZLASH USTASI (dastur birinchi ochilganda o'zi chiqadi)
+   - Telegram bot: Telegramda @BotFather ga /newbot yozing, o'zingizga bot oching
+     va bergan tokenni ustaga qo'ying. Keyin "ID'ni aniqlash" ni bosib, Telegramda botingizni oching
+     va «Start» (Boshlash) tugmasini bosing.
+   - Hisobga kirish: "Telegram orqali kirish" ni bosing. Botingiz "Kirish" tugmasini yuboradi,
+     uni bosing. Avval ishlatgan bo'lsangiz, ismlar, agentlar va xotira o'zi qaytadi.
+   - Ism va jamoa: ismingiz, familiyangiz va agentlaringiz ismlari.
+   - AI va kalitlar: Claude yoki Google Antigravity'ni ulang va o'zingiz olgan AI kalitlarini
+     qo'ying. Kirish browser orqali bajariladi, alohida terminal ochilmaydi. Antigravity
+     o'rnatsangiz, qayerga o'rnatishni o'zingiz tanlaysiz. Har bir kartada
+     "kalit olish" havolasi bor, ko'pchiligi tekin.
+   - Ovoz: Gemini kaliti (tekin, aistudio.google.com/apikey).
+   - Kompyuter: agent kompyuterni boshqarishi kerak bo'lsa yoqing. Git, Python va ffmpeg
+     yo'q bo'lsa, "O'rnatish" tugmasini bosing.
+   - "Saqlash va ishga tushirish".
+
+3. ISHLATISH
+   - Telegramda botingizga istalgan ishni yozing: savol, sayt, hujjat, taqdimot, video.
+     Fayl kerak bo'lsa, fayl bilan birga yuboring.
+   - Botingiz pastidagi "Boshqaruv" tugmasi boshqaruv ilovasini (Mini App) ochadi:
+     noutbukda to'liq ekranda, telefonda oddiy ilova kabi.
+
+4. YANGILANISHLAR
+   - Kompyuterdagi dasturning Sozlamalar bo'limida «Yangilanishlarni tekshirish» tugmasi bor.
+   - Telegramda Sozlamalar → 🔄 Yangilanishlar tugmasini bosing: joriy va yangi versiyani ko'rasiz.
+   - Update EXE yuklanganda SHA-256 tekshiriladi; noto'g'ri fayl o'rnatilmaydi.
+
+MUHIM
+   - Kalitlaringiz faqat sizning kompyuteringizda saqlanadi va hech kimga yuborilmaydi.
+   - Agent faqat sizning Telegram'ingizdan kelgan buyruqni bajaradi.
+   - Kompyuter va dastur yoqiq bo'lsa agent ishlaydi. Dastur Windows bilan birga o'zi ochiladi.
+
+Batafsil qo'llanma: dastur ichida "Sozlamalar", yoki GitHub'dagi docs/ORNATISH.md

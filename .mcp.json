@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "makhsudov-agent": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["bot/mcp/server.js"]
+    }
+  }
+}

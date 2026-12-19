@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1 id="brand">Admin</h1>
+      <p class="muted" id="updated">Yuklanmoqda…</p>
+    </div>
+    <form class="new" id="newLic">
+      <input id="licName" required maxlength="80" placeholder="Yangi mijoz ismi" aria-label="Yangi mijoz ismi">
+      <select id="licPlan" aria-label="Tarif"><option>standart</option><option>pro</option><option>sinov</option></select>
+      <button type="submit">Litsenziya yaratish</button>
+    </form>
+  </header>
+  <p class="keybox" id="keyBox" hidden></p>
+
+  <section class="card">
+    <div class="card-h"><h2>Hammaga xabar</h2><span class="muted">Har bir foydalanuvchining Telegram botiga bir marta keladi</span></div>
+    <form class="new notice" id="noticeForm">
+      <input id="noticeText" maxlength="500" required placeholder="Masalan: yangi versiya chiqdi, yangilab oling" aria-label="Xabar matni">
+      <button type="submit">Yuborish</button>
+      <button type="button" class="ghost" id="noticeClear">Xabarni olib tashlash</button>
+    </form>
+    <p class="sub" id="noticeCur"></p>
+  </section>
+
+  <section class="kpis">
+    <div><span>Foydalanuvchilar</span><b id="kCust">0</b></div>
+    <div><span>Onlayn o'rnatmalar</span><b id="kOnline">0</b></div>
+    <div><span>Tokenlar, 30 kun</span><b id="kTok">0</b></div>
+    <div><span>AI xarajati, 30 kun</span><b id="kCost">$0</b></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>Hozir va so'nggi vazifalar</h2><span class="muted" id="feedNote"></span></div>
+    <div class="tablewrap">
+      <table class="feed">
+        <thead><tr><th>Vaqt</th><th>Mijoz</th><th>Holat</th><th>Vazifa</th><th class="r">Davomiyligi</th><th class="r">Qadamlar</th><th class="r">Narx</th></tr></thead>
+        <tbody id="feed"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>Kunlik tokenlar, barcha mijozlar</h2><span class="muted" id="chartNote"></span></div>
+    <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="30 kunlik tokenlar"></svg>
+    <div class="tip" id="tip" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>Foydalanuvchilar va mijozlar</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Mijoz</th><th>O'rnatma</th><th>Oxirgi aloqa</th><th class="r">Bugun, token</th><th class="r">7 kun, token</th><th class="r">30 kun, token</th><th class="r">30 kun, $</th><th class="r">Ishlar</th><th class="r">Xabarlar</th><th>AI provayderlar</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</body>
+</html>

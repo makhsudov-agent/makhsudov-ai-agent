@@ -1,0 +1,2 @@
+# Linux skriptlari har doim LF bilan (serverda CRLF bilan ishlamaydi)
+*.sh text eol=lf

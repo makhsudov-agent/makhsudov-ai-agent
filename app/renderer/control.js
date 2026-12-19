@@ -1,0 +1,798 @@
+'use strict';
+/* global $, $$, apiCall, showToast, escapeHtml, state, switchView, speakWithTTS, desktopAPI */
+/**
+ * Boshqaruv markazi: Bosh panel (overview) va Sozlamalar.
+ *  - .env sozlamalari: desktopAPI.readEnv/saveEnv (bot qayta yoqilganda kuchga kiradi)
+ *  - jonli sozlamalar: panel API (/api/settings, /api/mode, /api/engine, /api/account) — darhol
+ *  - agent hisobi kuzatuvi: desktopAPI.readGhost/saveGhost (bot/data/ghost.json) — darhol
+ * app.js dagi renderSnapshotData har 3 soniyada onControlSnapshot(s) ni chaqiradi.
+ */
+
+const CC = {
+  env: {},          // .env dagi joriy qiymatlar
+  orig: {},         // data-env maydonlarining yuklangandagi (serializatsiya qilingan) qiymati
+  snap: null,       // oxirgi /api/state
+  settings: null,   // /api/settings
+  ghost: null,
+  callStatus: null,
+  sec: 'health',
+  teamDirty: false,
+  keyTest: {},      // env -> 'ok' | 'bad'
+  pendingBypass: false,
+};
+
+const KEY_FIELDS = [
+  { grp: 'telegram', env: 'TELEGRAM_BOT_TOKEN', id: 'setBotToken', label: 'Bot tokeni', hint: '<a data-ext="https://t.me/BotFather">@BotFather</a> bergan token.', secret: true, test: 'telegram', ph: '7123456789:AAH...' },
+  { grp: 'telegram', env: 'OWNER_ID', id: 'setOwnerId', label: 'Egasi Telegram ID', hint: 'Faqat shu ID dan kelgan buyruqlar bajariladi. Sozlash ustasidagi «ID\'ni aniqlash» tugmasi o\'zi topadi.', ph: '123456789' },
+  { grp: 'account', env: 'TG_API_ID', id: 'setTgApiId', label: 'Telegram API ID', hint: '<a data-ext="https://my.telegram.org">my.telegram.org</a> dagi ilova raqami.', ph: '12345678' },
+  { grp: 'account', env: 'TG_API_HASH', id: 'setTgApiHash', label: 'Telegram API hash', hint: 'my.telegram.org dagi maxfiy satr.', secret: true },
+  { grp: 'ai-main', env: 'GEMINI_API_KEY', id: 'setGeminiKey', label: 'Google Gemini', hint: 'Ovoz, maslahatchi va jonli qo\'ng\'iroq. Kalit: <a data-ext="https://aistudio.google.com/apikey">aistudio.google.com</a>', secret: true, test: 'gemini', ph: 'AIzaSy...' },
+  { grp: 'ai-main', env: 'GROQ_API_KEY', id: 'setGroqKey', label: 'Groq', hint: 'Tezkor chatbot va Whisper. Kalit: <a data-ext="https://console.groq.com/keys">console.groq.com</a>', secret: true, test: 'groq', ph: 'gsk_...' },
+  { grp: 'ai-main', env: 'OPENROUTER_API_KEY', id: 'setOpenRouterKey', label: 'OpenRouter', hint: 'Claude limiti tugaganda zaxira modellar. Kalit: <a data-ext="https://openrouter.ai/keys">openrouter.ai</a>', secret: true, test: 'openrouter', ph: 'sk-or-v1-...' },
+  { grp: 'ai-main', env: 'DEEPSEEK_API_KEY', id: 'setDeepSeekKey', label: 'DeepSeek', hint: 'Arzon kod modeli. Kalit: <a data-ext="https://platform.deepseek.com">platform.deepseek.com</a>', secret: true, test: 'deepseek', ph: 'sk-...' },
+  { grp: 'ai-extra', env: 'CEREBRAS_API_KEY', id: 'setCerebrasKey', label: 'Cerebras', secret: true, test: 'cerebras', ph: 'csk-...' },
+  { grp: 'ai-extra', env: 'SAMBANOVA_API_KEY', id: 'setSambanovaKey', label: 'SambaNova', secret: true, test: 'sambanova' },
+  { grp: 'ai-extra', env: 'GITHUB_MODELS_TOKEN', id: 'setGithubToken', label: 'GitHub Models', hint: 'Models: read ruxsatli token.', secret: true, test: 'github', ph: 'github_pat_...' },
+  { grp: 'ai-extra', env: 'HF_TOKEN', id: 'setHfToken', label: 'Hugging Face', secret: true, test: 'huggingface', ph: 'hf_...' },
+  { grp: 'ai-extra', env: 'MOONSHOT_API_KEY', id: 'setMoonshotKey', label: 'Moonshot (Kimi)', secret: true, test: 'moonshot', ph: 'sk-...' },
+  { grp: 'ai-extra', env: 'COHERE_API_KEY', id: 'setCohereKey', label: 'Cohere', secret: true, test: 'cohere' },
+  { grp: 'voice', env: 'AISHA_API_KEY', id: 'setAishaKey', label: 'Aisha kaliti', hint: 'Milliy «Gulnoza» ovozi uchun.', secret: true },
+];
+const AI_KEYS = KEY_FIELDS.filter((k) => k.grp === 'ai-main' || k.grp === 'ai-extra');
+
+const usd = (n, d = 2) => `$${(Number(n) || 0).toFixed(d)}`;
+const hasVal = (v) => v != null && String(v).trim() !== '';
+const fmtTime = (ms) => { if (!ms) return ''; const d = new Date(ms); const p = (x) => String(x).padStart(2, '0'); return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const fmtDur = (ms) => { const s = Math.max(0, Math.round((ms || 0) / 1000)); if (s < 60) return `${s} s`; const m = Math.round(s / 60); if (m < 60) return `${m} daq`; return `${Math.floor(m / 60)} soat ${m % 60} daq`; };
+
+// =============================================================================
+// SOZLAMALAR: tuzilma
+// =============================================================================
+function buildKeyRows() {
+  for (const list of $$('[data-keys]')) {
+    const grp = list.getAttribute('data-keys');
+    list.innerHTML = KEY_FIELDS.filter((k) => k.grp === grp).map((k) => `
+      <div class="cc-row stack" data-key-row="${k.env}">
+        <div class="cc-key-head">
+          <span class="cc-row-label"><b>${escapeHtml(k.label)}</b>${k.hint ? `<small>${k.hint}</small>` : ''}</span>
+          <span class="cc-key-state" data-key-state>Bo'sh</span>
+        </div>
+        <div class="cc-field">
+          <input class="cc-input wide mono" type="${k.secret ? 'password' : 'text'}" id="${k.id}" data-env="${k.env}" placeholder="${escapeHtml(k.ph || '')}" autocomplete="off" spellcheck="false">
+          ${k.secret ? `<button class="cc-btn ghost small" data-vis="${k.id}" type="button">Ko'rish</button>` : ''}
+          ${k.test ? `<button class="cc-btn small" data-test="${k.test}" data-target="${k.id}" type="button">Tekshirish</button>` : ''}
+        </div>
+        <div class="cc-key-msg" data-key-msg></div>
+      </div>`).join('');
+  }
+}
+
+function showSection(sec) {
+  if (!$(`#sec-${sec}`)) sec = 'health';
+  CC.sec = sec;
+  $$('.cc-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.sec === sec));
+  $$('.cc-sec').forEach((s) => s.classList.toggle('active', s.id === `sec-${sec}`));
+  const main = $('#ccMain');
+  if (main && main.parentElement) main.closest('.main-viewport')?.scrollTo({ top: 0 });
+  if (sec === 'account') { loadGhost(); loadCallStatus(); }
+  if (sec === 'team') loadTeam();
+  if (sec === 'system') loadAudit();
+  if (sec === 'health') loadCallStatus().then(renderHealth);
+}
+
+/** Boshqa joylardan: switchView('settings') + bo'lim */
+function openSettings(sec) {
+  switchView('settings');
+  showSection(sec || 'health');
+}
+
+// ---------- .env maydonlari ----------
+function envFields() { return $$('[data-env]'); }
+function envRaw(el, vars) {
+  const k = el.dataset.env;
+  const v = vars[k];
+  return v == null || v === '' ? (el.dataset.default ?? '') : String(v);
+}
+function serialize(el) {
+  if (el.type === 'checkbox') return el.checked ? (el.dataset.on ?? '1') : (el.dataset.off ?? '0');
+  return String(el.value ?? '').trim();
+}
+function applyEnvToField(el, vars) {
+  const raw = envRaw(el, vars);
+  if (el.type === 'checkbox') {
+    const on = el.dataset.on ?? '1'; const off = el.dataset.off ?? '0'; const def = el.dataset.default ?? off;
+    el.checked = def === on ? raw !== off : raw === on;
+  } else if (el.tagName === 'SELECT') {
+    if (raw && ![...el.options].some((o) => o.value === raw)) el.add(new Option(raw, raw));
+    el.value = raw;
+  } else {
+    el.value = raw;
+  }
+  CC.orig[el.dataset.env] = serialize(el);
+}
+
+async function loadSettingsFromEnv() {
+  if (!window.desktopAPI) return;
+  try {
+    const res = await desktopAPI.readEnv();
+    if (!res || res.error) {
+      const error = res?.error || 'Javob kelmadi';
+      console.warn('Sozlamalarni o\'qishda xato:', error);
+      showToast(`Sozlamalarni o'qib bo'lmadi: ${error}`, 'error');
+      return;
+    }
+    CC.env = res.vars || {};
+    for (const el of envFields()) applyEnvToField(el, CC.env);
+    markDirty();
+    renderKeyStates();
+    const fm = Number(CC.env.FULL_MODE_MINUTES) || 60;
+    $$('[data-full-min]').forEach((e) => { e.textContent = fm; });
+    renderHealth();
+  } catch (err) {
+    console.warn('Sozlamalarni o\'qishda xato:', err);
+  }
+}
+
+function dirtyMap() {
+  const out = {};
+  for (const el of envFields()) {
+    const k = el.dataset.env; const v = serialize(el);
+    if (v !== (CC.orig[k] ?? '')) out[k] = v;
+  }
+  return out;
+}
+function markDirty() {
+  const d = dirtyMap(); const n = Object.keys(d).length;
+  for (const el of envFields()) (el.closest('.cc-row') || el.parentElement).classList.toggle('dirty', el.dataset.env in d);
+  const bar = $('#ccSaveBar');
+  if (bar) bar.hidden = n === 0;
+  const t = $('#ccSaveText');
+  if (t) t.textContent = `${n} ta o'zgarish saqlanmagan`;
+}
+
+function validateEnv(d) {
+  for (const el of envFields()) {
+    if (!(el.dataset.env in d) || el.type !== 'number') continue;
+    const v = Number(el.value); const min = el.min !== '' ? Number(el.min) : -Infinity; const max = el.max !== '' ? Number(el.max) : Infinity;
+    if (el.value.trim() === '' || !Number.isFinite(v) || v < min || v > max) {
+      el.focus();
+      const label = el.closest('.cc-row')?.querySelector('b')?.textContent || el.dataset.env;
+      return `«${label}»: ${min} dan ${max} gacha son kiriting.`;
+    }
+  }
+  return null;
+}
+
+async function saveEnv({ restart = false } = {}) {
+  const d = dirtyMap();
+  if (!Object.keys(d).length && !restart) return;
+  const err = validateEnv(d);
+  if (err) return showToast(err, 'warn');
+  if (Object.keys(d).length) {
+    let res;
+    try { res = await desktopAPI.saveEnv(d); }
+    catch (e) { return showToast(`Saqlanmadi: ${e.message}`, 'error'); }
+    if (!res || !res.ok) return showToast(`Saqlanmadi: ${res?.error || "Noma'lum xato"}`, 'error');
+    Object.assign(CC.env, d);
+    for (const el of envFields()) CC.orig[el.dataset.env] = serialize(el);
+    markDirty();
+    renderKeyStates();
+    renderHealth();
+  }
+  if (restart) return restartBot();
+  showToast(`Saqlandi. Bot qayta yoqilganda kuchga kiradi.`, 'success');
+}
+
+async function restartBot() {
+  if (CC.snap?.current) {
+    const ok = window.confirm(`Hozir ish bajarilmoqda: «${String(CC.snap.current.text || '').slice(0, 80)}». Qayta yoqilsa, u to'xtaydi. Davom etilsinmi?`);
+    if (!ok) return;
+  }
+  showToast('Bot qayta ishga tushirilmoqda...', 'info');
+  try {
+    const st = await desktopAPI.restartServer();
+    if (st?.error) showToast(`Qayta yoqish xatosi: ${st.error}`, 'error');
+  } catch (e) { showToast(`Qayta yoqish xatosi: ${e.message}`, 'error'); }
+}
+
+// ---------- kalitlar ----------
+function renderKeyStates() {
+  for (const k of KEY_FIELDS) {
+    const row = $(`[data-key-row="${k.env}"]`);
+    if (!row) continue;
+    const st = row.querySelector('[data-key-state]');
+    const saved = hasVal(CC.env[k.env]);
+    const tested = CC.keyTest[k.env];
+    if (tested === 'ok') { st.dataset.s = 'ok'; st.textContent = 'Ishlayapti'; }
+    else if (tested === 'bad') { st.dataset.s = 'bad'; st.textContent = 'Xato'; }
+    else if (saved) { st.dataset.s = 'set'; st.textContent = 'Saqlangan'; }
+    else { st.dataset.s = ''; st.textContent = 'Bo\'sh'; }
+  }
+}
+
+async function testKey(btn) {
+  const input = $(`#${btn.dataset.target}`);
+  const row = btn.closest('[data-key-row]');
+  const msg = row?.querySelector('[data-key-msg]');
+  const env = row?.dataset.keyRow;
+  const key = input?.value.trim();
+  if (!key) return showToast('Avval kalitni kiriting.', 'warn');
+  btn.disabled = true; const old = btn.textContent; btn.textContent = 'Tekshirilmoqda';
+  if (msg) { msg.dataset.s = ''; msg.textContent = 'Provayderga ulanilmoqda...'; }
+  try {
+    const res = await desktopAPI.testKey(btn.dataset.test, key);
+    CC.keyTest[env] = res && res.ok ? 'ok' : 'bad';
+    if (msg) { msg.dataset.s = res && res.ok ? 'ok' : 'bad'; msg.textContent = res && res.ok ? (res.message || 'Kalit ishlayapti.') : (res?.error || 'Ulanib bo\'lmadi.'); }
+  } catch (e) {
+    CC.keyTest[env] = 'bad';
+    if (msg) { msg.dataset.s = 'bad'; msg.textContent = e.message; }
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+    renderKeyStates();
+  }
+}
+
+// ---------- jonli: rejim, yo'nalish, dvigatel, avto-yuborish ----------
+function modeState(s) {
+  const auto = s?.settings?.automation || {};
+  if (!s) return { key: null };
+  if (s.mode === 'full' && auto.permanent_full) return { key: 'bypass', auto };
+  if (s.mode === 'full') return { key: 'full', auto, left: s.fullUntil ? s.fullUntil - Date.now() : 0 };
+  return { key: 'safe', auto, suspended: !!auto.permanent_full };
+}
+
+function renderAutomation(s) {
+  const m = modeState(s);
+  $$('#ccModeDial .cc-dial-stop').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m.key)));
+  const now = $('#ccModeNow');
+  if (now && m.key) {
+    if (m.key === 'bypass') now.innerHTML = '<b>Doimiy bypass yoqilgan.</b> Jamoa agentlari har qanday buyruqni so\'ramasdan bajaradi. Telegramda <code>/rejim xavfsiz</code> darhol to\'xtatadi.';
+    else if (m.key === 'full') now.innerHTML = `<b>To'liq rejim, vaqtincha.</b> ${m.left > 0 ? `Yana ${fmtDur(m.left)} dan keyin xavfsizga qaytadi.` : 'Tez orada xavfsizga qaytadi.'}`;
+    else if (m.suspended) now.innerHTML = '<b>Xavfsiz.</b> Doimiy bypass sozlamasi yoqiq, lekin <code>/rejim xavfsiz</code> bilan to\'xtatilgan. Davom ettirish uchun «Bypass, doimiy» ni bosing.';
+    else now.innerHTML = '<b>Xavfsiz.</b> Agentlar faqat ruxsat berilgan buyruqlarni ishlatadi.';
+  }
+  $$('#ccRouteSeg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.route === s?.route)));
+  const eng = $('#ccEngineSelect');
+  if (eng && s?.engine && document.activeElement !== eng) {
+    if (![...eng.options].some((o) => o.value === s.engine)) eng.add(new Option(s.engine, s.engine));
+    eng.value = s.engine;
+  }
+  $$('[data-auto]').forEach((el) => { if (!el.dataset.busy) el.checked = !!m.auto?.[el.dataset.auto]; });
+}
+
+async function refreshSnapshot() {
+  const s = await apiCall('/api/state');
+  if (s && s.now && typeof renderSnapshotData === 'function') renderSnapshotData(s);
+}
+
+async function setPermission(target) {
+  const dial = $('#ccModeDial');
+  const m = modeState(CC.snap);
+  if (target === 'bypass' && !CC.pendingBypass) {
+    if (m.key === 'bypass') return;
+    $('#ccBypassConfirm').hidden = false;
+    $('#ccBypassYes').focus();
+    return;
+  }
+  $('#ccBypassConfirm').hidden = true;
+  CC.pendingBypass = false;
+  dial?.classList.add('busy');
+  try {
+    let r;
+    if (target === 'bypass') {
+      r = await apiCall('/api/settings', 'POST', { automation: { permanent_full: true } });
+    } else {
+      if (m.auto?.permanent_full) {
+        r = await apiCall('/api/settings', 'POST', { automation: { permanent_full: false } });
+        if (r && r.ok === false) throw new Error(r.error);
+      }
+      r = await apiCall('/api/mode', 'POST', { mode: target === 'full' ? 'full' : 'safe' });
+    }
+    if (r && r.ok === false) throw new Error(r.error || 'so\'rov bajarilmadi');
+    showToast(target === 'bypass' ? 'Doimiy bypass yoqildi. Telegramga xabar yuborildi.' : target === 'full' ? 'To\'liq rejim vaqtincha yoqildi.' : 'Xavfsiz rejim yoqildi.', target === 'safe' ? 'success' : 'warn');
+  } catch (e) {
+    showToast(`Rejim o'zgarmadi: ${e.message}`, 'error');
+  } finally {
+    dial?.classList.remove('busy');
+    await refreshSnapshot();
+  }
+}
+
+const AUTO_MSG = {
+  account_auto_send: ['Buyruqlaringiz endi tasdiqsiz yuboriladi.', 'Har bir xabar oldidan tasdiq so\'raladi.'],
+  computer_control: ['Kompyuter boshqaruvi yoqildi: to\'liq rejimdagi jamoa ishlari ekran, sichqoncha va klaviaturadan foydalanadi.', 'Kompyuter boshqaruvi o\'chirildi.'],
+};
+async function setAutoSend(el) {
+  const key = el.dataset.auto;
+  if (!AUTO_MSG[key]) return;
+  el.dataset.busy = '1';
+  const val = el.checked;
+  const r = await apiCall('/api/settings', 'POST', { automation: { [key]: val } });
+  delete el.dataset.busy;
+  if (r && r.ok === false) { el.checked = !val; return showToast(`Saqlanmadi: ${r.error}`, 'error'); }
+  $$(`[data-auto="${key}"]`).forEach((x) => { x.checked = val; });
+  showToast(AUTO_MSG[key][val ? 0 : 1], 'success');
+  refreshSnapshot();
+}
+
+async function setRoute(route) {
+  const r = await apiCall('/api/settings', 'POST', { route });
+  if (r && r.ok === false) return showToast(`Saqlanmadi: ${r.error}`, 'error');
+  showToast('Yo\'nalish saqlandi.', 'success');
+  refreshSnapshot();
+}
+
+async function setEngine(engine) {
+  const r = await apiCall('/api/engine', 'POST', { engine });
+  if (r && r.ok === false) return showToast(`Saqlanmadi: ${r.error}`, 'error');
+  showToast(`AI dvigateli: ${r?.engine || engine}`, 'success');
+  refreshSnapshot();
+}
+
+// ---------- agent hisobi ----------
+async function loadGhost() {
+  if (!window.desktopAPI?.readGhost) return;
+  const r = await desktopAPI.readGhost();
+  if (!r || !r.ok) return;
+  CC.ghost = r.settings;
+  $$('[data-ghost]').forEach((el) => { el.checked = !!CC.ghost[el.dataset.ghost]; });
+  const master = !!CC.ghost.enabled;
+  $$('[data-ghost]').forEach((el) => { if (el.dataset.ghost !== 'enabled' && el.dataset.ghost !== 'voice_reply') el.disabled = !master; });
+}
+async function setGhost(el) {
+  const r = await desktopAPI.saveGhost({ [el.dataset.ghost]: el.checked });
+  if (!r || !r.ok) { el.checked = !el.checked; return showToast(`Saqlanmadi: ${r?.error || ''}`, 'error'); }
+  CC.ghost = r.settings;
+  loadGhost();
+  showToast('Saqlandi, darhol ishlaydi.', 'success');
+}
+
+async function loadCallStatus() {
+  const r = await apiCall('/api/call-status');
+  CC.callStatus = r && r.ok !== false ? r : { sidecar: null, sidecarReason: r?.error || '' };
+  const line = $('#ccAcctStatus');
+  if (line) {
+    const st = acctState();
+    line.innerHTML = `<span class="pip" data-s="${st.s}"></span><span>${escapeHtml(st.text)}</span>`;
+  }
+  return CC.callStatus;
+}
+function acctState() {
+  const c = CC.callStatus; const s = CC.snap;
+  const enabled = c?.config?.enabled ?? s?.call?.enabled;
+  if (enabled === false) return { s: 'warn', short: 'o\'chiq', text: 'Agent hisobi xizmati o\'chiq. Pastdagi «Agent hisobi va qo\'ng\'iroqlar» ni yoqing va botni qayta ishga tushiring.' };
+  if (c?.sidecar === true) return { s: 'ok', short: 'onlayn', text: 'Agent hisobi onlayn: xabar yuborish, o\'qish va qo\'ng\'iroqqa tayyor.' };
+  if (c?.sidecar === false) return { s: 'bad', short: 'ulanmagan', text: `Agent hisobi ulanmagan: ${c.sidecarReason || 'sidecar javob bermayapti'}. AGENT-AKKAUNTNI-ULASH.bat bilan qayta ulang.` };
+  return { s: '', short: 'tekshirilmoqda', text: 'Hisob holati tekshirilmoqda' };
+}
+
+async function accountAction(action, peer) {
+  const out = $('#ccAcctOut');
+  if (!out) return;
+  out.hidden = false;
+  out.innerHTML = '<div class="cc-feed-empty">Yuklanmoqda...</div>';
+  const r = await apiCall('/api/account', 'POST', { action, peer });
+  if (!r || r.ok === false) { out.innerHTML = `<div class="cc-feed-empty">${escapeHtml(r?.error || 'Javob kelmadi')}</div>`; return; }
+  if (r.dialogs) {
+    out.innerHTML = r.dialogs.length ? r.dialogs.map((d) => `<button class="cc-feed-item" type="button" data-peer="${escapeHtml(String(d.id ?? d.peer ?? d.username ?? d.name))}"><b>${escapeHtml(d.name || d.title || '')}</b><span>${escapeHtml(d.last || d.text || (d.unread ? `${d.unread} ta o'qilmagan` : ''))}</span><time>${d.unread ? `${d.unread} yangi` : ''}</time></button>`).join('') : '<div class="cc-feed-empty">Suhbatlar topilmadi.</div>';
+    return;
+  }
+  const msgs = r.messages || [];
+  out.innerHTML = msgs.length ? msgs.map((x) => `<div class="cc-feed-item"><b>${escapeHtml(x.from_name || x.from || (x.out ? 'Agent' : ''))}</b><span>${escapeHtml(x.text || (x.media ? `[${x.media}]` : ''))}</span><time>${x.date ? fmtTime(Number(x.date) * (Number(x.date) < 1e12 ? 1000 : 1)) : ''}</time></div>`).join('') : `<div class="cc-feed-empty">${action === 'tekshir' ? 'So\'nggi 24 soatda yangi xabar yo\'q.' : 'Xabar yo\'q.'}</div>`;
+}
+
+// ---------- AI jamoa ----------
+async function loadTeam(force = false) {
+  if (CC.teamDirty && !force) return;
+  const s = await apiCall('/api/settings');
+  if (!s || s.ok === false) return;
+  CC.settings = s;
+  $$('[data-team]').forEach((el) => { el.value = s[el.dataset.team] || ''; });
+  const box = $('#ccAgents');
+  if (box) {
+    box.innerHTML = Object.entries(s.agents || {}).map(([key, a]) => `
+      <div class="cc-agent${a.active === false ? ' off' : ''}" data-agent="${escapeHtml(key)}" style="--agent-c:${/^#[0-9a-f]{3,8}$/i.test(a.color || '') ? a.color : 'var(--cc-accent)'}">
+        <span class="cc-agent-icon">${escapeHtml(a.icon || '•')}</span>
+        <span class="cc-agent-id"><input class="cc-input" data-f="name" value="${escapeHtml(a.name || '')}" maxlength="40" aria-label="Ism"><small>${escapeHtml(a.title || a.role || key)}</small></span>
+        <input class="cc-input model" data-f="model" value="${escapeHtml(a.model || '')}" maxlength="80" aria-label="Model" placeholder="Model">
+        <span class="cc-switch" title="Faol"><input type="checkbox" data-f="active" ${a.active === false ? '' : 'checked'} aria-label="Faol"><i></i></span>
+      </div>`).join('');
+  }
+  setTeamDirty(false);
+}
+function setTeamDirty(v) {
+  CC.teamDirty = v;
+  const t = $('#ccTeamDirty');
+  if (t) t.textContent = v ? 'Saqlanmagan o\'zgarishlar bor' : '';
+}
+async function saveTeam() {
+  const cur = CC.settings || {};
+  const patch = {};
+  $$('[data-team]').forEach((el) => { const v = el.value.trim(); if (v) patch[el.dataset.team] = v; });
+  const agents = {};
+  $$('#ccAgents [data-agent]').forEach((row) => {
+    const key = row.dataset.agent; const base = cur.agents?.[key] || {};
+    const name = row.querySelector('[data-f="name"]').value.trim() || base.name;
+    const model = row.querySelector('[data-f="model"]').value.trim();
+    const active = row.querySelector('[data-f="active"]').checked;
+    if (name !== base.name || model !== (base.model || '') || active !== (base.active !== false)) agents[key] = { ...base, name, model, active };
+  });
+  if (Object.keys(agents).length) patch.agents = agents;
+  const r = await apiCall('/api/settings', 'POST', patch);
+  if (!r || r.ok === false) return showToast(`Saqlanmadi: ${r?.error || ''}`, 'error');
+  setTeamDirty(false);
+  await loadTeam(true);
+  showToast('Jamoa saqlandi.', 'success');
+  refreshSnapshot();
+}
+
+// ---------- jurnal ----------
+async function loadAudit() {
+  const list = $('#ccAuditList');
+  if (!list) return;
+  const r = await apiCall('/api/audit?n=40');
+  const items = Array.isArray(r) ? r.slice().reverse() : [];
+  list.innerHTML = items.length ? items.map((e) => `<li><time>${fmtTime(e.t)}</time><span class="t">${escapeHtml(e.type || '')}</span><span class="d" title="${escapeHtml(e.detail || '')}">${escapeHtml(e.detail || '')}</span></li>`).join('') : '<li><span class="d">Jurnal bo\'sh.</span></li>';
+}
+
+// ---------- umumiy holat ----------
+function healthItems() {
+  const s = CC.snap; const v = CC.env;
+  const items = [];
+  const running = !!state.server?.running;
+  items.push({ s: running ? 'ok' : 'bad', t: 'Bot ishlayapti', d: running ? (state.server.external ? `Fon rejimida, PID ${state.server.pid}` : `PID ${state.server.pid}`) : 'Bot to\'xtagan. Ichki terminaldan ishga tushiring.', go: null, view: 'terminal' });
+  items.push({ s: hasVal(v.TELEGRAM_BOT_TOKEN) && hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Telegram bot ulangan', d: hasVal(v.TELEGRAM_BOT_TOKEN) ? (hasVal(v.OWNER_ID) ? 'Token va egasi ID saqlangan.' : 'Egasi ID kiritilmagan.') : 'Bot tokeni kiritilmagan.', go: 'telegram' });
+  const a = acctState();
+  items.push({ s: a.s || 'warn', t: 'Agent hisobi', d: a.text, go: 'account' });
+  const keys = AI_KEYS.filter((k) => hasVal(v[k.env]));
+  const bad = AI_KEYS.filter((k) => CC.keyTest[k.env] === 'bad');
+  items.push({ s: !keys.length ? 'bad' : bad.length ? 'warn' : 'ok', t: 'AI kalitlari', d: keys.length ? `${keys.length} ta provayder kaliti saqlangan${bad.length ? `, ${bad.length} tasi tekshiruvdan o'tmadi` : ''}.` : 'Hech qanday AI kaliti yo\'q: chatbot va ovoz ishlamaydi.', go: 'models' });
+  const m = modeState(s);
+  if (m.key) items.push({ s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy bypass: agentlar hamma narsani so\'ramasdan bajaradi. Bu sizning tanlovingiz.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim.' : 'Xavfsiz rejim.', go: 'automation' });
+  const mem = s?.memory;
+  items.push({ s: mem?.ok ? 'ok' : hasVal(v.OBSIDIAN_VAULT) ? 'warn' : 'warn', t: 'Obsidian xotirasi', d: mem?.ok ? `${mem.vault}: ${mem.notes} ta qayd.` : hasVal(v.OBSIDIAN_VAULT) ? (mem?.reason || 'Vault topilmadi.') : 'Ulanmagan. Agentlar o\'tgan ishlarni eslab qolmaydi.', go: 'system' });
+  items.push({ s: s?.voice?.ok ? 'ok' : 'warn', t: 'Ovozni tanish', d: s?.voice?.ok ? `${s.voice.provider} orqali.` : 'Ovozli xabarlar matnga aylanmaydi. Gemini yoki Groq kalitini kiriting.', go: 'voice' });
+  return items;
+}
+function renderHealth() {
+  const items = healthItems();
+  const list = $('#ccHealthList');
+  if (list) {
+    list.innerHTML = items.map((i, idx) => `
+      <li class="cc-check" data-s="${i.s}">
+        <span class="cc-check-icon" aria-hidden="true">${i.s === 'ok' ? '✓' : i.s === 'bad' ? '×' : '!'}</span>
+        <span class="cc-check-text"><b>${escapeHtml(i.t)}</b><span>${escapeHtml(i.d)}</span></span>
+        ${i.s !== 'ok' || i.go === 'automation' ? `<button class="cc-btn small ghost" type="button" data-health="${idx}">${i.go ? 'Sozlash' : 'Ochish'}</button>` : '<span></span>'}
+      </li>`).join('');
+    list.querySelectorAll('[data-health]').forEach((b) => b.addEventListener('click', () => {
+      const it = items[Number(b.dataset.health)];
+      if (it.go) showSection(it.go); else if (it.view) switchView(it.view);
+    }));
+  }
+  const okN = items.filter((i) => i.s === 'ok').length; const badN = items.filter((i) => i.s === 'bad').length;
+  const num = $('#ccScoreNum'); if (num) num.textContent = `${okN}/${items.length}`;
+  const title = $('#ccScoreTitle'); if (title) title.textContent = badN ? `${badN} ta muammo bor` : okN === items.length ? 'Hammasi tayyor' : 'Ishlaydi, lekin e\'tibor kerak';
+  const sub = $('#ccScoreSub'); if (sub) sub.textContent = badN ? 'Qizil qatorlardagi sozlamalarsiz bot to\'liq ishlamaydi.' : 'Sariq qatorlar ixtiyoriy, lekin tavsiya etiladi.';
+  const rail = $('#ccRailSummary'); if (rail) rail.textContent = badN ? `${badN} ta muammo, ${okN} tasi joyida` : `${okN} tadan ${items.length} tasi joyida`;
+  // bo'lim nuqtalari
+  const pip = (sec, s) => { const p = $(`.cc-nav [data-pip="${sec}"]`); if (p) p.dataset.s = s; };
+  const worst = (arr) => arr.includes('bad') ? 'bad' : arr.includes('warn') ? 'warn' : 'ok';
+  pip('health', badN ? 'bad' : worst(items.map((i) => i.s)));
+  pip('telegram', items[1].s);
+  pip('account', items[2].s);
+  pip('models', items[3].s);
+  const m = modeState(CC.snap); pip('automation', m.key === 'bypass' ? 'bypass' : m.key === 'full' ? 'warn' : 'ok');
+  pip('system', items.find((i) => i.go === 'system')?.s || '');
+  pip('voice', items.find((i) => i.go === 'voice')?.s || '');
+  pip('team', 'ok');
+}
+
+// =============================================================================
+// BOSH PANEL
+// =============================================================================
+function setText(id, t) { const el = $(id); if (el) el.textContent = t; }
+function setPip(id, s) { const el = $(id); if (el) el.dataset.s = s; }
+
+function renderOverview(s) {
+  const running = !!state.server?.running;
+  const team = s.teamName || 'Jamoa';
+  const cur = s.current;
+  const queue = Array.isArray(s.queue) ? s.queue : [];
+  const m = modeState(s);
+
+  // Sarlavha: hozir nima bo'lyapti
+  if (!running) setText('#ovHeadline', 'Bot to\'xtagan');
+  else if (cur) {
+    const step = (cur.steps || []).find((x) => x.status === 'running');
+    const who = step ? (s.agents?.find?.((a) => a.key === step.agent)?.name || step.agent) : team;
+    setText('#ovHeadline', `${who} ishlayapti: «${String(cur.text || '').replace(/^\[[^\]]*\]:\s*/, '').slice(0, 70)}${String(cur.text || '').length > 70 ? '…' : ''}»`);
+  } else setText('#ovHeadline', queue.length ? `${team}: navbatda ${queue.length} ta ish` : `${team} bo'sh, yangi vazifa kutmoqda`);
+  const modeWord = m.key === 'bypass' ? 'doimiy bypass rejimida (so\'rovsiz)' : m.key === 'full' ? `vaqtincha to'liq rejimda${m.left > 0 ? `, yana ${fmtDur(m.left)}` : ''}` : 'xavfsiz rejimda';
+  const up = s.startedAt ? fmtDur(Date.now() - s.startedAt) : '';
+  setText('#ovSub', running ? `Agentlar ${modeWord} ishlaydi. Suhbat AI: ${s.engine || 'avto'}.${up ? ` Bot ${up} dan beri ishlayapti.` : ''}` : 'Ichki terminal bo\'limidan botni ishga tushiring.');
+
+  // Holat qatori
+  setPip('#ovPipBot', running ? 'ok' : 'bad'); setText('#ovValBot', running ? (state.server.external ? 'fon rejimida' : 'ishlayapti') : 'to\'xtagan');
+  const tgOk = hasVal(CC.env.TELEGRAM_BOT_TOKEN) && hasVal(CC.env.OWNER_ID);
+  setPip('#ovPipTg', tgOk ? 'ok' : 'bad'); setText('#ovValTg', tgOk ? 'ulangan' : 'sozlanmagan');
+  const a = acctState(); setPip('#ovPipAcct', a.s); setText('#ovValAcct', a.short);
+  const ai = s.ai || {};
+  setPip('#ovPipAi', ai.limited || ai.limitUntil ? 'warn' : 'ok'); setText('#ovValAi', s.engine || 'avto');
+  setPip('#ovPipMode', m.key === 'bypass' ? 'bypass' : m.key === 'full' ? 'warn' : 'ok');
+  setText('#ovValMode', m.key === 'bypass' ? 'bypass, doimiy' : m.key === 'full' ? 'to\'liq, vaqtincha' : 'xavfsiz');
+  const mc = $('#ovCellMode'); if (mc) mc.dataset.s = m.key || '';
+
+  // KPI
+  const cost = s.cost || {};
+  const daily = Array.isArray(s.daily) ? s.daily : [];
+  const yesterday = daily.length >= 2 ? daily[daily.length - 2].cost : null;
+  setText('#ovKpiToday', usd(cost.today));
+  setText('#ovKpiTodaySub', yesterday != null ? `kecha ${usd(yesterday)}` : '');
+  setText('#ovKpiWeek', usd(cost.week));
+  setText('#ovKpiWeekSub', `jami ${usd(cost.total)}`);
+  const hist = Array.isArray(s.history) ? s.history : [];
+  const doneN = hist.filter((h) => h.status === 'done').length;
+  setText('#ovKpiJobs', String(Math.max(Number(cost.jobs) || 0, hist.length)));
+  setText('#ovKpiJobsSub', hist.length ? `oxirgi ${hist.length} tadan ${doneN} tasi muvaffaqiyatli` : 'hali ish yo\'q');
+  const projs = Array.isArray(s.projects) ? s.projects : [];
+  setText('#ovKpiProjects', String(projs.length));
+  const lastP = projs.slice().sort((x, y) => (y.mtime || 0) - (x.mtime || 0))[0];
+  setText('#ovKpiProjectsSub', lastP ? `oxirgisi: ${lastP.name}` : '');
+
+  renderCostChart(daily);
+  renderOutcome(hist);
+  renderNow(s, cur, queue);
+  renderRecent(hist);
+}
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const f of [1, 2, 2.5, 5, 10]) if (f * p >= v) return f * p;
+  return 10 * p;
+}
+
+let lastChartKey = '';
+function renderCostChart(daily) {
+  const box = $('#ovCostChart');
+  if (!box) return;
+  const key = JSON.stringify(daily) + box.clientWidth;
+  if (key === lastChartKey) return;
+  lastChartKey = key;
+  box.innerHTML = '';
+  if (!daily.length) { box.innerHTML = '<div class="ov-empty">Hali xarajat yo\'q. Birinchi vazifadan keyin shu yerda ko\'rinadi.</div>'; return; }
+
+  const W = Math.max(320, box.clientWidth || 640); const H = 220;
+  const padL = 44; const padR = 8; const padT = 18; const padB = 26;
+  const plotW = W - padL - padR; const plotH = H - padT - padB;
+  const max = niceMax(Math.max(...daily.map((d) => d.cost || 0)));
+  const ticks = 4;
+  const stepV = max / ticks; const axisDec = stepV < 1 ? 2 : stepV % 1 ? 1 : 0;
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (parent) parent.appendChild(n); return n; };
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Kunlik AI xarajati, so'nggi ${daily.length} kun` });
+
+  for (let i = 0; i <= ticks; i++) {
+    const v = (max / ticks) * i; const y = padT + plotH - (v / max) * plotH;
+    el('line', { class: 'grid', x1: padL, x2: W - padR, y1: y, y2: y }, svg);
+    const t = el('text', { class: 'axis-t', x: padL - 8, y: y + 4, 'text-anchor': 'end' }, svg);
+    t.textContent = `${v.toFixed(axisDec)}`;
+  }
+
+  const band = plotW / daily.length;
+  const bw = Math.min(24, Math.max(6, band - 2 * Math.max(2, band * 0.18)));
+  const r = Math.min(4, bw / 2);
+  const tip = document.createElement('div'); tip.className = 'ov-tip'; tip.hidden = true;
+  const maxIdx = daily.reduce((bi, d, i, arr) => ((d.cost || 0) > (arr[bi].cost || 0) ? i : bi), 0);
+  const fmtDay = (iso) => { const [, mo, da] = String(iso).split('-'); return `${da}.${mo}`; };
+
+  daily.forEach((d, i) => {
+    const v = d.cost || 0; const h = Math.max(v > 0 ? 2 : 0, (v / max) * plotH);
+    const cx = padL + band * i + band / 2; const x = cx - bw / 2; const y0 = padT + plotH; const y = y0 - h;
+    const g = el('g', { class: `ov-bar${i === daily.length - 1 ? ' today' : ''}`, tabindex: '0', role: 'listitem', 'aria-label': `${fmtDay(d.date)}: ${usd(v, 3)}` }, svg);
+    el('rect', { class: 'hit', x: padL + band * i, y: padT, width: band, height: plotH }, g);
+    if (h > 0) {
+      const rr = Math.min(r, h);
+      el('path', { class: 'bar-mark', d: `M${x},${y0} V${y + rr} Q${x},${y} ${x + rr},${y} H${x + bw - rr} Q${x + bw},${y} ${x + bw},${y + rr} V${y0} Z` }, g);
+    }
+    if (i % Math.ceil(daily.length / 7) === 0 || i === daily.length - 1) {
+      const t = el('text', { class: 'axis-t', x: cx, y: H - 8, 'text-anchor': 'middle' }, svg);
+      t.textContent = i === daily.length - 1 ? 'bugun' : fmtDay(d.date);
+    }
+    if ((i === maxIdx && v > 0) || (i === daily.length - 1 && v > 0)) {
+      const t = el('text', { class: 'val-t', x: cx, y: y - 6, 'text-anchor': 'middle' }, svg);
+      t.textContent = usd(v);
+    }
+    const show = () => {
+      tip.innerHTML = `${i === daily.length - 1 ? 'Bugun' : fmtDay(d.date)}: <b>${usd(v, 3)}</b>`;
+      tip.style.left = `${(cx / W) * 100}%`; tip.style.top = `${(y / H) * 220}px`; tip.hidden = false;
+    };
+    g.addEventListener('mouseenter', show); g.addEventListener('focus', show);
+    g.addEventListener('mouseleave', () => { tip.hidden = true; }); g.addEventListener('blur', () => { tip.hidden = true; });
+  });
+  box.appendChild(svg); box.appendChild(tip);
+  const total = daily.reduce((a, d) => a + (d.cost || 0), 0);
+  setText('#ovCostRange', `so'nggi ${daily.length} kun, jami ${usd(total)}`);
+  const tbl = $('#ovCostTable');
+  if (tbl) tbl.innerHTML = `<table class="ov-chart-table"><thead><tr><th>Kun</th><th>Xarajat</th></tr></thead><tbody>${daily.slice().reverse().map((d) => `<tr><td>${fmtDay(d.date)}</td><td>${usd(d.cost, 3)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function renderOutcome(hist) {
+  const box = $('#ovOutcome');
+  if (!box) return;
+  if (!hist.length) { box.innerHTML = '<div class="ov-empty">Hali tugagan ish yo\'q.</div>'; return; }
+  const c = { done: 0, cancelled: 0, error: 0 };
+  for (const h of hist) { if (h.status === 'done') c.done++; else if (h.status === 'cancelled') c.cancelled++; else c.error++; }
+  const n = hist.length; const judged = n - c.cancelled;
+  const pct = (x) => `${Math.round((x / n) * 100)}%`;
+  // Yashil va qizil yonma-yon turmasligi uchun tartib: bajarildi, bekor, xato (rang ko'rlik uchun kulrang ajratadi)
+  const parts = [['done', 'Bajarildi', 'var(--ok)', '✓'], ['cancelled', 'Bekor qilindi', 'var(--neutral)', '–'], ['error', 'Xato bilan tugadi', 'var(--bad)', '×']];
+  box.innerHTML = `
+    <div class="ov-big-rate">${judged ? Math.round((c.done / judged) * 100) : 0}%</div>
+    <div class="ov-big-sub">muvaffaqiyat, bekor qilinganlar hisobga olinmaydi</div>
+    <div class="ov-seg-bar" role="img" aria-label="${parts.map(([k, l]) => `${l}: ${c[k]}`).join(', ')}">${parts.filter(([k]) => c[k]).map(([k, l]) => `<i class="${k}" style="flex:${c[k]}" title="${l}: ${c[k]} (${pct(c[k])})"></i>`).join('')}</div>
+    <ul class="ov-seg-legend">${parts.map(([k, l, col, ic]) => `<li><span class="sw" style="background:${col}" aria-hidden="true"></span><span>${ic} ${l}</span><span class="n">${c[k]}</span><span class="p">${pct(c[k])}</span></li>`).join('')}</ul>`;
+  setText('#ovOutcomeRange', `oxirgi ${n} ta ish`);
+}
+
+function renderNow(s, cur, queue) {
+  const box = $('#ovNow');
+  if (!box) return;
+  if (!cur) {
+    box.innerHTML = `<p class="ov-idle">Hozir ish yo'q. Vazifa berish uchun «Vazifa berish» ni bosing yoki Telegramda «... bu senga vazifa» deb yozing.</p>${queue.length ? `<ol class="ov-queue">${queue.slice(0, 4).map((q) => `<li>${escapeHtml(q.text || '')}</li>`).join('')}</ol>` : ''}`;
+    setText('#ovNowMeta', queue.length ? `navbatda ${queue.length}` : '');
+    return;
+  }
+  const steps = cur.steps || [];
+  const running = steps.find((x) => x.status === 'running');
+  const prog = running?.progress || '';
+  box.innerHTML = `
+    <div class="ov-now-title">${escapeHtml(String(cur.text || '').replace(/^\[[^\]]*\]:\s*/, '').slice(0, 140))}</div>
+    ${prog ? `<div class="ov-now-line">${escapeHtml(prog.slice(-220))}</div>` : ''}
+    <div class="ov-now-meta">${steps.length ? `${steps.filter((x) => x.status === 'done').length} / ${steps.length} bosqich` : 'rejalashtirilmoqda'}${cur.startedAt ? `, ${fmtDur(Date.now() - cur.startedAt)}` : ''}${cur.costUsd ? `, ${usd(cur.costUsd, 3)}` : ''}</div>
+    ${queue.length ? `<ol class="ov-queue">${queue.slice(0, 3).map((q) => `<li>${escapeHtml(q.text || '')}</li>`).join('')}</ol>` : ''}`;
+  setText('#ovNowMeta', `#${cur.id}`);
+}
+
+function renderRecent(hist) {
+  const list = $('#ovRecent');
+  if (!list) return;
+  if (!hist.length) { list.innerHTML = '<li class="ov-idle">Hali ish yo\'q.</li>'; return; }
+  list.innerHTML = hist.slice(0, 7).map((h) => {
+    const st = h.status === 'done' ? 'done' : h.status === 'cancelled' ? 'cancelled' : 'error';
+    const ic = st === 'done' ? '✓' : st === 'cancelled' ? '–' : '×';
+    const label = st === 'done' ? 'bajarildi' : st === 'cancelled' ? 'bekor qilindi' : 'xato';
+    return `<li><span class="st ${st}" title="${label}" aria-label="${label}">${ic}</span><span class="tx" title="${escapeHtml(h.text || '')}">${escapeHtml(String(h.text || '').replace(/^\[[^\]]*\]:\s*/, ''))}</span><span class="mt">${escapeHtml(h.project || '')}</span><span class="mt">${fmtDur(h.durationMs)}</span><span class="mt">${usd(h.costUsd, 3)}</span></li>`;
+  }).join('');
+}
+
+// =============================================================================
+// ULASH
+// =============================================================================
+function onControlSnapshot(s) {
+  CC.snap = s;
+  renderAutomation(s);
+  renderOverview(s);
+  if (state.activeView === 'settings' && CC.sec === 'health') renderHealth();
+  else renderHealthPipsOnly();
+}
+let pipsTick = 0;
+function renderHealthPipsOnly() { if (++pipsTick % 5 === 1) renderHealth(); }
+
+function initSettingsController() {
+  buildKeyRows();
+
+  $$('.cc-nav-item').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.sec)));
+
+  // .env maydonlari: o'zgarish kuzatiladi
+  const main = $('#ccMain');
+  main?.addEventListener('input', (e) => { if (e.target.matches('[data-env]')) markDirty(); if (e.target.closest('#sec-team')) setTeamDirty(true); });
+  main?.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.matches('[data-env]')) markDirty();
+    else if (t.matches('[data-auto]')) setAutoSend(t);
+    else if (t.matches('[data-ghost]')) setGhost(t);
+    else if (t.id === 'ccEngineSelect') setEngine(t.value);
+    else if (t.closest('#ccAgents')) { setTeamDirty(true); const row = t.closest('.cc-agent'); if (row && t.dataset.f === 'active') row.classList.toggle('off', !t.checked); }
+  });
+  main?.addEventListener('click', (e) => {
+    const t = e.target.closest('button, a');
+    if (!t) return;
+    if (t.dataset.ext) { e.preventDefault(); desktopAPI.openExternal(t.dataset.ext); return; }
+    if (t.dataset.vis) {
+      const inp = $(`#${t.dataset.vis}`); if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+      t.textContent = inp.type === 'password' ? 'Ko\'rish' : 'Yashirish';
+      return;
+    }
+    if (t.dataset.test) return testKey(t);
+    if (t.dataset.mode && t.closest('#ccModeDial')) return setPermission(t.dataset.mode);
+    if (t.dataset.route) return setRoute(t.dataset.route);
+    if (t.dataset.peer) return accountAction('oqi', t.dataset.peer);
+  });
+
+  $('#ccBypassYes')?.addEventListener('click', () => { CC.pendingBypass = true; setPermission('bypass'); });
+  $('#ccBypassNo')?.addEventListener('click', () => { $('#ccBypassConfirm').hidden = true; });
+
+  $('#btnSaveAllSettings')?.addEventListener('click', () => saveEnv());
+  $('#ccSaveRestart')?.addEventListener('click', () => saveEnv({ restart: true }));
+  $('#ccDiscard')?.addEventListener('click', () => { for (const el of envFields()) applyEnvToField(el, CC.env); markDirty(); });
+  $('#btnReloadSettingsFromDisk')?.addEventListener('click', async () => { await loadSettingsFromEnv(); showToast('.env faylidan qayta o\'qildi.', 'info'); });
+  $('#ccRestartBot')?.addEventListener('click', () => restartBot());
+
+  $('#ccAcctInbox')?.addEventListener('click', () => accountAction('tekshir'));
+  $('#ccAcctDialogs')?.addEventListener('click', () => accountAction('suhbatlar'));
+  $('#ccTeamSave')?.addEventListener('click', () => saveTeam());
+
+  $('#btnBrowseObsidian')?.addEventListener('click', async () => {
+    const folder = await desktopAPI.chooseFolder('Obsidian vault papkasini tanlang');
+    if (folder) { $('#setObsidianVault').value = folder; markDirty(); }
+  });
+  $('#btnOpenObsidianExplorer')?.addEventListener('click', () => {
+    const p = $('#setObsidianVault')?.value.trim();
+    if (!p) return showToast('Avval papkani tanlang.', 'warn');
+    desktopAPI.openPath(p);
+  });
+  $('#btnGenerateNewPanelToken')?.addEventListener('click', () => {
+    const a = new Uint8Array(24); crypto.getRandomValues(a);
+    $('#setPanelToken').value = [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+    markDirty();
+    showToast('Yangi kalit yaratildi. Saqlab, botni qayta yoqing.', 'info');
+  });
+  $('#btnTestVoiceSettings')?.addEventListener('click', () => {
+    const engine = $('#setTtsEngine')?.value || 'edge'; const voice = $('#setTtsVoice')?.value || 'uz-UZ-MadinaNeural';
+    if (typeof speakWithTTS === 'function') speakWithTTS('Assalomu alaykum! Tanlangan ovoz shunday eshitiladi.', { voice, engine });
+  });
+
+  // Bosh panel: o'tish tugmalari
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-go]');
+    if (!g || !g.closest('#view-overview')) return;
+    if (g.dataset.go === 'settings') openSettings(g.dataset.sec);
+    else switchView(g.dataset.go);
+  });
+  $('#ovCostTableBtn')?.addEventListener('click', (e) => {
+    const t = $('#ovCostTable'); t.hidden = !t.hidden;
+    e.currentTarget.setAttribute('aria-expanded', String(!t.hidden));
+    e.currentTarget.textContent = t.hidden ? 'Jadval ko\'rinishi' : 'Jadvalni yopish';
+  });
+  window.addEventListener('resize', () => { lastChartKey = ''; if (CC.snap) renderCostChart(CC.snap.daily || []); });
+
+  loadCallStatus();
+  setInterval(() => { if (state.server?.running) loadCallStatus(); }, 30000);
+}
+
+/* Oldin bosilganda hech narsa qilmaydigan tugmalar */
+(() => {
+  const on = (id, run) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', async () => { el.disabled = true; try { await run(); } finally { el.disabled = false; } });
+  };
+  // Qo'ng'iroq bo'limidagi holat yorlig'i (oldin doim "Tekshirilmoqda" bo'lib turardi)
+  const chip = (r) => { const el = document.getElementById('sidecarStatusChip'); if (el) el.textContent = r?.sidecar ? 'Onlayn' : 'Ulanmagan'; };
+  document.querySelector('.nav-item[data-view="call"]')?.addEventListener('click', async () => chip(await apiCall('/api/call-status')));
+  const ping = async () => {
+    const r = await apiCall('/api/call-status');
+    chip(r);
+    if (r && r.sidecar) showToast('Qo\'ng\'iroq xizmati onlayn, qo\'ng\'iroqqa tayyor.', 'success');
+    else showToast(`Qo'ng'iroq xizmati ulanmagan: ${r?.sidecarReason || r?.error || 'javob yo\'q'}`, 'error');
+  };
+  on('btnTriggerTelegramCall', async () => {
+    showToast('Qo\'ng\'iroq qilinmoqda, Telegramni kuzating...', 'info');
+    const r = await apiCall('/api/call-trigger', 'POST', {});
+    if (!r || r.ok === false) showToast(`Qo'ng'iroq qilinmadi: ${r?.error || 'javob yo\'q'}`, 'error');
+  });
+  on('btnTestSidecarPing', ping);
+  on('btnLaunchSidecar', async () => {
+    const r = await desktopAPI.launchSidecar();
+    if (!r?.ok) return showToast(`Ishga tushmadi: ${r?.error || ''}`, 'error');
+    showToast('Qo\'ng\'iroq xizmati ishga tushirilmoqda...', 'info');
+    await new Promise((done) => setTimeout(done, 6000));
+    await ping();
+  });
+  on('btnExportHistoryCsv', async () => {
+    const r = await desktopAPI.exportHistory();
+    if (r?.ok) showToast(`Saqlandi: ${r.path}`, 'success');
+    else if (!r?.canceled) showToast(`Saqlanmadi: ${r?.error || ''}`, 'error');
+  });
+})();

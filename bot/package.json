@@ -1,0 +1,16 @@
+{
+  "name": "kibriddin-team-bot",
+  "version": "2.0.0",
+  "description": "Telegram bot: Kibriddin (manager), Peter, Mark, Jackson, Tester va Abbos Marketing agentlari jamoasi. Matn, ovoz, rasm, fayl; vizual panel.",
+  "private": true,
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js",
+    "setup": "node setup.js",
+    "setup:voice": "node setup.js --voice",
+    "test": "node test/run-test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,7 @@
+# Qo'ng'iroq va agent Telegram hisobi (bot/call/sidecar.py). Python 3.12.
+# Versiyalar mahkamlangan: sidecar shu versiyalar bilan sinalgan (py-tgcalls 3.0 API, ExternalMedia oqimi).
+telethon==1.46.0
+py-tgcalls==3.0.1
+ntgcalls==3.0.7
+aiohttp==3.14.5
+qrcode==8.2
