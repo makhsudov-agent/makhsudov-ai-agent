@@ -9,7 +9,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+// Kompyuterda haqiqiy OpenBot ochiq bo'lsa ham sinov vazifalari unga ketmasin (bu yerdan ishga tushgan hamma jarayon meros oladi)
+process.env.OPENBOT_AUTOMATION_DIR = path.join(os.tmpdir(), `mk-test-openbot-yoq-${process.pid}`);
 const { startScenario, waitFor, sleep, OWNER, STRANGER, TOKEN, PANEL_TOKEN, GROQ_KEY } = require('./harness');
+const DESKTOP_CONFIRM_TOKEN = 'desktop-confirm-test-secret-0123456789abcdef';
 
 const results = [];
 let anyFail = false;
@@ -1761,6 +1764,7 @@ async function routeScenario() {
       const J = (o) => { rs.writeHead(200, { 'content-type': 'application/json' }); rs.end(JSON.stringify(o)); };
       const now = Math.floor(Date.now() / 1000);
       if (rq.url === '/send') return J({ ok: true, id: 9001 });
+      if (rq.url === '/live') return J({ ok: true, id: 9002 });
       if (rq.url === '/inbox') return J({ ok: true, messages: [{ chat_id: 555, msg_id: 3, from_id: 555, from_name: 'Dilnoza Karimova', username: 'dil', date: now - 60, text: SECRET_TEXT, kind: 'matn', has_media: false, ttl: 0, deleted: false, private: true }], count: 1 });
       if (rq.url === '/dialogs') return J({ ok: true, dialogs: [
         { id: 555, name: 'Dilnoza Karimova', username: 'dil', unread: 1, is_user: true, is_group: false, is_channel: false },
@@ -1775,6 +1779,7 @@ async function routeScenario() {
   const S = await startScenario({ name: 'rejimlar', env: {
     ROUTE_DEFAULT: 'auto', LLM_CHAIN: 'gemini', GEMINI_API_KEY: GEM, GHOST_ARCHIVE_DIR: archive,
     CALL_ENABLED: '1', CALL_PORT: String(callPort), CALL_SECRET: SECRET, CALL_SIDECAR_URL: `http://127.0.0.1:${sidecar.address().port}`, CALL_LLM: 'gemini',
+    DESKTOP_CONFIRM_TOKEN,
   } });
   let failed = false;
   const c = async (n, f) => { const before = anyFail; await check(n, f); if (anyFail && !before) failed = true; };
@@ -1970,7 +1975,7 @@ async function routeScenario() {
     assert.strictEqual(b.peer, 999); assert(b.text.includes('dumaloq videoyingiz juda zo\'r ekan'));
   });
 
-  await c('MCP server: initialize, tools/list (9 asbob), hisob o\'qish lokal; yuborish faqat ✅ tasdiq so\'rovi; audit yoziladi', async () => {
+  await c('MCP server: initialize, tools/list (13 asbob), hisob o\'qish lokal; yuborish faqat ✅ tasdiq so\'rovi; ish holati/to\'xtatish/loyihalar/dvigatel; audit yoziladi', async () => {
     const { spawn } = require('child_process');
     await S.owner('/panel');
     const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
@@ -1989,7 +1994,8 @@ async function routeScenario() {
       p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
       rpc(2, 'tools/list', {});
       const names = (await res(2)).result.tools.map((t) => t.name);
-      for (const n of ['hisob_yangi_xabarlar', 'hisob_suhbatlar', 'hisob_chatni_oqi', 'hisob_xabar_yubor', 'jamoaga_vazifa', 'jamoa_holati', 'xotira_qidir', 'egasiga_xabar', 'tizim_holati']) assert(names.includes(n), n);
+      for (const n of ['hisob_yangi_xabarlar', 'hisob_suhbatlar', 'hisob_chatni_oqi', 'hisob_xabar_yubor', 'jamoaga_vazifa', 'ish_holati', 'ishni_toxtat', 'jamoa_holati', 'loyihalar', 'dvigatel_holati', 'xotira_qidir', 'egasiga_xabar', 'tizim_holati']) assert(names.includes(n), n);
+      assert.strictEqual(names.length, 13);
       rpc(3, 'tools/call', { name: 'hisob_yangi_xabarlar', arguments: { soat: 2 } });
       assert((await res(3)).result.content[0].text.includes(SECRET_TEXT), 'lokal inbox');
       sidecarReqs.length = 0;
@@ -2004,6 +2010,18 @@ async function routeScenario() {
       assert((await res(5)).error, 'noma\'lum asbob xato qaytarishi kerak');
       rpc(6, 'tools/call', { name: 'jamoa_holati', arguments: {} });
       assert(/bo'sh|Ishlayapti/.test((await res(6)).result.content[0].text));
+      rpc(7, 'tools/call', { name: 'ish_holati', arguments: {} });
+      const r7 = (await res(7)).result;
+      assert(!r7.isError && /^#\d+ — |Hali ish yo'q/.test(r7.content[0].text), JSON.stringify(r7));
+      rpc(8, 'tools/call', { name: 'loyihalar', arguments: {} });
+      const r8 = (await res(8)).result;
+      assert(!r8.isError, JSON.stringify(r8));
+      rpc(9, 'tools/call', { name: 'dvigatel_holati', arguments: {} });
+      const r9 = (await res(9)).result;
+      assert(!r9.isError && /Dvigatel: /.test(r9.content[0].text) && /OpenBot: (o'rnatilmagan|o'rnatilgan, lekin ulanmagan)/.test(r9.content[0].text), JSON.stringify(r9));
+      rpc(10, 'tools/call', { name: 'ishni_toxtat', arguments: { id: 99999 } }); // panel /api/cancel { id } -> jobs.cancelJob
+      const r10 = (await res(10)).result;
+      assert(!r10.isError && r10.content[0].text.includes('#99999 ish ishlamayapti'), JSON.stringify(r10));
       const audit = fs.readFileSync(path.join(S.dirs.data, 'mcp-audit.jsonl'), 'utf8');
       assert(audit.includes('hisob_xabar_yubor') && !audit.includes(PANEL_TOKEN) && !audit.includes(SECRET), 'audit bor, sirlar yo\'q');
     } finally { p.kill(); }
@@ -2013,7 +2031,7 @@ async function routeScenario() {
     await S.owner('/panel');
     const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
     const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
+    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json', 'x-desktop-confirm': DESKTOP_CONFIRM_TOKEN };
     const state = async () => JSON.parse((await req(base + '/api/state', { headers: { authorization: 'Bearer ' + PANEL_TOKEN } })).body.toString());
     assert.strictEqual((await state()).mode, 'safe', 'boshlanishda xavfsiz');
     // noma'lum kalit va boolean bo'lmagan qiymat e'tiborsiz qoladi
@@ -2052,9 +2070,16 @@ async function routeScenario() {
     await S.owner('/panel');
     const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
     const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
+    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json', 'x-desktop-confirm': DESKTOP_CONFIRM_TOKEN };
+    const NO_CONFIRM = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
     sidecarReqs.length = 0;
-    let r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: false }) });
+    let r = await req(base + '/api/account', { method: 'POST', headers: NO_CONFIRM, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 400, 'x-desktop-confirm sarlavhasiz desktop send rad etiladi');
+    assert(!sidecarReqs.some((x) => x.url === '/send'), "sarlavhasiz so'rov sidecar /send ga kirmaydi");
+    r = await req(base + '/api/account', { method: 'POST', headers: { ...H, 'x-desktop-confirm': 'soxta-token' }, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 400, 'soxta desktop token rad etiladi');
+    assert(!sidecarReqs.some((x) => x.url === '/send'));
+    r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: false }) });
     assert.strictEqual(r.status, 400, r.body.toString());
     assert(!sidecarReqs.some((x) => x.url === '/send'), 'tasdiqsiz desktop xabari yuborilmasligi kerak');
     r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: true }) });
@@ -2066,16 +2091,58 @@ async function routeScenario() {
     assert.strictEqual(body.text, 'desktop salom');
   });
 
+  await c('desktop Telegram Live: allowlist + explicit ✅ tasdig\'i sidecar /live ga ulanadi', async () => {
+    await S.owner('/panel');
+    const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
+    const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json', 'x-desktop-confirm': DESKTOP_CONFIRM_TOKEN };
+    const NO_CONFIRM = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
+    sidecarReqs.length = 0;
+    let r = await req(base + '/api/live', { method: 'POST', headers: NO_CONFIRM, body: JSON.stringify({ action: 'reaction', peer: 'Dilnoza', msgId: 9, reaction: '👍', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 400, 'Live uchun x-desktop-confirm sarlavhasiz rad etiladi');
+    assert(!sidecarReqs.some((x) => x.url === '/live'), "sarlavhasiz Live so'rovi sidecar ga kirmaydi");
+    r = await req(base + '/api/live', { method: 'POST', headers: { ...H, 'x-desktop-confirm': 'soxta-token' }, body: JSON.stringify({ action: 'reaction', peer: 'Dilnoza', msgId: 9, reaction: '👍', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 400, 'Live soxta desktop token rad etiladi');
+    assert(!sidecarReqs.some((x) => x.url === '/live'));
+    r = await req(base + '/api/live', { method: 'POST', headers: H, body: JSON.stringify({ action: 'reaction', peer: 'Dilnoza', msgId: 9, reaction: '👍', source: 'desktop', confirm: false }) });
+    assert.strictEqual(r.status, 400, r.body.toString());
+    assert(!sidecarReqs.some((x) => x.url === '/live'), 'tasdig\'siz Live amali bajarilmasligi kerak');
+    r = await req(base + '/api/live-request', { method: 'POST', headers: H, body: JSON.stringify({ action: 'reaction', peer: 'Dilnoza', msgId: 9, source: 'mcp' }) });
+    assert.strictEqual(r.status, 400, r.body.toString());
+    assert.strictEqual(JSON.parse(r.body.toString()).reason, 'admin_unavailable', "admin bo'lmasa advanced amal fail-closed");
+    assert(!sidecarReqs.some((x) => x.url === '/live'), "admin so'rovi sidecar ga bevosita ketmasligi kerak");
+    r = await req(base + '/api/live', { method: 'POST', headers: H, body: JSON.stringify({ action: 'eval', peer: 'Dilnoza', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 400, 'allowlistdan tashqari amal rad etiladi');
+    r = await req(base + '/api/live', { method: 'POST', headers: H, body: JSON.stringify({ action: 'reaction', peer: 'Dilnoza', msgId: 9, reaction: '👍', source: 'mcp', confirm: true }) });
+    assert.strictEqual(r.status, 400, 'MCP manbai desktop tasdig\'ini almashtira olmaydi');
+    r = await req(base + '/api/live', { method: 'POST', headers: H, body: JSON.stringify({ action: 'reaction', peer: 'Dilnoza', msgId: 9, reaction: '👍', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 200, r.body.toString());
+    const live = sidecarReqs.find((x) => x.url === '/live');
+    assert(live, 'sidecar /live so\'rovi bo\'lishi kerak');
+    const body = JSON.parse(live.body);
+    assert.strictEqual(body.action, 'reaction');
+    assert.strictEqual(body.peer, 555);
+    assert.strictEqual(body.msgId, 9);
+    assert.strictEqual(body.source, undefined);
+    assert.strictEqual(body.confirm, undefined);
+    sidecarReqs.length = 0;
+    r = await req(base + '/api/live', { method: 'POST', headers: H, body: JSON.stringify({ action: 'stories', peer: 'me', source: 'desktop', confirm: false }) });
+    assert.strictEqual(r.status, 200, r.body.toString());
+    const stories = sidecarReqs.find((x) => x.url === '/live');
+    assert(stories && JSON.parse(stories.body).peer === 'me', 'Mening istoriyalarim peer me sifatida sidecar ga o\'tishi kerak');
+  });
+
   await c('desktop account chat: yangi @username/ID chatni o\'qish va agent chat tarixi', async () => {
     await S.owner('/panel');
     const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
     const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
+    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json', 'x-desktop-confirm': DESKTOP_CONFIRM_TOKEN };
     sidecarReqs.length = 0;
-    let r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'read', peer: '@yangi_user', limit: 60 }) });
+    let r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'read', peer: '@yangi_user', limit: 60, query: 'loyiha' }) });
     assert.strictEqual(r.status, 200, r.body.toString());
     const read = sidecarReqs.find((x) => x.url === '/read');
     assert(read && JSON.parse(read.body).peer === '@yangi_user', 'yangi username sidecar ga to\'g\'ri o\'tishi kerak');
+    assert.strictEqual(JSON.parse(read.body).query, 'loyiha', 'chat qidiruvi sidecar ga uzatilishi kerak');
     r = await req(base + '/api/chat-message', { method: 'POST', headers: H, body: JSON.stringify({ message: 'Agent chat uchun yangi savol', target: 'kibriddin', history: [{ role: 'user', text: 'Oldingi savol' }, { role: 'model', text: 'Oldingi javob' }] }) });
     assert.strictEqual(r.status, 200, r.body.toString());
     const chat = JSON.parse(r.body.toString());

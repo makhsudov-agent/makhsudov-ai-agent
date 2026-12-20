@@ -3,6 +3,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+// Kompyuterda haqiqiy OpenBot ochiq bo'lsa ham avto rejim sinovlari unga o'tmasin
+process.env.OPENBOT_AUTOMATION_DIR = path.join(os.tmpdir(), `mk-test-openbot-yoq-${process.pid}`);
 const { Jobs } = require('../lib/jobs');
 const E = require('../lib/engines');
 

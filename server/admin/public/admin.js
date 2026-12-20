@@ -25,6 +25,21 @@
     const live = (o.feed || []).filter((j) => j.status === 'running').length;
     $('feedNote').textContent = live ? `${live} ta ish hozir bajarilmoqda` : 'hozir bo\'sh';
   }
+  function live(o) {
+    const status = { pending: 'Kutyapman', approved: 'Tasdiqlandi', consuming: 'Bajarilyapti', denied: 'Rad etildi', done: 'Bajarildi', error: 'Xato', cancelled: 'Bekor qilindi', expired: 'Muddati o\'tdi' };
+    const rows = (o.liveRequests || []).map((r) => {
+      let who = r.instanceId ? r.instanceId.slice(0, 8) : '—';
+      for (const c of o.customers || []) for (const x of c.instances || []) {
+        if (x.idFull === r.instanceId) who = `${c.name} · ${x.owner || x.product || x.id}`;
+      }
+      const pending = r.status === 'pending';
+      const actions = pending ? `<button class="ghost" data-live-id="${esc(r.id)}" data-decision="approved">Tasdiq</button> <button class="ghost" data-live-id="${esc(r.id)}" data-decision="denied">Rad</button>` : '';
+      return `<tr><td>${ago(r.createdAt)}</td><td><b>${esc(who)}</b><div class="sub">${esc(r.instanceId || '')}</div></td><td>${esc(r.action || '—')}</td><td>${esc(r.target || '—')}</td><td><span class="pill ${['pending', 'consuming'].includes(r.status) ? 'run' : ['done', 'approved'].includes(r.status) ? 'ok' : ['denied', 'error', 'cancelled', 'expired'].includes(r.status) ? 'bad' : 'mute'}">${esc(status[r.status] || r.status)}</span></td><td>${actions}</td></tr>`;
+    });
+    $('liveRequests').innerHTML = rows.join('') || '<tr><td colspan="6" class="sub">Hali Telegram Live so\'rovlari yo\'q. Xabar/media matni admin\'ga yuborilmaydi.</td></tr>';
+    const pending = (o.liveRequests || []).filter((r) => r.status === 'pending').length;
+    $('liveNote').textContent = pending ? `${pending} ta so'rov Tasdiqini kutmoqda` : 'Kutilayotgan so\'rov yo\'q';
+  }
   const post = (u, b) => fetch(BASE + u, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin': '1' }, body: JSON.stringify(b) }).then((r) => r.json());
 
   function chart(series) {
@@ -49,6 +64,7 @@
   function render(o) {
     if (o.brand) { $('brand').textContent = `${o.brand} · Admin`; document.title = `${o.brand} · Admin`; }
     feed(o);
+    live(o);
     $('noticeCur').textContent = o.notice && o.notice.text ? `Hozirgi xabar (${new Date(o.notice.at).toLocaleString()}): ${o.notice.text}` : 'Hozir xabar yo\'q.';
     $('updated').textContent = `Yangilangan: ${new Date(o.now).toLocaleTimeString()} · har 30 soniyada`;
     $('kCust').textContent = o.totals.customers;
@@ -85,6 +101,14 @@
     $('keyBox').hidden = false;
     $('keyBox').textContent = `${r.license.name}: LICENSE_KEY=${r.license.key}  — mijozning bot/.env fayliga yozing: shunda u shu nom bilan ko'rinadi va kerak bo'lsa to'xtatasiz.`;
     $('licName').value = '';
+    load();
+  });
+  $('liveRequests').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-live-id]');
+    if (!b) return;
+    if (!confirm(`Bu Live amalini ${b.dataset.decision === 'approved' ? 'tasdiqlay' : 'rad et'}sizmi?`)) return;
+    const r = await post('/api/live-requests/decision', { id: b.dataset.liveId, decision: b.dataset.decision });
+    if (!r.ok) return alert(r.error || 'So\'rov saqlanmadi');
     load();
   });
   $('rows').addEventListener('click', async (e) => {

@@ -247,7 +247,7 @@
     $('sMode').textContent = s.mode === 'full' ? 'To\'liq' : 'Xavfsiz';
     $('sMode').classList.toggle('full', s.mode === 'full');
     if (s.engine && document.activeElement !== $('sEngine')) {
-      const v = ['claude', 'antigravity', 'gateway', 'zaxira'].includes(s.engine) ? (s.engine === 'zaxira' ? 'gateway' : s.engine) : 'auto';
+      const v = ['claude', 'openbot', 'antigravity', 'gateway', 'zaxira'].includes(s.engine) ? (s.engine === 'zaxira' ? 'gateway' : s.engine) : 'auto';
       $('sEngine').value = v;
     }
     renderNow(s); renderChart(s); renderHistory(s); renderThread(); renderComputers();

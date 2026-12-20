@@ -1,0 +1,12 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const studio = fs.readFileSync(path.join(__dirname, 'renderer', 'media-studio.js'), 'utf8');
+const chat = fs.readFileSync(path.join(__dirname, 'renderer', 'account-chat.js'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, 'renderer', 'index.html'), 'utf8');
+assert(!studio.includes('fetch('), 'Media Studio renderer orqali network qilmasligi kerak');
+assert(studio.includes('accountStageData') && studio.includes('accountRead'), 'preview/save desktop API orqali');
+assert(chat.includes('openMediaStudio') && chat.includes('btnAccountMediaStudio'), 'Telegram Live toolbar Media Studio ga ulangan');
+assert(html.includes('mediaStudioModal') && html.includes('media-studio.js'), 'Media Studio modal va script mavjud');
+console.log('media-studio: OK');

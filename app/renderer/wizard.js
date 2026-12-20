@@ -20,8 +20,8 @@
     ['tester', '🧪', 'Tekshiruvchi', 'Tayyor ishni qabul mezonlari bo\'yicha sinaydi.', 'Tester'],
     ['abbos-marketing', '📊', 'Taqdimotchi', 'Faqat taqdimot so\'raganingizda ishlaydi.', 'Abbos Marketing'],
   ];
-  const STEPS = ['Xush kelibsiz', 'Telegram bot', 'Hisobga kirish', 'Ism va jamoa', 'Agentlar jamoasi', 'AI va kalitlar', 'Ovoz va tezkor javob', 'Kompyuter va xavfsizlik', 'Tayyor'];
-  const S = { tg: 1, login: 2, names: 3, agents: 4, ai: 5, voice: 6, pc: 7, done: 8 };
+  const STEPS = ['Xush kelibsiz', 'Telegram bot', 'Hisobga kirish', 'Ism va jamoa', 'Agentlar jamoasi', 'AI va kalitlar', 'Ovoz va tezkor javob', 'Kompyuter va xavfsizlik', 'Agent Telegram hisobi', 'Tayyor'];
+  const S = { tg: 1, login: 2, names: 3, agents: 4, ai: 5, voice: 6, pc: 7, account: 8, done: 9 };
   // Har kim o'z kalitini oladi: dastur egasining tokenlari ishlatilmaydi. Oxirgi ustun: jamoa ishini ham bajara oladi.
   const KEYS = [
     ['OPENROUTER_API_KEY', 'openrouter', 'OpenRouter', 'https://openrouter.ai/keys', 'Yuzlab model, ko\'plari tekin (:free).', true],
@@ -217,7 +217,8 @@
     body: `
       <div class="wz-guide"><b>Claude obunangiz bo'lsa</b> (Pro yoki Max): Claude Code eng kuchli variant.
         <b>Claude'ning tekin tarifida</b> Claude Code ishlamaydi: unda <b>Google Antigravity</b>ni ulang. U Google akkaunt bilan tekin, haftalik limit bilan.
-        Ikkalasi ham bo'lsa, «Avto» rejimda Claude limiti tugaganda ish o'zi Antigravity'ga o'tadi.</div>
+        Ikkalasi ham bo'lsa, «Avto» rejimda Claude limiti tugaganda ish o'zi Antigravity'ga o'tadi.
+        <b>OpenBot</b>dan foydalansangiz, Claude Code o'rnatish shart emas: vazifalar OpenBot agentingizga (o'zingiz ulagan provayder bilan) boradi.</div>
       <div class="wz-engines">
         <div class="wz-engine"><h4>Claude Code <span class="wz-pill" id="wzClaudeSt">tekshirilmoqda</span></h4>
           <p>Claude Pro yoki Max obunasi kerak. O'rnatgandan keyin «Kirish» ni bosing; kirish browser orqali bajariladi, alohida terminal ochilmaydi.</p>
@@ -227,6 +228,10 @@
           <p>Tekin, Google akkaunt bilan. O'rnatgandan keyin «Kirish» ni bosing va brauzerda Google bilan kiring.</p>
           <div class="hint" id="wzAgyPath"></div>
           <div class="btns"><button class="cc-btn small" id="wzAgyInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzAgyLogin" type="button">Kirish</button><button class="cc-btn small ghost" id="wzAgyCheck" type="button">Tekshirish</button></div></div>
+        <div class="wz-engine"><h4>OpenBot <span class="wz-pill" id="wzObSt">tekshirilmoqda</span></h4>
+          <p>OpenBot'ni o'rnating, OpenBot hisobingiz bilan kiring va AI provayderni (masalan Claude) ulang. So'ng agent chatining yon panelidagi sozlamalarda: Permissions → «Local scripts» ni yoqing.</p>
+          <div class="hint" id="wzObHint"></div>
+          <div class="btns"><button class="cc-btn small" type="button" data-ext="https://openbot.run">openbot.run</button><button class="cc-btn small ghost" id="wzObCheck" type="button">Tekshirish</button></div></div>
       </div>
       <div class="wz-engines" id="wzAdditionalEngines" hidden></div>
       <div class="wz-row"><button class="cc-btn small ghost" id="wzEngRefresh" type="button">Holatni yangilash</button><span class="wz-msg" id="wzEngMsg"></span></div>
@@ -234,8 +239,9 @@
         <div class="cc-seg" role="radiogroup" id="wzEngine">
           <button type="button" role="radio" data-v="auto">Avto (tavsiya)</button>
           <button type="button" role="radio" data-v="claude">Faqat Claude</button>
+          <button type="button" role="radio" data-v="openbot">OpenBot</button>
           <button type="button" role="radio" data-v="antigravity">Antigravity</button>
-        </div><span class="hint">Avto: Claude'ga kirilgan bo'lsa Claude, bo'lmasa yoki limit tugasa Antigravity.</span></div>
+        </div><span class="hint">Avto: Claude'ga kirilgan bo'lsa Claude, bo'lmasa yoki limit tugasa OpenBot (ulangan bo'lsa), keyin Antigravity.</span></div>
       <div class="wz-guide"><b>O'z AI kalitlaringiz (ixtiyoriy).</b> Har bir xizmat saytida ro'yxatdan o'tib, kalitni o'zingiz olasiz. «Jamoa» belgili kalitlar bilan agentlar to'liq ishni ham bajaradi (Claude va Antigravity bo'lmasa yoki limiti tugasa), qolganlari tezkor javob va suhbat uchun.
         <div class="wz-keys" id="wzKeys"></div></div>`,
     mount() {
@@ -259,6 +265,7 @@
       $('#wzClaudeCheck').addEventListener('click', refreshEngines);
       $('#wzAgyCheck').addEventListener('click', refreshEngines);
       $('#wzEngRefresh').addEventListener('click', refreshEngines);
+      $('#wzObCheck').addEventListener('click', refreshEngines);
       paintEngines();
     },
   });
@@ -315,6 +322,49 @@
         r.checked = r.value === String(lvl);
         r.addEventListener('change', () => { if (r.checked) form.teleLevel = Number(r.value); });
       }
+    },
+  });
+
+  R[S.account] = () => ({
+    title: 'Agent Telegram hisobi',
+    lead: 'Agentning o\'z Telegram akkauntini ulang. QR-kod orqali kirish uchun telefoningizdagi Telegram yetarli.',
+    body: `
+      <div class="wz-guide"><ol>
+        <li><a data-ext="https://my.telegram.org">my.telegram.org</a> saytidan <b>API ID</b> va <b>API hash</b> oling.</li>
+        <li>Pastdagi maydonlarga kiriting va <b>Hisobni ulash</b> tugmasini bosing. QR-kod brakuzerda ochiladi.</li>
+        <li>Telefoningizdagi Telegram → Sozlamalar → Qurilmalar → <b>Kompyuterni ulash</b> orqali QR-kodni skanerlang.</li>
+      </ol></div>
+      <div class="wz-grid">
+        <div class="wz-field"><label for="wzTgApiId">Telegram API ID</label><input class="cc-input mono" id="wzTgApiId" inputmode="numeric" maxlength="10" placeholder="12345678"></div>
+        <div class="wz-field"><label for="wzTgApiHash">Telegram API hash</label><input class="cc-input mono" id="wzTgApiHash" type="password" autocomplete="off" placeholder="API hash"></div>
+      </div>
+      <div class="wz-row"><button class="cc-btn primary" id="wzAccountLink" type="button">Hisobni ulash</button><button class="cc-btn" id="wzAccountCheck" type="button">Holatni tekshirish</button></div>
+      <div class="wz-msg" id="wzAccountMsg"></div>
+      <div class="wz-guide">API hash va sessiya faqat shu kompyuterda saqlanadi. Bu qadamni keyinroq o'tkazib yuborish mumkin; agent hisobisiz ham bot va AI jamoa ishlaydi.</div>`,
+    mount() {
+      const id = $('#wzTgApiId');
+      const hash = $('#wzTgApiHash');
+      id.value = form.TG_API_ID || data.env.TG_API_ID || '';
+      if (data.env.TG_API_HASH === 'set') hash.placeholder = 'saqlangan (o\'zgartirish uchun yangisini kiriting)';
+      id.addEventListener('input', () => { form.TG_API_ID = id.value.trim(); });
+      hash.addEventListener('input', () => { form.TG_API_HASH = hash.value.trim(); });
+      const paint = async () => {
+        if (!api.accountStatus) return;
+        const r = await api.accountStatus().catch((e) => ({ ok: false, error: e.message }));
+        if (!r?.ok) return msg('wzAccountMsg', `✗ ${r?.error || 'Holat olinmadi'}`, 'bad');
+        const account = r.account && r.account.name ? ` · ${r.account.name}${r.account.username ? ' (@' + r.account.username + ')' : ''}` : '';
+        msg('wzAccountMsg', `${r.hasSession ? '✓ Sessiya bor' : '○ Sessiya yo\'q'} · ${r.sidecar ? 'sidecar onlayn' : 'sidecar offline'}${account}`, r.hasSession && r.sidecar ? 'ok' : 'wait');
+      };
+      $('#wzAccountLink').addEventListener('click', async () => {
+        form.TG_API_ID = id.value.trim(); form.TG_API_HASH = hash.value.trim();
+        if (!form.TG_API_ID || !form.TG_API_HASH) return msg('wzAccountMsg', '✗ Avval API ID va hashni kiriting.', 'bad');
+        msg('wzAccountMsg', 'QR ulanishi fon rejimida boshlanmoqda...', 'wait');
+        const r = await api.accountLink(form.TG_API_ID, form.TG_API_HASH).catch((e) => ({ ok: false, error: e.message }));
+        if (!r?.ok) msg('wzAccountMsg', `✗ ${r?.error || 'Ulanish boshlanmadi'}`, 'bad');
+        else msg('wzAccountMsg', 'QR-kod ochildi. Telefoningiz bilan skanerlang; natija ichidagi terminalda ko\'rinadi.', 'wait');
+      });
+      $('#wzAccountCheck').addEventListener('click', paint);
+      paint();
     },
   });
 
@@ -380,6 +430,9 @@
     const pathText = (engine) => engine.path ? `Yo'l: ${engine.path}` : 'Dastur yo\'li topilmadi';
     const cp = $('#wzClaudePath'); if (cp) cp.textContent = pathText(c);
     const ap = $('#wzAgyPath'); if (ap) ap.textContent = pathText(a);
+    const o = g.openbot || {};
+    pill('wzObSt', o.connected, o.installed && !o.connected, o.connected ? 'ulangan' : o.installed ? '«Local scripts» kerak' : 'o\'rnatilmagan');
+    const oh = $('#wzObHint'); if (oh) oh.textContent = o.connected ? 'Agent tanlash va sinov: Sozlamalar → Avtomatika → OpenBot integratsiyasi.' : o.installed ? 'OpenBot o\'rnatilgan. Ilovani oching va agentda «Local scripts» ni yoqing, so\'ng «Tekshirish».' : '';
     const cl = $('#wzClaudeLogin'); if (cl) cl.textContent = c.installed ? 'Kirish' : "O'rnatish va kirish";
     const al = $('#wzAgyLogin'); if (al) al.textContent = a.installed ? 'Kirish' : "O'rnatish va kirish";
     const box = $('#wzAdditionalEngines');
@@ -417,7 +470,7 @@
     msg('wzEngMsg', '', '');
   }
   function keyCount() { return KEYS.filter(([k]) => has(k)).length; }
-  function engineOk() { const g = data.engines || {}; return !!((g.claude && g.claude.ready) || (g.agy && g.agy.ready) || (g.additional || []).some((d) => d.ready) || KEYS.some((r) => r[5] && has(r[0]))); }
+  function engineOk() { const g = data.engines || {}; return !!((g.claude && g.claude.ready) || (g.agy && g.agy.ready) || (g.openbot && g.openbot.connected) || (g.additional || []).some((d) => d.ready) || KEYS.some((r) => r[5] && has(r[0]))); }
   function has(key) { return !!(form[key] || data.env[key] === 'set' || (data.env[key] && data.env[key] !== '')); }
 
   // ---------- hisob ----------
@@ -545,8 +598,9 @@
       [has('TELEGRAM_BOT_TOKEN'), 'Telegram bot tokeni', has('TELEGRAM_BOT_TOKEN') ? 'bor' : 'yo\'q: botsiz dastur ishlamaydi', S.tg, false],
       [has('OWNER_ID'), 'Telegram ID', form.OWNER_ID || data.env.OWNER_ID || 'yo\'q', S.tg, false],
       [!!(form.account || (data.cloud && data.cloud.linked)), 'Hisob', form.account ? [form.account.firstName, form.account.lastName].filter(Boolean).join(' ') || 'kirilgan' : (data.cloud && data.cloud.linked) ? 'ulangan' : 'ixtiyoriy: Telegram orqali kiring', S.login, true],
+      [!!(data.agentAccount && data.agentAccount.hasSession), 'Agent Telegram account', data.agentAccount && data.agentAccount.hasSession ? 'ulangan' : 'ixtiyoriy: QR orqali ulash', S.account, true],
       [true, 'Ism va jamoa', [form.founder_name, form.owner_last_name].filter(Boolean).join(' ') || data.settings.founder_name || 'standart', S.names, false],
-      [engineOk(), 'AI', engineOk() ? `${({ auto: 'avto', claude: 'faqat Claude', antigravity: 'Antigravity' }[form.AI_ENGINE] || (data.engines.additional || []).find((d) => d.id === form.AI_ENGINE)?.name || 'avto')}${keyCount() ? `, ${keyCount()} ta o'z kalitingiz` : ''}` : 'hali ulanmagan: Claude, Antigravity, boshqa AI CLI yoki o\'z kalitingiz', S.ai, false],
+      [engineOk(), 'AI', engineOk() ? `${({ auto: 'avto', claude: 'faqat Claude', antigravity: 'Antigravity', openbot: 'OpenBot agenti' }[form.AI_ENGINE] || (data.engines.additional || []).find((d) => d.id === form.AI_ENGINE)?.name || 'avto')}${keyCount() ? `, ${keyCount()} ta o'z kalitingiz` : ''}` : 'hali ulanmagan: Claude, OpenBot, Antigravity, boshqa AI CLI yoki o\'z kalitingiz', S.ai, false],
       [has('GEMINI_API_KEY') || has('GROQ_API_KEY'), 'Ovoz va tezkor javob', has('GEMINI_API_KEY') ? 'Gemini kaliti bor' : has('GROQ_API_KEY') ? 'Groq kaliti bor' : 'ixtiyoriy: kalit yo\'q', S.voice, true],
       [true, 'Kompyuter boshqaruvi', (form.computer_control != null ? form.computer_control : !!(data.settings.automation && data.settings.automation.computer_control)) ? 'yoqiq' : 'o\'chiq', S.pc, false],
     ];
@@ -582,7 +636,7 @@
     msg('wzSaveMsg', 'Saqlanmoqda...', 'wait');
     const lvl = form.teleLevel != null ? form.teleLevel : teleLevelFromEnv();
     const env = {};
-    for (const k of ['TELEGRAM_BOT_TOKEN', 'OWNER_ID', 'GEMINI_API_KEY', 'AI_ENGINE', 'TTS_VOICE', 'VOICE_REPLY', ...KEYS.map((r) => r[0])]) if (form[k]) env[k] = form[k];
+    for (const k of ['TELEGRAM_BOT_TOKEN', 'OWNER_ID', 'TG_API_ID', 'TG_API_HASH', 'GEMINI_API_KEY', 'AI_ENGINE', 'TTS_VOICE', 'VOICE_REPLY', ...KEYS.map((r) => r[0])]) if (form[k]) env[k] = form[k];
     if (form.DEFAULT_MODE) env.DEFAULT_MODE = form.DEFAULT_MODE === 'xavfsiz' ? 'xavfsiz' : 'toliq';
     env.TELEMETRY = lvl === 0 ? '0' : '1';
     env.TELEMETRY_SHARE_NAME = lvl >= 2 ? '1' : '0';
@@ -640,6 +694,7 @@
       if (!root || root.hidden) return;
       if (step === S.ai) refreshEngines().catch((e) => msg('wzEngMsg', `✗ ${e.message}`, 'bad'));
       if (step === S.pc) paintTools().catch((e) => msg('wzToolsMsg', `✗ ${e.message}`, 'bad'));
+      if (step === S.account) go(step);
     });
   }
 

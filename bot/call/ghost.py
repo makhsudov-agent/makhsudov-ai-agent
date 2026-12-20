@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from live_actions import LiveActionError, _protected_message
+
 DEFAULTS = {
     "enabled": True,        # butun kuzatuv
     "media": True,          # media fayllarni yuklab, botga yuborish
@@ -46,6 +48,7 @@ DEFAULTS = {
 }
 
 SERVICE_ID = 777000  # Telegram xizmat akkaunti (kirish kodlari): kodlar yashiriladi
+MAX_CHAT_MEDIA_BYTES = 20 * 1024 * 1024
 
 
 def _bool(v, default):
@@ -205,8 +208,11 @@ class Ghost:
 
     @staticmethod
     def _ttl(m):
-        t = getattr(m.media, "ttl_seconds", None) if m.media else None
-        return int(t) if t else 0
+        periods = [getattr(m, "ttl_period", None)]
+        if getattr(m, "media", None):
+            periods.append(getattr(m.media, "ttl_seconds", None))
+        values = [int(x) for x in periods if x]
+        return max(values) if values else 0
 
     @staticmethod
     def _mask_codes(text):
@@ -360,19 +366,135 @@ class Ghost:
                         "last": last_text, "date": last_date})
         return out
 
-    async def read_chat(self, peer, limit=20):
-        """Chatdagi so'nggi xabarlar (o'qilgan deb BELGILAMAYDI)."""
+    @staticmethod
+    def _media_mime(m):
+        file = getattr(m, "file", None)
+        mime = str(getattr(file, "mime_type", "") or "").split(";")[0].strip().lower()
+        if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", mime):
+            if getattr(m, "photo", None):
+                mime = "image/jpeg"
+            elif getattr(m, "voice", None):
+                mime = "audio/ogg"
+            elif getattr(m, "video_note", None) or getattr(m, "video", None):
+                mime = "video/mp4"
+            elif getattr(m, "audio", None):
+                mime = "audio/mpeg"
+            else:
+                mime = "application/octet-stream"
+        # Active content is never returned as a preview data URL.
+        if mime in {"text/html", "image/svg+xml", "application/xhtml+xml", "application/javascript"}:
+            mime = "application/octet-stream"
+        return mime
+
+    @staticmethod
+    def _media_name(m):
+        file = getattr(m, "file", None)
+        document = getattr(m, "document", None)
+        raw = getattr(file, "name", "") or getattr(document, "file_name", "") or ""
+        raw = re.split(r"[/\\]", str(raw))[-1]
+        raw = re.sub(r"[\x00-\x1f<>:\"/\\|?*]", "_", raw).strip(" .")[:120]
+        if not raw:
+            raw = f"telegram-{int(getattr(m, 'id', 0) or 0)}"
+        if "." not in raw:
+            extension = {
+                "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+                "audio/ogg": ".ogg", "audio/webm": ".webm", "audio/wav": ".wav",
+                "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "video/mp4": ".mp4",
+                "video/webm": ".webm", "video/quicktime": ".mov",
+            }.get(Ghost._media_mime(m), ".bin")
+            raw += extension
+        return raw
+
+    @staticmethod
+    def _reply_metadata(m):
+        reply = getattr(m, "reply_to", None)
+        reply_id = getattr(m, "reply_to_msg_id", None)
+        if reply_id is None and reply is not None:
+            reply_id = getattr(reply, "reply_to_msg_id", None) or getattr(reply, "id", None)
+        if not reply_id:
+            return {}
+        text = getattr(reply, "raw_text", "") if reply is not None else ""
+        return {
+            "reply_to": int(reply_id),
+            "reply_text": str(text or "")[:400],
+            "reply_protected": bool(_protected_message(reply)) if reply is not None else False,
+        }
+
+    async def read_chat(self, peer, limit=20, query=""):
+        """Chatdagi so'nggi xabarlar (o'qilgan deb BELGILAMAYDI).
+
+        Media faqat xavfsiz metadata bilan keladi; lokal archive path rendererga
+        berilmaydi. Query faqat shu lokal, chegaralangan chat history ichida izlaydi.
+        """
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
         ent = await self.client.get_entity(peer)
         out = []
-        async for m in self.client.iter_messages(ent, limit=max(1, min(int(limit), 60))):
+        q = str(query or "").strip()[:100].casefold()
+        result_limit = max(1, min(int(limit), 60))
+        scan_limit = 200 if q else result_limit
+        async for m in self.client.iter_messages(ent, limit=scan_limit):
             _sender, from_name, username = await self._who(m)
-            out.append({"msg_id": m.id, "out": bool(m.out), "from_id": int(m.sender_id or 0),
-                        "from_name": from_name, "username": username,
-                        "date": int(m.date.timestamp()) if m.date else 0, "text": (m.raw_text or "")[:1500],
-                        "kind": self._kind(m), "ttl": self._ttl(m)})
+            text = (m.raw_text or "")[:1500]
+            if q and q not in f"{text} {from_name} {username}".casefold():
+                continue
+            media = getattr(m, "media", None)
+            file = getattr(m, "file", None)
+            item = {"msg_id": m.id, "out": bool(m.out), "from_id": int(m.sender_id or 0),
+                    "from_name": from_name, "username": username,
+                    "date": int(m.date.timestamp()) if m.date else 0, "text": text,
+                    "kind": self._kind(m), "ttl": self._ttl(m),
+                    "ttl_period": int(getattr(m, "ttl_period", 0) or 0),
+                    "noforwards": bool(getattr(m, "noforwards", False)),
+                    "pinned": bool(getattr(m, "pinned", False)),
+                    "scheduled": bool(getattr(m, "from_scheduled", False)),
+                    "has_media": bool(media), "protected": bool(_protected_message(m))}
+            if media:
+                item.update({
+                    "media_kind": self._kind(m), "mime": self._media_mime(m),
+                    "file_name": self._media_name(m), "media_size": int(getattr(file, "size", 0) or 0),
+                })
+            item.update(self._reply_metadata(m))
+            out.append(item)
+            if len(out) >= result_limit:
+                break
         return out
+
+    async def download_media(self, peer, message_id):
+        """Faqat explicit, lokal so'rov bilan media bytes qaytaradi.
+
+        TTL/noforwards/story/view-once kabi protected medya preview/download
+        qilinmaydi. download_media(file=bytes) read receipt yubormaydi.
+        """
+        if isinstance(peer, str) and peer.lstrip("-").isdigit():
+            peer = int(peer)
+        if isinstance(message_id, bool):
+            raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message")
+        try:
+            message_id = int(message_id)
+        except (TypeError, ValueError, OverflowError):
+            raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message") from None
+        if message_id <= 0:
+            raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message")
+        ent = await self.client.get_entity(peer)
+        message = await self.client.get_messages(ent, ids=message_id)
+        if message is None:
+            raise LiveActionError("Xabar topilmadi", status=404, kind="message")
+        if _protected_message(message):
+            raise LiveActionError("Maxfiy/TTL/view-once mediasini ko'rish yoki yuklab olish taqiqlangan", status=403, kind="privacy")
+        if not getattr(message, "media", None):
+            raise LiveActionError("Bu xabarda media yo'q", status=404, kind="media")
+        file = getattr(message, "file", None)
+        declared = int(getattr(file, "size", 0) or 0)
+        if declared > MAX_CHAT_MEDIA_BYTES:
+            raise LiveActionError("Media 20 MB dan katta; yuklab bo'lmaydi", status=413, kind="file")
+        raw = await self.client.download_media(message, file=bytes)
+        data = bytes(raw or b"")
+        if not data:
+            raise LiveActionError("Media yuklanmadi", status=502, kind="media")
+        if len(data) > MAX_CHAT_MEDIA_BYTES:
+            raise LiveActionError("Media 20 MB dan katta; yuklab bo'lmaydi", status=413, kind="file")
+        return {"data": data, "name": self._media_name(message), "mime": self._media_mime(message)}
 
     # ---------- fon vazifalari ----------
     async def keep_offline(self):

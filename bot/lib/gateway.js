@@ -12,7 +12,8 @@
  */
 const { PROVIDERS } = require('./providers');
 const cliEngines = require('./engines');
-const CLI_ENGINE_IDS = ['claude', 'antigravity', ...cliEngines.listEngineIds()];
+// 'openbot': vazifa foydalanuvchining OpenBot agentiga topshiriladi (lib/openbot.js); zaxira shlyuz emas
+const CLI_ENGINE_IDS = ['claude', 'antigravity', 'openbot', ...cliEngines.listEngineIds()];
 
 const LIMIT_RE = /(hit your (usage )?limit|usage limit|limit reached|reached (your|the) (usage )?limit|rate[ _-]?limit|too many requests|\b429\b|overloaded|credit balance is too low|exceeded your (current )?quota|quota exceeded|out of (extra )?usage)/i;
 // zaxira backend o'zi ishlamayapti (ulanish, kalit, model yo'q): keyingi backendga o'tish uchun belgi

@@ -21,11 +21,58 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from sidecar import API_HASH, API_ID, SESSION  # noqa: E402
 
-QR_FILE = HERE / "debug" / "login-qr.html"
+DATA_DIR = Path(os.environ.get("BOT_DATA_DIR") or (HERE.parent / "data")).resolve()
+QR_FILE = (DATA_DIR / "call" / "debug" / "login-qr.html") if os.environ.get("BOT_DATA_DIR") else (HERE / "debug" / "login-qr.html")
+
+# Electron'ga faqat shu ommaviy marker yuboriladi. Parol, QR URL, sessiya
+# yoki API hash hech qachon marker sifatida chiqarilmaydi.
+BROKER_2FA_SIGNAL = "__MAKHSUDOV_TELEGRAM_2FA_REQUIRED__"
+
+
+def broker_login_enabled() -> bool:
+    return os.environ.get("LOGIN_BROKER") == "1"
+
+
+def read_broker_2fa_password():
+    """O'qilgan parolni stdout/log/faylga yozmasdan stdin'dan bir marta o'qiydi."""
+    if not broker_login_enabled():
+        return None
+    print(BROKER_2FA_SIGNAL, flush=True)
+    try:
+        line = sys.stdin.readline()
+    except (OSError, ValueError):
+        return None
+    if not line:
+        return None
+    password = line.rstrip("\r\n")
+    return password or None
+
+
+async def broker_password_login(client) -> bool:
+    """Electron paroli bilan 2FAni amalga oshiradi; parolni hech joyda saqlamaydi."""
+    from telethon.errors import PasswordHashInvalidError
+
+    for _ in range(3):
+        password = read_broker_2fa_password()
+        if password is None:
+            print("2FA paroli kutilmadi. Ulanish bekor qilindi.", flush=True)
+            return False
+        try:
+            await client.sign_in(password=password)
+            return True
+        except PasswordHashInvalidError:
+            print("2FA paroli noto'g'ri. Qayta urinib ko'ring.", flush=True)
+        except Exception:
+            # Telethon xatosini chiqarish parol yoki sessiya sirini oshkor qilishi mumkin.
+            print("2FA orqali kirish amalga oshmadi.", flush=True)
+            return False
+        finally:
+            del password
+    return False
 
 
 def show_qr(url: str):
-    """QR-kodni terminalga (ASCII) chiqaradi va brauzerda katta qilib ochadi."""
+    """QRni faqat lokal HTMLga yozadi; login url/stdout/log'ga chiqarmaydi."""
     try:
         import qrcode
         import qrcode.image.svg
@@ -35,10 +82,6 @@ def show_qr(url: str):
     qr = qrcode.QRCode(border=2)
     qr.add_data(url)
     qr.make(fit=True)
-    try:
-        qr.print_ascii(invert=True)
-    except Exception:
-        pass
     svg = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage).to_string(encoding="unicode")
     QR_FILE.parent.mkdir(parents=True, exist_ok=True)
     QR_FILE.write_text(
@@ -72,6 +115,11 @@ async def qr_login(client) -> bool:
         except asyncio.TimeoutError:
             print("Kod eskirdi, yangisi chiqarilmoqda...")
         except SessionPasswordNeededError:
+            if broker_login_enabled():
+                return await broker_password_login(client)
+            if os.environ.get("LOGIN_QR_ONLY") == "1" or os.environ.get("LOGIN_MODE") == "1":
+                print("2FA parolni fon setup'da so'rab bo'lmaydi. Terminal setup'ini boshqaring yoki 2FA'ni vaqtincha o'chiring.")
+                return False
             pw = getpass.getpass("Ikki bosqichli parol (2FA): ")
             await client.sign_in(password=pw)
             return True
@@ -94,12 +142,20 @@ async def main():
     print("Agent akkauntiga kirish usuli:")
     print("  1 - QR-kod (telefondagi Telegram bilan skanerlash, tavsiya)")
     print("  2 - Telefon raqami + Telegram kodi")
-    choice = (os.environ.get("LOGIN_MODE") or input("Tanlang [1/2] (Enter = 1): ").strip() or "1")
+    if os.environ.get("LOGIN_QR_ONLY") == "1":
+        choice = "1"  # fon/Electron režimi: hech qachon input() chaqirilmaydi
+    else:
+        choice = (os.environ.get("LOGIN_MODE") or input("Tanlang [1/2] (Enter = 1): ").strip() or "1")
     ok = False
+    noninteractive = os.environ.get("LOGIN_QR_ONLY") == "1" or os.environ.get("LOGIN_MODE") == "1"
     if choice == "1":
         ok = await qr_login(client)
-        if not ok:
+        if not ok and not noninteractive:
             print("QR orqali kirilmadi. Telefon raqami usuliga o'tamiz.")
+    if not ok and noninteractive:
+        print("QR orqali kirilmadi. Fon/setup režimida telefon kodi so'ralmaydi; terminal setup'ini boshqaring.")
+        await client.disconnect()
+        return 1
     if not ok:
         await client.start()  # telefon raqami, kod va (bo'lsa) 2FA parolni so'raydi
     try:

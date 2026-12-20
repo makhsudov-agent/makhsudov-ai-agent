@@ -30,7 +30,7 @@ Dastur birinchi ochilganda **Sozlash ustasi** o'zi chiqadi. Har bir qadamda qisq
 | 3. Hisobga kirish | Botingiz yuborgan **🔑 Kirish** tugmasini bosasiz. Eski foydalanuvchi bo'lsangiz, ismlar, agentlar va xotira o'zi qaytadi |
 | 4. Ism va jamoa | Ismingiz, familiyangiz, agentlar sizga qanday murojaat qilishi (Janob, Ustoz) va jamoa nomi |
 | 5. Agentlar jamoasi | 7 agentga o'zingiz xohlagan ism qo'yasiz. Agentlar shu ismlar bilan ishlaydi va hisobot beradi |
-| 6. AI va kalitlar | Claude yoki Google Antigravity'ni ulaysiz va **o'zingizning** AI kalitlaringizni qo'yasiz |
+| 6. AI va kalitlar | Claude, OpenBot yoki Google Antigravity'ni ulaysiz va **o'zingizning** AI kalitlaringizni qo'yasiz |
 | 7. Ovoz va tezkor javob | Gemini kaliti: ovozli xabarlar, ovozli javob va qo'ng'iroq uchun |
 | 8. Kompyuter va xavfsizlik | Ruxsat rejimi, kompyuterni boshqarish va kerakli vositalar (Git, Python, ffmpeg) |
 | 9. Tayyor | Nima tayyor, nima yetishmayotgani ko'rinadi. **Saqlash va ishga tushirish** |
@@ -63,11 +63,12 @@ Agentlar jamoasi (reja, dizayn, kod, sinov) quyidagilardan biri orqali ishlaydi.
 | Sizda nima bor | Nima qilasiz |
 |---|---|
 | **Claude Pro yoki Max** obunasi | Ustada Claude kartasida **O'rnatish**, keyin **Kirish**. Kirish browser orqali bajariladi; alohida terminal ochilmaydi |
+| **OpenBot** ([openbot.run](https://openbot.run)) | OpenBot hisobingiz bilan kiring, AI provayderni (masalan Claude) ulang va agent chatining yon panelidagi sozlamalarda **Permissions → «Local scripts»** ni yoqing. Ustadagi OpenBot kartasida **Tekshirish**. Claude Code o'rnatish shart emas. Batafsil: [OPENBOT.md](OPENBOT.md) |
 | **Claude tekin tarifi** yoki Claude yo'q | Claude'ning tekin tarifida Claude Code ishlamaydi. **Google Antigravity** kartasida **O'rnatish**, keyin **Kirish**: brauzerda Google akkauntingiz bilan kiring. Tekin, haftalik limit bilan |
-| Ikkalasi ham | Rejim **Avto** qolsin: Claude limiti tugasa yoki kirilmagan bo'lsa, ish o'zi Antigravity'ga o'tadi |
+| Bir nechtasi | Rejim **Avto** qolsin: Claude limiti tugasa yoki kirilmagan bo'lsa, ish o'zi OpenBot agentiga (ulangan bo'lsa), keyin Antigravity'ga o'tadi |
 | Hech biri | Pastdagi «Jamoa» belgili kalitlardan birini qo'ying (OpenRouter, Z.ai, DeepSeek yoki Kimi): jamoa shu orqali ishlaydi |
 
-Telegramda dvigatelni almashtirish: **⚙️ Sozlamalar → 🤖 AI dvigateli** (Avto, Claude, Antigravity va boshqalar, har biri tugma).
+Telegramda dvigatelni almashtirish: **⚙️ Sozlamalar → 🤖 AI dvigateli** (Avto, Claude, OpenBot, Antigravity va boshqalar, har biri tugma).
 
 ## 7. AI kalitlari: har kim o'zinikini qo'yadi
 
@@ -136,7 +137,7 @@ Yangi versiya chiqqanda yangi ZIP'ni yuklab, setup.exe'ni ustiga o'rnating. Sozl
 | «🔑 Kirish» xabari kelmadi | Avval botingizni oching va «Start» ni bosing, keyin ustada **Telegram orqali kirish** ni qayta bosing |
 | Mini App «Kompyuteringiz hozir oflayn» deydi | Kompyuterda dastur ochiq va internet bor bo'lishi kerak. Buyruqlar navbatda kutadi va dastur ishga tushganda bajariladi |
 | Jamoa ishlamaydi | Ustada AI qadamini oching: Claude «kirilgan», Antigravity «o'rnatilgan» yoki «Jamoa» belgili kalit qo'yilgan bo'lishi kerak |
-| «Claude limiti tugadi» | Avto rejimda ish o'zi Antigravity'ga yoki «Jamoa» kalitlariga o'tadi |
+| «Claude limiti tugadi» | Avto rejimda ish o'zi OpenBot agentiga (ulangan bo'lsa), Antigravity'ga yoki «Jamoa» kalitlariga o'tadi |
 | Video yasalmayapti | Ustada «Kompyuter va xavfsizlik» qadamida ffmpeg'ni o'rnating |
 
 ---

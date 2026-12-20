@@ -74,6 +74,26 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   setupStatus: () => ipcRenderer.invoke('setup:status'),
   setupRead: () => ipcRenderer.invoke('setup:read'),
   setupSave: (payload) => ipcRenderer.invoke('setup:save', payload),
+  accountStatus: () => ipcRenderer.invoke('account:status'),
+  accountLink: (apiId, apiHash) => ipcRenderer.invoke('account:link', { apiId, apiHash }),
+  account2faSubmit: (password) => ipcRenderer.invoke('account:2faSubmit', { password }),
+  account2faCancel: () => ipcRenderer.invoke('account:2faCancel'),
+  onAccount2faRequest: (cb) => {
+    const handler = (_, request) => cb(request);
+    ipcRenderer.on('account:2fa-request', handler);
+    return () => ipcRenderer.removeListener('account:2fa-request', handler);
+  },
+  onAccount2faClose: (cb) => {
+    const handler = (_, request) => cb(request);
+    ipcRenderer.on('account:2fa-close', handler);
+    return () => ipcRenderer.removeListener('account:2fa-close', handler);
+  },
+  accountAttach: () => ipcRenderer.invoke('account:attach'),
+  accountRelease: (file) => ipcRenderer.invoke('account:release', { file }),
+  accountStageData: (dataUrl) => ipcRenderer.invoke('account:stageData', { dataUrl }),
+  accountStageAudio: (dataUrl) => ipcRenderer.invoke('account:stageAudio', { dataUrl }),
+  accountSaveMedia: (dataUrl, name) => ipcRenderer.invoke('account:saveMedia', { dataUrl, name }),
+  accountRead: (file) => ipcRenderer.invoke('account:read', { file }),
   engineStatus: () => ipcRenderer.invoke('engine:status'),
   engineInstall: (kind) => ipcRenderer.invoke('engine:install', kind),
   engineLogin: (kind) => ipcRenderer.invoke('engine:login', kind),

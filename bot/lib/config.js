@@ -35,6 +35,16 @@ const num = (k, d) => {
 
 const PROJECTS_DIR = path.resolve(str('BOT_PROJECTS_DIR') || path.join(ROOT, 'projects'));
 const DATA_DIR = path.resolve(str('BOT_DATA_DIR') || path.join(BOT_DIR, 'data'));
+const DESKTOP_CONFIRM_FILE = path.resolve(str('DESKTOP_CONFIRM_FILE') || path.join(DATA_DIR, 'desktop-confirm.token'));
+
+function desktopConfirmToken() {
+  const direct = str('DESKTOP_CONFIRM_TOKEN');
+  if (direct) return direct;
+  try {
+    const value = fs.readFileSync(DESKTOP_CONFIRM_FILE, 'utf8').trim();
+    return /^[0-9a-f]{64}$/.test(value) ? value : '';
+  } catch { return ''; }
+}
 
 function parseJsonArray(v, objects = false) {
   if (!v) return [];
@@ -65,6 +75,10 @@ const cfg = {
   AGY_BIN: str('AGY_BIN'),
   AGY_PREFIX_ARGS: parseJsonArray(str('AGY_PREFIX_ARGS')),
   AGY_MODEL: str('AGY_MODEL'),
+  // OpenBot (openbot.run): vazifani foydalanuvchining OpenBot agentiga topshirish. Agent ID yoki ismi;
+  // bo'sh = «Local scripts» yoqilgan yagona agent (yoki Sozlamalarda tanlangani). Papka bo'sh = OpenBot profili/automation
+  OPENBOT_AGENT: str('OPENBOT_AGENT'),
+  OPENBOT_AUTOMATION_DIR: str('OPENBOT_AUTOMATION_DIR'),
   MODEL: str('CLAUDE_MODEL'),
   // "to'liq" rejimda ishlatiladigan permission-mode (eski PERMISSION_MODE ham shu)
   FULL_PERMISSION_MODE: str('PERMISSION_MODE') || 'bypassPermissions',
@@ -183,6 +197,8 @@ const cfg = {
   PANEL_PORT: num('PANEL_PORT', 8787),
   PANEL_HOST: '127.0.0.1', // tashqariga ochilmaydi
   PANEL_TOKEN: str('PANEL_TOKEN'),
+  // Faqat Electron main + bot o'rtasida: renderer/web-panel bu qiymatni ko'rmaydi.
+  DESKTOP_CONFIRM_TOKEN: desktopConfirmToken(),
 
   // Telegram Mini App (dashboard Telegram ichida, to'liq ekranda). Telegram faqat https manzilni ochadi:
   // MINIAPP_URL = serverdagi doimiy manzil (masalan https://agent.example.com, reverse proxy -> 127.0.0.1:PANEL_PORT),

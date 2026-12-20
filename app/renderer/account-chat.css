@@ -1,4 +1,5 @@
 /* Telegram Akkaunt — desktop ichidagi to'liq chat */
+#accountConnectionChip.live { color:var(--success,#4ade80); border-color:rgba(74,222,128,.35); }
 .account-mode-switch { display:flex; gap:8px; margin:0 0 14px; }
 .account-mode-switch .btn.active { border-color:var(--accent); color:var(--accent-text); background:rgba(99,102,241,.14); }
 .account-chat-layout { display:grid; grid-template-columns:300px minmax(0,1fr); gap:14px; min-height:520px; height:calc(100vh - 265px); }
@@ -41,3 +42,70 @@
 .account-confirm-actions { display:flex; gap:7px; flex:0 0 auto; }
 @media (max-width:1100px) { .account-chat-layout { grid-template-columns:240px minmax(0,1fr); } .account-message { max-width:90%; } }
 @media (max-width:800px) { .account-chat-layout { grid-template-columns:1fr; height:auto; } .account-dialogs-panel { max-height:260px; } .account-conversation-panel { min-height:520px; } .account-send-confirm { align-items:flex-start; flex-direction:column; } }
+
+/* Telegram Live core: attachment, message actions va confirmation modal */
+.account-live-toolbar { display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:9px 14px; border-bottom:1px solid var(--border,#252b38); background:rgba(99,102,241,.035); }
+.account-live-toolbar .btn { white-space:nowrap; }
+.account-schedule-label { display:inline-flex; align-items:center; gap:5px; color:var(--ink-muted,#8b93a7); font-size:11px; }
+.account-schedule-label input { max-width:155px; padding:5px 7px; border:1px solid var(--border,#252b38); border-radius:7px; background:var(--bg-soft,#0b0d11); color:var(--ink,#e8eaf0); font-size:11px; }
+.account-live-hint { margin-left:auto; color:var(--ink-muted,#8b93a7); font-size:10px; }
+.account-context-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:8px 14px 0; padding:7px 10px; border:1px solid var(--border,#252b38); border-radius:9px; color:var(--ink-secondary,#b4bac8); font-size:11px; }
+.account-context-bar[hidden] { display:none; }
+.account-context-bar span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.account-message-text { display:block; white-space:pre-wrap; }
+.account-message-actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; white-space:normal; }
+.account-message-action { padding:3px 6px; border:1px solid var(--border,#252b38); border-radius:6px; background:transparent; color:var(--ink-muted,#8b93a7); cursor:pointer; font-size:10px; }
+.account-message-action:hover { color:var(--accent,#818cf8); border-color:var(--accent,#818cf8); }
+.account-message-action:disabled { opacity:.35; cursor:not-allowed; }
+.account-modal[hidden] { display:none; }
+.account-modal { position:fixed; inset:0; z-index:1000; display:grid; place-items:center; padding:20px; background:rgba(0,0,0,.68); }
+.account-modal-card { width:min(520px,100%); max-height:90vh; overflow:auto; padding:18px; border:1px solid var(--border,#252b38); border-radius:16px; background:var(--panel,#11151d); box-shadow:0 24px 80px rgba(0,0,0,.45); }
+.account-modal-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.account-modal-header h3 { margin:0; color:var(--ink,#e8eaf0); font-size:16px; }
+.account-modal-fields { display:grid; gap:10px; margin:16px 0; }
+.account-modal-fields label { display:grid; gap:5px; color:var(--ink-secondary,#b4bac8); font-size:12px; }
+.account-modal-fields input, .account-modal-fields textarea { width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid var(--border,#252b38); border-radius:8px; background:var(--bg-soft,#0b0d11); color:var(--ink,#e8eaf0); font:inherit; outline:none; }
+.account-modal-fields textarea { min-height:76px; resize:vertical; }
+.account-modal-fields input:focus, .account-modal-fields textarea:focus { border-color:var(--accent,#818cf8); }
+.account-modal-fields .account-check { display:flex; align-items:center; gap:7px; }
+.account-modal-fields .account-check input { width:auto; }
+.account-modal-note { color:var(--ink-muted,#8b93a7); font-size:11px; line-height:1.5; }
+.account-modal-actions { display:flex; justify-content:flex-end; gap:8px; }
+@media (max-width:800px) { .account-live-hint { display:none; } .account-schedule-label input { max-width:135px; } }
+
+/* Lokal Media Studio: canvas faqat shu renderer'da, tarmoq so'rovi yo'q */
+.media-studio-card { width:min(820px,100%); }
+.media-studio-toolbar, .media-studio-grid { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:12px 0; }
+.media-studio-canvas-wrap { display:grid; place-items:center; min-height:220px; max-height:46vh; overflow:auto; padding:10px; border:1px solid var(--border,#252b38); border-radius:12px; background:#07090d; }
+#mediaStudioCanvas { display:block; max-width:100%; max-height:42vh; background:#11151d; cursor:crosshair; touch-action:none; }
+.media-studio-grid label { display:grid; gap:4px; color:var(--ink-muted,#8b93a7); font-size:11px; }
+.media-studio-grid input { min-width:90px; padding:7px 8px; border:1px solid var(--border,#252b38); border-radius:7px; background:var(--bg-soft,#0b0d11); color:var(--ink,#e8eaf0); }
+.media-studio-grid input[type="color"] { min-width:48px; padding:2px; }
+.media-crop-grid { padding-top:10px; border-top:1px solid var(--border,#252b38); }
+
+/* Professional account chat: search, voice, quoted replies and media */
+.account-message-search { display:flex; gap:7px; padding:9px 14px; border-bottom:1px solid var(--border,#252b38); background:rgba(255,255,255,.015); }
+.account-message-search input { min-width:0; flex:1; padding:8px 10px; border:1px solid var(--border,#252b38); border-radius:8px; outline:none; background:var(--bg-soft,#0b0d11); color:var(--ink,#e8eaf0); font:inherit; font-size:12px; }
+.account-message-search input:focus { border-color:var(--accent,#818cf8); }
+.account-voice-bar { display:flex; align-items:center; gap:9px; margin:8px 14px 0; padding:8px 10px; border:1px solid rgba(244,63,94,.35); border-radius:9px; background:rgba(244,63,94,.08); color:var(--ink-secondary,#b4bac8); font-size:12px; }
+.account-voice-bar[hidden] { display:none; }
+.account-voice-bar #accountVoiceStatus { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.account-recording-dot { width:9px; height:9px; flex:0 0 9px; border-radius:50%; background:#f43f5e; box-shadow:0 0 0 4px rgba(244,63,94,.14); animation:accountRecordingPulse 1.2s infinite; }
+@keyframes accountRecordingPulse { 50% { opacity:.35; } }
+.account-attachment-preview { display:inline-flex; align-items:center; max-width:180px; }
+.account-attachment-preview:empty { display:none; }
+.account-attachment-preview img { width:42px; height:42px; object-fit:cover; border-radius:7px; border:1px solid var(--border,#252b38); }
+.account-attachment-preview audio { width:170px; height:32px; }
+.account-reply-quote { display:block; width:100%; margin:0 0 7px; padding:6px 8px; border:0; border-left:3px solid var(--accent,#818cf8); border-radius:5px; background:rgba(99,102,241,.09); color:var(--ink-muted,#8b93a7); text-align:left; font:inherit; font-size:11px; cursor:pointer; }
+.account-reply-quote:hover { color:var(--ink,#e8eaf0); background:rgba(99,102,241,.16); }
+.account-reply-quote b { display:block; margin-bottom:2px; color:var(--accent-text,#a5b4fc); font-size:10px; }
+.account-media-badge { display:inline-flex; align-items:center; gap:5px; margin:0 0 6px; padding:3px 7px; border:1px solid var(--border,#252b38); border-radius:7px; color:var(--ink-secondary,#b4bac8); font-size:10px; }
+.account-media-badge.protected { color:var(--warn,#fbbf24); border-color:rgba(251,191,36,.25); }
+.account-message.pending { opacity:.62; }
+.account-message.error { border-color:rgba(244,63,94,.45); }
+.account-media-card { width:min(760px,100%); }
+.account-media-preview { display:grid; place-items:center; min-height:180px; max-height:58vh; margin:14px 0 8px; overflow:auto; padding:10px; border:1px solid var(--border,#252b38); border-radius:12px; background:#07090d; }
+.account-media-preview img, .account-media-preview video { display:block; max-width:100%; max-height:54vh; border-radius:8px; }
+.account-media-preview audio { width:min(560px,100%); }
+.account-media-preview .account-media-file { color:var(--ink-secondary,#b4bac8); text-align:center; font-size:14px; line-height:1.6; }
+@media (max-width:800px) { .account-message-search { flex-wrap:wrap; } .account-message-search input { flex-basis:100%; } .account-voice-bar { flex-wrap:wrap; } .account-voice-bar #accountVoiceStatus { flex-basis:100%; } }

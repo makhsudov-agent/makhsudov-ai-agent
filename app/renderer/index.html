@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="wizard.css">
   <link rel="stylesheet" href="activity.css">
   <link rel="stylesheet" href="account-chat.css">
+  <link rel="stylesheet" href="account-auth.css">
 </head>
 <body>
 
@@ -526,6 +527,29 @@
               <div><h3 id="accountChatTitle">Suhbatni tanlang</h3><p id="accountChatSubtitle">Agent hisobingiz orqali xabar yozing</p></div>
               <span class="top-chip" id="accountPeerChip">Telegram</span>
             </div>
+            <div class="account-message-search">
+              <input type="search" id="accountMessageSearch" placeholder="Bu chat ichidan qidirish..." autocomplete="off" aria-label="Chat ichidan qidirish">
+              <button type="button" class="btn small" id="btnAccountMessageSearch">Qidirish</button>
+              <button type="button" class="btn small ghost" id="btnAccountMessageSearchClear" title="Qidiruvni tozalash">×</button>
+            </div>
+            <div class="account-live-toolbar" id="accountLiveToolbar">
+              <button type="button" class="btn small" id="btnAccountAttach" title="Faylni relay papkaga ko'chirib, Tasdiq bilan yuborish">📎 Fayl</button>
+              <button type="button" class="btn small" id="btnAccountVoice" title="Mikrofon orqali ovozli xabar yozish">🎙 Ovoz</button>
+              <button type="button" class="btn small" id="btnAccountMediaStudio" title="Lokal rasm tahrirlash">🎨 Media Studio</button>
+              <button type="button" class="btn small" id="btnAccountStories" title="Mening istoriyalarim">📖 Stories</button>
+              <button type="button" class="btn small" id="btnAccountPoll">📊 So'rovnoma</button>
+              <button type="button" class="btn small" id="btnAccountContact">👤 Kontakt</button>
+              <button type="button" class="btn small" id="btnAccountLocation">📍 Joylashuv</button>
+              <label class="account-schedule-label" title="Bo'sh qoldirsangiz xabar darhol yuboriladi">🕒 <input type="datetime-local" id="accountScheduleInput" aria-label="Xabarni keyinchalik yuborish vaqti"></label>
+              <span class="account-live-hint" id="accountLiveStatus">Har bir amal ✅ tasdig‘idan sonra</span>
+            </div>
+            <div id="accountVoiceBar" class="account-voice-bar" hidden>
+              <span class="account-recording-dot"></span><span id="accountVoiceStatus">Ovoz yozilmoqda...</span>
+              <button type="button" class="btn small gold" id="btnAccountVoiceStop">⏹ To’xtatish</button>
+              <button type="button" class="btn small" id="btnAccountVoiceCancel">Bekor</button>
+            </div>
+            <div id="accountReplyBar" class="account-context-bar" hidden><span id="accountReplyText"></span><button type="button" class="btn small" id="btnAccountReplyCancel">Bekor</button></div>
+            <div id="accountAttachmentBar" class="account-context-bar" hidden><span id="accountAttachmentPreview" class="account-attachment-preview"></span><span id="accountAttachmentText"></span><button type="button" class="btn small" id="btnAccountAttachmentCancel">Faylni olib tashlash</button></div>
             <div id="accountMessages" class="account-messages"><div class="account-empty">Chapdagi suhbatni tanlang.</div></div>
             <div id="accountSendConfirm" class="account-send-confirm" hidden>
               <div><b>Yuborish tasdig'i</b><p id="accountConfirmText"></p></div>
@@ -536,6 +560,52 @@
               <button class="btn primary" id="btnAccountSend">Yubor</button>
             </div>
           </main>
+        </div>
+        <div id="accountLiveModal" class="account-modal" hidden>
+          <div class="account-modal-card" role="dialog" aria-modal="true" aria-labelledby="accountLiveModalTitle">
+            <div class="account-modal-header"><h3 id="accountLiveModalTitle">Telegram Live amali</h3><button type="button" class="btn small" id="btnAccountLiveClose" aria-label="Yopish">×</button></div>
+            <div id="accountLiveFields" class="account-modal-fields"></div>
+            <div class="account-modal-actions"><button type="button" class="btn small gold" id="btnAccountLiveApply">Davom etish</button><button type="button" class="btn small" id="btnAccountLiveCancel">Bekor</button></div>
+          </div>
+        </div>
+        <div id="mediaStudioModal" class="account-modal" hidden>
+          <div class="account-modal-card media-studio-card" role="dialog" aria-modal="true" aria-labelledby="mediaStudioTitle">
+            <div class="account-modal-header"><h3 id="mediaStudioTitle">Media Studio — lokal rasm tahrirlash</h3><button type="button" class="btn small" id="mediaStudioClose" aria-label="Yopish">×</button></div>
+            <p class="account-modal-note">Fayl kompyuteringizda qoladi. Saqlangandan keyin hali ✅ TASDIQ kerak; hech narsa avtomatik Telegramga jo‘natilmaydi.</p>
+            <div class="media-studio-toolbar">
+              <button type="button" class="btn small" id="mediaStudioRotateLeft">↶ Aylan</button>
+              <button type="button" class="btn small" id="mediaStudioRotateRight">↷ Aylan</button>
+              <button type="button" class="btn small" id="mediaStudioDraw">✏ Chizish</button>
+              <button type="button" class="btn small" id="mediaStudioBlur">🌫 Blur</button>
+              <button type="button" class="btn small" id="mediaStudioReset">↺ Asliga qaytar</button>
+            </div>
+            <div class="media-studio-canvas-wrap"><canvas id="mediaStudioCanvas" width="640" height="360"></canvas></div>
+            <div class="media-studio-grid">
+              <label>Matn <input id="mediaStudioText" maxlength="200" placeholder="Rasm ustiga matn"></label>
+              <label>Rang <input id="mediaStudioColor" type="color" value="#ff3b30"></label>
+              <label>Hajm <input id="mediaStudioSize" type="number" min="12" max="160" value="42"></label>
+              <button type="button" class="btn small" id="mediaStudioAddText">Matn qo'shish</button>
+              <label>Emoji <input id="mediaStudioEmoji" maxlength="16" value="✅"></label>
+              <button type="button" class="btn small" id="mediaStudioAddEmoji">Emoji qo'shish</button>
+            </div>
+            <div class="media-studio-grid media-crop-grid">
+              <label>X <input id="mediaStudioCropX" type="number" min="0" value="0"></label>
+              <label>Y <input id="mediaStudioCropY" type="number" min="0" value="0"></label>
+              <label>En <input id="mediaStudioCropW" type="number" min="1" value="640"></label>
+              <label>Bo'y <input id="mediaStudioCropH" type="number" min="1" value="360"></label>
+              <button type="button" class="btn small" id="mediaStudioCrop">Crop qo'llash</button>
+            </div>
+            <p id="mediaStudioStatus" class="account-modal-note">Rasm yuklanmoqda...</p>
+            <div class="account-modal-actions"><button type="button" class="btn small gold" id="mediaStudioSave">Relay'ga saqlash</button><button type="button" class="btn small" id="mediaStudioCancel">Bekor</button></div>
+          </div>
+        </div>
+        <div id="accountMediaModal" class="account-modal" hidden>
+          <div class="account-modal-card account-media-card" role="dialog" aria-modal="true" aria-labelledby="accountMediaTitle">
+            <div class="account-modal-header"><h3 id="accountMediaTitle">Telegram media</h3><button type="button" class="btn small" id="btnAccountMediaClose" aria-label="Yopish">×</button></div>
+            <div id="accountMediaPreview" class="account-media-preview"></div>
+            <p id="accountMediaMeta" class="account-modal-note"></p>
+            <div class="account-modal-actions"><button type="button" class="btn small gold" id="btnAccountMediaDownload">⬇ Yuklab olish</button><button type="button" class="btn small" id="btnAccountMediaCancel">Yopish</button></div>
+          </div>
         </div>
       </section>
 
@@ -1011,10 +1081,11 @@
                     </div>
                   </div>
                   <div class="cc-row">
-                    <span class="cc-row-label"><b>Agentlar dvigateli</b><small>Avto: Claude'ga kirilgan bo'lsa Claude, bo'lmasa yoki limit tugasa Google Antigravity, keyin zaxira kalitlar.</small></span>
+                    <span class="cc-row-label"><b>Agentlar dvigateli</b><small>Avto: Claude'ga kirilgan bo'lsa Claude, bo'lmasa yoki limit tugasa OpenBot agentingiz (ulangan bo'lsa), keyin Google Antigravity va zaxira kalitlar.</small></span>
                     <select class="cc-select" id="ccEngineSelect" aria-label="AI dvigateli">
                       <option value="auto">Avto (tavsiya)</option>
                       <option value="claude">Faqat Claude</option>
+                      <option value="openbot">OpenBot agenti (o'z provayderingiz)</option>
                       <option value="antigravity">Google Antigravity (tekin)</option>
                       <option value="gateway">Shlyuz (OmniRoute)</option>
                       <option value="openrouter">OpenRouter</option>
@@ -1023,6 +1094,32 @@
                       <option value="groq">Groq</option>
                       <option value="gemini">Gemini</option>
                     </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="cc-group" id="ccOpenBot">
+                <div class="cc-group-title">🤝 OpenBot integratsiyasi <span class="tag live">darhol</span></div>
+                <div class="cc-list">
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>Holat</b><small id="ccObStatus">Tekshirilmoqda...</small></span>
+                    <button class="cc-btn" type="button" data-ob="refresh">Yangilash</button>
+                  </div>
+                  <div class="cc-row" id="ccObAgentRow" hidden>
+                    <span class="cc-row-label"><b>Ishlaydigan OpenBot agenti</b><small>Faqat «Local scripts» yoqilgan agentlar ko'rinadi.</small></span>
+                    <select class="cc-select" id="ccObAgent" aria-label="OpenBot agenti"></select>
+                  </div>
+                  <div class="cc-row" id="ccObTestRow" hidden>
+                    <span class="cc-row-label"><b>Ulanish sinovi</b><small id="ccObTest">Agentga qisqa «OK» topshirig'i yuboriladi (provayderingizdan juda oz sarflanadi).</small></span>
+                    <button class="cc-btn" type="button" data-ob="test">Sinash</button>
+                  </div>
+                  <div class="cc-row" id="ccObStepsRow">
+                    <span class="cc-row-label"><b>Qanday ulanadi</b><small id="ccObSteps">1) OpenBot'ni o'rnating. 2) OpenBot hisobingiz bilan kiring va AI provayderni (masalan Claude) ulang. 3) Agent chatining yon panelidagi sozlamalarda: Permissions → «Local scripts» ni yoqing. 4) Yuqorida «OpenBot agenti» yoki «Avto» ni tanlang.</small></span>
+                    <button class="cc-btn" type="button" data-ext="https://openbot.run">openbot.run</button>
+                  </div>
+                  <div class="cc-row">
+                    <span class="cc-row-label"><b>MCP server: OpenBot agentlari shu botni boshqarsin</b><small id="ccObMcp">OpenBot → Marketplace → Apps → MCP server (stdio). Sozlama nusxalanadi.</small></span>
+                    <button class="cc-btn" type="button" data-ob="copy-mcp">Nusxalash</button>
                   </div>
                 </div>
               </div>
@@ -1095,6 +1192,10 @@
                 <p>Agentlar siz uchun yozadigan, xabarlarni o'qiydigan va qo'ng'iroq qiladigan alohida Telegram hisob. Xabarlar o'qilgan deb belgilanmaydi.</p>
               </header>
               <div class="cc-status-line" id="ccAcctStatus"><span class="pip"></span><span>Hisob holati tekshirilmoqda</span></div>
+              <div class="cc-actions">
+                <button class="cc-btn" id="ccAcctLink" type="button">🔗 QR / 2FA orqali ulash</button>
+                <button class="cc-btn" id="ccAcctChat" type="button">💬 Telegram chat’ni ochish</button>
+              </div>
 
               <div class="cc-group">
                 <div class="cc-group-title">Xabarlarni ko'rish <span class="tag live">darhol</span></div>
@@ -1368,41 +1469,7 @@
               <span class="top-chip gold" id="changelogVerChip">v— Yangiliklari</span>
             </div>
             <div class="changelog-list" id="changelogItemsContainer">
-              <div class="changelog-item">
-                <span class="ci-bullet">🚀</span>
-                <div>
-                  <b>Yangilanishlar Markazi & Avto-eslatma</b>
-                  <p>Yangi versiyalarni avtomatik aniqlash, sarlavha panelida eslatma nishoni va ilova ichidan 1-klikda yuklab olish.</p>
-                </div>
-              </div>
-              <div class="changelog-item">
-                <span class="ci-bullet">⚡</span>
-                <div>
-                  <b>Tezkor Buyruqlar Palitrasi (Ctrl+K)</b>
-                  <p>Spotlight orqali klaviaturadan qo'lni uzmasdan 9 ta bo'lim, agentlar va diagnostikaga bir zumda o'tish.</p>
-                </div>
-              </div>
-              <div class="changelog-item">
-                <span class="ci-bullet">🩺</span>
-                <div>
-                  <b>Bir Zumda 6 Nuqtali Tizim Diagnostikasi</b>
-                  <p>Internet tezligi, bot serveri, .env konfiguratsiyasi, AI modellari va audio drayverlarni soniyalarda tekshirish.</p>
-                </div>
-              </div>
-              <div class="changelog-item">
-                <span class="ci-bullet">🎨</span>
-                <div>
-                  <b>taste-skill Anti-Slop Dizayn Tizimi</b>
-                  <p>Segoe UI Variable, Cascadia Code shriftlari, yuqori kontrastli toza qora interfeys va taktil interaktiv tugmalar.</p>
-                </div>
-              </div>
-              <div class="changelog-item">
-                <span class="ci-bullet">🛡️</span>
-                <div>
-                  <b>.env Xavfsiz Zaxira Tizimi</b>
-                  <p>Har bir saqlashda avtomatik .env.bak nusxalash va 11 ta AI provayderini jonli test qilish imkoniyati.</p>
-                </div>
-              </div>
+              <div class="changelog-item"><div><p>Release yangiliklari tekshirilmoqda...</p></div></div>
             </div>
           </div>
 
@@ -1535,6 +1602,8 @@
   <script src="activity.js"></script>
   <script src="control.js"></script>
   <script src="account-chat.js"></script>
+  <script src="account-auth.js"></script>
+  <script src="media-studio.js"></script>
   <script src="wizard.js"></script>
   <script src="office.js"></script>
   <script type="module" src="office-scene.js"></script>

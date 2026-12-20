@@ -78,6 +78,68 @@ function showSection(sec) {
   if (sec === 'team') loadTeam();
   if (sec === 'system') loadAudit();
   if (sec === 'health') loadCallStatus().then(renderHealth);
+  if (sec === 'automation') loadOpenBot(true);
+}
+
+// ---------- 🤝 OpenBot integratsiyasi (holat, agent tanlash, sinov, MCP sozlamasi) ----------
+const OB = { last: null, loading: false, at: 0, testing: false, connected: null };
+async function loadOpenBot(force = false) {
+  if (OB.loading || (!force && OB.last && Date.now() - OB.at < 30000)) return;
+  OB.loading = true;
+  try {
+    const r = await apiCall('/api/openbot');
+    OB.last = r; OB.at = Date.now();
+    renderOpenBot(r);
+  } finally { OB.loading = false; }
+}
+function renderOpenBot(r) {
+  const st = $('#ccObStatus');
+  if (!st) return;
+  const agentRow = $('#ccObAgentRow'); const testRow = $('#ccObTestRow'); const stepsRow = $('#ccObStepsRow'); const sel = $('#ccObAgent');
+  if (!r || !('installed' in r)) { st.textContent = `Bot paneli javob bermadi: ${(r && r.error) || 'bot ishlamayapti'}`; return; }
+  if (!r.connected) st.textContent = r.installed ? 'OpenBot o\'rnatilgan, lekin ulanmagan: ilova yopiq yoki hech bir agentda «Local scripts» yoqilmagan.' : 'OpenBot o\'rnatilmagan.';
+  else if (!r.reachable) st.textContent = r.error || 'OpenBot javob bermadi.';
+  else st.textContent = `✅ Ulangan. «Local scripts» yoqilgan agentlar: ${r.agents.length} ta.${r.agent ? ` Ishlaydi: ${r.agent.name}.` : (r.error ? ` ${r.error}` : '')}`;
+  if (agentRow) agentRow.hidden = !(r.reachable && r.agents && r.agents.length);
+  if (testRow) testRow.hidden = !r.agent;
+  if (stepsRow) stepsRow.hidden = !!r.agent;
+  if (sel && document.activeElement !== sel) {
+    sel.innerHTML = '';
+    if (!r.agent) sel.add(new Option('— agentni tanlang —', ''));
+    for (const a of r.agents || []) sel.add(new Option(a.name, a.id));
+    sel.value = r.agent ? r.agent.id : '';
+  }
+  const mcp = $('#ccObMcp');
+  if (mcp && r.mcp) mcp.textContent = `OpenBot → Marketplace → Apps → MCP server (stdio). Buyruq: ${r.mcp.command} · argumentlar: ${r.mcp.args.join(' ')}`;
+}
+async function setOpenBotAgent(id) {
+  if (!id) return;
+  const r = await apiCall('/api/openbot', 'POST', { action: 'select', agent: id });
+  if (!r || r.ok === false) showToast(`Saqlanmadi: ${(r && r.error) || 'xato'}`, 'error');
+  else showToast(`OpenBot agenti: ${r.agent.name}`, 'success');
+  loadOpenBot(true);
+}
+async function testOpenBot(btn) {
+  if (OB.testing) return;
+  OB.testing = true;
+  const out = $('#ccObTest');
+  if (btn) btn.disabled = true;
+  if (out) out.textContent = 'Sinov topshirig\'i yuborildi, javob kutilmoqda (bir daqiqagacha)...';
+  try {
+    const r = await apiCall('/api/openbot', 'POST', { action: 'test' });
+    const ok = r && r.ok === true;
+    const msg = ok ? `✅ «${r.agent}» ${Math.round((r.ms || 0) / 1000)} soniyada javob berdi: ${String(r.answer || '').slice(0, 120)}`
+      : `⚠️ Sinov o'tmadi: ${(r && (r.error || r.status)) || 'javob yo\'q'}`;
+    if (out) out.textContent = msg;
+    showToast(ok ? 'OpenBot ishlayapti' : 'OpenBot sinovi o\'tmadi', ok ? 'success' : 'error');
+  } finally { OB.testing = false; if (btn) btn.disabled = false; }
+}
+async function copyOpenBotMcp() {
+  if (!OB.last || !OB.last.mcp) await loadOpenBot(true);
+  const m = OB.last && OB.last.mcp;
+  if (!m) return showToast('MCP sozlamasi olinmadi: bot ishlayaptimi?', 'error');
+  try { await navigator.clipboard.writeText(m.json); showToast('MCP sozlamasi nusxalandi (Claude Desktop / Cursor / OpenBot uchun).', 'success'); }
+  catch { showToast('Nusxalab bo\'lmadi.', 'error'); }
 }
 
 /** Boshqa joylardan: switchView('settings') + bo'lim */
@@ -324,7 +386,7 @@ async function setRoute(route) {
 
 async function setEngine(engine) {
   const r = await apiCall('/api/engine', 'POST', { engine });
-  if (r && r.ok === false) return showToast(`Saqlanmadi: ${r.error}`, 'error');
+  if (r && r.ok === false) { showToast(`Saqlanmadi: ${r.error}`, 'error'); refreshSnapshot(); return; }
   showToast(`AI dvigateli: ${r?.engine || engine}`, 'success');
   refreshSnapshot();
 }
@@ -682,6 +744,9 @@ function onControlSnapshot(s) {
   CC.snap = s;
   renderAutomation(s);
   renderOverview(s);
+  // OpenBot ulanishi o'zgarsa (ilova ochildi/yopildi, «Local scripts» yoqildi) karta o'zi yangilanadi
+  const obConn = s && s.openbot ? !!s.openbot.connected : null;
+  if (obConn !== OB.connected) { OB.connected = obConn; if (state.activeView === 'settings' && CC.sec === 'automation') loadOpenBot(true); }
   if (state.activeView === 'settings' && CC.sec === 'health') renderHealth();
   else renderHealthPipsOnly();
 }
@@ -702,6 +767,7 @@ function initSettingsController() {
     else if (t.matches('[data-auto]')) setAutoSend(t);
     else if (t.matches('[data-ghost]')) setGhost(t);
     else if (t.id === 'ccEngineSelect') setEngine(t.value);
+    else if (t.id === 'ccObAgent') setOpenBotAgent(t.value);
     else if (t.closest('#ccAgents')) { setTeamDirty(true); const row = t.closest('.cc-agent'); if (row && t.dataset.f === 'active') row.classList.toggle('off', !t.checked); }
   });
   main?.addEventListener('click', (e) => {
@@ -715,6 +781,9 @@ function initSettingsController() {
       return;
     }
     if (t.dataset.test) return testKey(t);
+    if (t.dataset.ob === 'refresh') return loadOpenBot(true);
+    if (t.dataset.ob === 'test') return testOpenBot(t);
+    if (t.dataset.ob === 'copy-mcp') return copyOpenBotMcp();
     if (t.dataset.mode && t.closest('#ccModeDial')) return setPermission(t.dataset.mode);
     if (t.dataset.route) return setRoute(t.dataset.route);
     if (t.dataset.peer) return accountAction('oqi', t.dataset.peer);
@@ -731,6 +800,11 @@ function initSettingsController() {
 
   $('#ccAcctInbox')?.addEventListener('click', () => accountAction('tekshir'));
   $('#ccAcctDialogs')?.addEventListener('click', () => accountAction('suhbatlar'));
+  $('#ccAcctLink')?.addEventListener('click', () => {
+    if (typeof window.openSetupWizard === 'function') window.openSetupWizard(8);
+    else showToast('Sozlash ustasi hali yuklanmadi.', 'warn');
+  });
+  $('#ccAcctChat')?.addEventListener('click', () => switchView('account'));
   $('#ccTeamSave')?.addEventListener('click', () => saveTeam());
 
   $('#btnBrowseObsidian')?.addEventListener('click', async () => {

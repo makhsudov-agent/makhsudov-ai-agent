@@ -1,22 +1,21 @@
 {
-  "latestVersion": "3.4.3",
-  "currentVersion": "3.4.3",
-  "releaseName": "Makhsudov AI Agent 3.4.3",
+  "latestVersion": "3.5.0",
+  "currentVersion": "3.5.0",
+  "releaseName": "Makhsudov AI Agent 3.5.0",
   "releaseDate": "2026-12-20",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.4.3/Makhsudov-AI-Agent-Setup-3.4.3.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.4.3",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.5.0/Makhsudov-AI-Agent-Setup-3.5.0.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.5.0",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
   "assetSize": "110.7 MB",
-  "assetBytes": 116079024,
-  "sha256": "b758b1524317c5bd75da6dc10d9af4c6d16221f595785bb290e2d8d4d803e864",
+  "assetBytes": 116047132,
+  "sha256": "8e33db1ba83dfcd9d7bfa40f10692e3b9b74a360ab1c1e8ae272eda51954392c",
   "urgent": false,
   "changelog": [
-    "Desktop ichidagi alohida Telegram Akkaunt chat bo'limi qo'shildi: suhbatlar, yangi @username/ID chat, agent hisobidan tasdiq bilan yuborish va agent bilan chat.",
-    "Telefon raqami orqali bepul Windows dialer qo'shildi: raqam kiritilib, tizim telefon ilovasi raqam bilan ochiladi.",
-    "Paketlangan dasturning runtime .env va Telegram sessiyasi eski sozlamalardan xavfsiz ko'chirilir; mavjud qiymatlar o'zgartirilmaydi.",
-    "Sidecar guard CALL_PYTHON/CALL_SESSION yo'llarini hurmat qiladi va launcher sessiya yo'q bo'lsa venv o'rnatsa ham aniq sabab bilan to'xtaydi.",
-    "Telethon reconciliation min_date xatosi offset_date + reverse=True va datetime hisobi bilan tuzatildi.",
-    "Sidecar holati Onlayn/Ochiq/Sozlanmagan holatlarini to'g'ri ko'rsatadi; yangi runtime va guard sinovlari qo'shildi."
+    "OpenBot integratsiyasi: vazifalarni foydalanuvchining o'z OpenBot agenti o'z AI provayderi bilan bajaradi, Claude Code o'rnatish shart emas. Telegram, ilova va Mini App'da «🤝 OpenBot» dvigateli, agent tanlash va sinov.",
+    "Avto rejim: Claude Code kirilmagan bo'lsa yoki limiti tugasa, ish OpenBot agentiga (ulangan bo'lsa), keyin Antigravity va tekin modellarga o'tadi.",
+    "MCP server 5.0: 13 ta asbob (ish holati, ishni to'xtatish, loyihalar, dvigatel holati qo'shildi). O'rnatilgan dasturda «Makhsudov AI Agent.exe --mcp-server», Node.js shart emas; sozlamalarni o'zi topadi.",
+    "Telegram Live: agent hisobi chatida javob, forward/nusxa, tahrir/o'chirish, reaksiya, so'rovnoma, kontakt, joylashuv, pin va rejalashtirilgan xabar; har amal oldidan ✅ tasdiq. Lokal Media Studio (rasm muharriri).",
+    "Panel ishni raqami bo'yicha to'xtatadi; admin panelda «bugun» mijozning mahalliy sanasi bo'yicha hisoblanadi."
   ]
 }

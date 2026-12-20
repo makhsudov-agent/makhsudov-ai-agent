@@ -36,9 +36,11 @@ async function startScenario({ name = 'sinov', env = {}, stt = true, keepOnFail 
   const fakeLog = path.join(tmp, 'fake.jsonl');
 
   const base = { ...process.env };
-  for (const k of Object.keys(base)) if (/^(TELEGRAM_|OWNER_ID|GROQ_|OPENAI_|PANEL_|STT_|VOICE_|MAX_|DAILY_|PERMISSION_MODE|DEFAULT_MODE|FULL_|CLAUDE_|AGY_|JOB_|WHISPER_|FFMPEG_|BOT_|FAKE_|STATE_FILE|AGGREGATE_|HEARTBEAT_|RESUME_|TTS_|CHAT_|GATEWAY_|OPENROUTER_|AISHA_|LLM_|SESSION_|SMART_|GEMINI_|CALL_|ANTHROPIC_|CEREBRAS_|SAMBANOVA_|MISTRAL_|GITHUB_MODELS|NVIDIA_|HF_|ZAI_|COHERE_|DEEPSEEK_|MOONSHOT_|OLLAMA|FREE_|VOICE_AOEDE|ROUTE_|CHATBOT)/.test(k)) delete base[k];
+  for (const k of Object.keys(base)) if (/^(TELEGRAM_|OWNER_ID|GROQ_|OPENAI_|PANEL_|STT_|VOICE_|MAX_|DAILY_|PERMISSION_MODE|DEFAULT_MODE|FULL_|CLAUDE_|AGY_|JOB_|WHISPER_|FFMPEG_|BOT_|FAKE_|STATE_FILE|AGGREGATE_|HEARTBEAT_|RESUME_|TTS_|CHAT_|GATEWAY_|OPENROUTER_|AISHA_|LLM_|SESSION_|SMART_|GEMINI_|CALL_|ANTHROPIC_|CEREBRAS_|SAMBANOVA_|MISTRAL_|GITHUB_MODELS|NVIDIA_|HF_|ZAI_|COHERE_|DEEPSEEK_|MOONSHOT_|OLLAMA|FREE_|VOICE_AOEDE|ROUTE_|CHATBOT|OPENBOT_)/.test(k)) delete base[k];
   const childEnv = {
     ...base,
+    // Haqiqiy OpenBot'ga (kompyuterda ochiq bo'lsa) sinov vazifalari ketmasin: ulanish fayllari yo'q papka
+    OPENBOT_AUTOMATION_DIR: path.join(tmp, 'openbot-yoq'),
     ELECTRON_RUN_AS_NODE: '1',
     BOT_ENV_FILE: path.join(tmp, 'yoq.env'), BOT_TEST: '1',
     TELEGRAM_BOT_TOKEN: TOKEN, OWNER_ID: String(OWNER), TELEGRAM_API_BASE: mock.url,

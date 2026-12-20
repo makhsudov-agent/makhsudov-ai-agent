@@ -5,9 +5,14 @@
 
 /* ---------- Activity View Layout ---------- */
 #view-activity {
-  display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+/* Faqat aktiv viewingda ko'rinadi. ID selektordagi display:flex
+   .view-panel { display:none } qoidani overridden qilmasin. */
+#view-activity.active {
+  display: flex;
 }
 
 /* ---------- Activity Header ---------- */

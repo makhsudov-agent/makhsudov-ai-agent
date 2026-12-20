@@ -119,3 +119,21 @@ CREATE TABLE IF NOT EXISTS commands (
   done_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS commands_inst ON commands (instance_id, status);
+
+-- Telegram Live admin approval so'rovlari. Xabar/media/tokenlari saqlanmaydi:
+-- payload_hash actionning lokal nusxasini bog'lash uchun, token HMAC bilan beriladi.
+CREATE TABLE IF NOT EXISTS live_requests (
+  id TEXT PRIMARY KEY,
+  instance_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  payload_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  consumed_at INTEGER,
+  result TEXT
+);
+CREATE INDEX IF NOT EXISTS live_requests_inst ON live_requests (instance_id, status);
+CREATE INDEX IF NOT EXISTS live_requests_created ON live_requests (created_at);

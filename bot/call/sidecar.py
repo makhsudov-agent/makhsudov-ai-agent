@@ -14,6 +14,7 @@ Ishga tushirish: python sidecar.py            (avval setup_call.py bilan bir mar
 Tekshiruv:       python sidecar.py --selftest
 """
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from vad import IN_RATE, OUT_RATE, Utterances, pcm_to_wav, rms  # noqa: E402
 from frames import Inbox, Playout, SpeechClock, parse_frames  # noqa: E402
+from live_actions import LiveActionError, LiveActions  # noqa: E402
 
 def load_env():
     """BOT_ENV_FILE yoki bot/.env dan o'qiydi; muhit o'zgaruvchilari ustun."""
@@ -39,7 +41,7 @@ def load_env():
                 env[k.strip()] = v.strip().strip('"').strip("'")
     allowed = set(env) | {
         "TG_API_ID", "TG_API_HASH", "CALL_SECRET", "CALL_PORT", "SIDECAR_PORT", "OWNER_ID",
-        "BOT_ENV_FILE", "BOT_DATA_DIR", "BOT_LOG_DIR", "CALL_SESSION", "CALL_PYTHON",
+        "BOT_ENV_FILE", "BOT_DATA_DIR", "BOT_LOG_DIR", "CALL_SESSION", "CALL_PYTHON", "FFMPEG_BIN",
     }
     env.update({k: v for k, v in os.environ.items()
                 if k in allowed or k.startswith("GHOST_") or k in ("CALL_LIVE", "CALL_STREAM")})
@@ -826,6 +828,25 @@ async def main():
         except Exception:  # noqa: BLE001
             pass
 
+    live_actions = LiveActions(
+        client, RELAY_DIR, resolve_peer=resolve_peer,
+        stay_offline=stay_offline, explain=explain,
+    )
+
+    async def http_live(request):
+        if not authed(request):
+            return web.Response(status=401)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "JSON so'rov noto'g'ri"}, status=400)
+        try:
+            return web.json_response(await live_actions.dispatch(body))
+        except LiveActionError as e:
+            return web.json_response(
+                {"ok": False, "error": e.message, "kind": e.kind}, status=e.status,
+            )
+
     async def http_send(request):
         if not authed(request):
             return web.Response(status=401)
@@ -913,11 +934,42 @@ async def main():
     async def http_read_chat(request):
         if not authed(request):
             return web.Response(status=401)
-        b = await request.json()
         try:
-            return web.json_response({"ok": True, "messages": await ghost.read_chat(b.get("peer"), limit=int(b.get("limit") or 20))})
+            b = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "JSON so'rov noto'g'ri"}, status=400)
+        if not isinstance(b, dict):
+            return web.json_response({"ok": False, "error": "JSON obyekt kutildi"}, status=400)
+        try:
+            query = str(b.get("query") or "").strip()[:100]
+            return web.json_response({"ok": True, "messages": await ghost.read_chat(
+                b.get("peer"), limit=int(b.get("limit") or 20), query=query,
+            )})
         except Exception as e:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
+
+    async def http_media(request):
+        if not authed(request):
+            return web.Response(status=401)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "JSON so'rov noto'g'ri"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"ok": False, "error": "JSON obyekt kutildi"}, status=400)
+        try:
+            result = await ghost.download_media(body.get("peer"), body.get("msgId", body.get("msg_id")))
+            encoded = base64.b64encode(result["data"]).decode("ascii")
+            return web.json_response({
+                "ok": True, "dataUrl": f"data:{result['mime']};base64,{encoded}",
+                "name": result["name"], "mime": result["mime"], "size": len(result["data"]),
+            })
+        except LiveActionError as e:
+            return web.json_response({"ok": False, "error": e.message, "kind": e.kind}, status=e.status)
+        except Exception as e:  # noqa: BLE001
+            kind, friendly = explain(e)
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
+                                     status=503 if kind in ("flood", "privacy", "blocked") else 500)
 
     async def http_health(request):
         if not authed(request):
@@ -930,7 +982,9 @@ async def main():
     app = web.Application()
     app.add_routes([web.post("/call", http_call), web.post("/hangup", http_hangup), web.get("/health", http_health),
                     web.post("/send", http_send), web.post("/edit", http_edit),
-                    web.post("/inbox", http_inbox), web.post("/dialogs", http_dialogs), web.post("/read", http_read_chat)])
+                    web.post("/live", http_live),
+                    web.post("/inbox", http_inbox), web.post("/dialogs", http_dialogs), web.post("/read", http_read_chat),
+                    web.post("/media", http_media)])
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", SIDECAR_PORT).start()

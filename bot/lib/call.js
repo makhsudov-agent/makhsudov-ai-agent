@@ -390,12 +390,22 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     return send(404, 'yo\'q');
   }
 
-  async function sidecar(pathname, body) {
+  async function sidecar(pathname, body, timeoutMs = 20000) {
     const res = await fetch(`${cfg.CALL_SIDECAR_URL}${pathname}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-call-secret': cfg.CALL_SECRET }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(20000),
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-call-secret': cfg.CALL_SECRET }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(timeoutMs),
     });
     const t = await res.text();
-    if (!res.ok) throw new Error(`sidecar HTTP ${res.status}: ${t.slice(0, 160)}`);
+    if (!res.ok) {
+      let detail = t.slice(0, 160); let kind = '';
+      try {
+        const parsed = JSON.parse(t);
+        if (parsed.error) detail = String(parsed.error).slice(0, 240);
+        kind = String(parsed.kind || '').slice(0, 40);
+      } catch { /* eski sidecar matnli xato qaytarishi mumkin */ }
+      const error = new Error(`sidecar HTTP ${res.status}: ${detail}`);
+      error.kind = kind; error.status = res.status;
+      throw error;
+    }
     return t;
   }
 
@@ -432,10 +442,37 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     return d.dialogs || [];
   }
   /** Bitta chatdagi so'nggi xabarlar (o'qilgan deb belgilamaydi). */
-  async function readChat({ peer, limit = 20 } = {}) {
-    const d = JSON.parse(await sidecar('/read', { peer, limit }) || '{}');
+  async function readChat({ peer, limit = 20, query = '' } = {}) {
+    const d = JSON.parse(await sidecar('/read', { peer, limit, query: String(query || '').slice(0, 100) }) || '{}');
     if (!d.ok) throw new Error(d.error || 'read xato');
     return d.messages || [];
+  }
+
+  /** Explicit lokal media so'rovi: raw archive path rendererga berilmaydi. */
+  async function media({ peer, msgId } = {}) {
+    const d = JSON.parse(await sidecar('/media', { peer, msgId }, 120000) || '{}');
+    if (!d.ok) {
+      const error = new Error(d.error || 'media yuklanmadi');
+      error.kind = d.kind || 'media';
+      throw error;
+    }
+    return d;
+  }
+
+  /** Ruxsat etilgan Telegram Live amali: sidecar allowlist va maxfiylik check'larini bajaradi. */
+  async function liveAction(body = {}) {
+    const data = JSON.parse(await sidecar('/live', body, 180000) || '{}');
+    if (!data.ok) {
+      const error = new Error(data.error || 'Telegram Live amali bajarilmadi');
+      error.kind = data.kind || 'live';
+      throw error;
+    }
+    activityEvent({
+      type: 'telegram', action: `live_${String(body.action || 'action').slice(0, 40)}`, status: 'success',
+      title: 'Telegram Live amali bajarildi', detail: String(body.action || '').slice(0, 40),
+      peer: String(body.peer || ''), direction: 'out',
+    });
+    return data;
   }
 
   /** Egasiga qo'ng'iroq qiladi (sidecar akkaunti orqali). */
@@ -502,7 +539,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
   function stop() { live.closeAll(); if (session?.timer) clearTimeout(session.timer); return new Promise((r) => { if (server) server.close(() => r()); else r(); }); }
 
-  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
+  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, media, liveAction, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
 }
 
 module.exports = { createCall };

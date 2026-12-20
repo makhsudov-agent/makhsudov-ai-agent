@@ -250,6 +250,10 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
     if (req.method === 'GET' && url.pathname === '/api/keys-status') {
       try { return json(res, 200, actions.keysStatus ? await actions.keysStatus(url.searchParams.has('force')) : []); } catch (e) { return json(res, 500, { error: e.message }); }
     }
+    if (req.method === 'GET' && url.pathname === '/api/openbot') { // 🤝 OpenBot holati (token qaytarilmaydi)
+      if (!actions.openbotStatus) return json(res, 501, { error: 'not_implemented' });
+      try { return json(res, 200, await actions.openbotStatus()); } catch (e) { return json(res, 500, { error: maskSecrets(e.message) }); }
+    }
     if (req.method === 'GET' && url.pathname === '/api/call-status') return json(res, 200, actions.getCallStatus ? await actions.getCallStatus() : { ok: false });
     if (req.method === 'GET' && url.pathname === '/api/audit') return json(res, 200, extras.audit ? extras.audit.tail(Math.min(300, Number(url.searchParams.get('n')) || 100)) : []);
     if (req.method === 'GET' && url.pathname === '/api/activity') {
@@ -295,7 +299,13 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
 
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       if (!csrfOk(req)) return json(res, 403, { error: 'csrf' });
-      if (url.pathname === '/api/cancel') return json(res, 200, { ok: true, ...actions.cancel() });
+      if (url.pathname === '/api/cancel') { // tana bo'sh: joriy ish; { id }: shu ish (ishlayotgan yoki navbatdagi)
+        let body = {};
+        try { body = await readBodyJson(req, 4096); } catch { body = {}; }
+        const id = Number(body && body.id);
+        if (Number.isInteger(id) && id > 0 && actions.cancelJob) return json(res, 200, { ok: true, ...actions.cancelJob(id) });
+        return json(res, 200, { ok: true, ...actions.cancel() });
+      }
       if (url.pathname === '/api/clear-queue') return json(res, 200, { ok: true, ...actions.clearQueue() });
       if (url.pathname === '/api/new-session') return json(res, 200, { ok: true, ...actions.newSession() });
       if (url.pathname === '/api/task') {
@@ -329,6 +339,14 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
           const out = actions.setEngine(body.engine);
           return json(res, 200, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (url.pathname === '/api/openbot') { // 🤝 OpenBot: { action: 'select', agent } yoki { action: 'test' }
+        try {
+          const body = await readBodyJson(req);
+          if (body.action === 'select' && actions.setOpenBotAgent) return json(res, 200, await actions.setOpenBotAgent(String(body.agent || '')));
+          if (body.action === 'test' && actions.testOpenBot) return json(res, 200, await actions.testOpenBot());
+          return json(res, 400, { error: 'action: select yoki test' });
+        } catch (e) { return json(res, 400, { ok: false, error: maskSecrets(e.message), code: e.code || null, agents: Array.isArray(e.agents) ? e.agents : undefined }); }
       }
       if (url.pathname === '/api/boss-action') {
         try {
@@ -394,11 +412,29 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
           return json(res, out.ok ? 200 : 500, out);
         } catch (e) { return json(res, 500, { error: e.message }); }
       }
+      if (url.pathname === '/api/live-request') {
+        try {
+          const body = await readBodyJson(req, 1024 * 1024);
+          if (!actions.liveRequest) return json(res, 501, { error: 'not_implemented' });
+          const out = await actions.liveRequest(body);
+          return json(res, out.ok ? 200 : 400, out);
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (url.pathname === '/api/live') {
+        try {
+          const body = await readBodyJson(req, 1024 * 1024);
+          if (!actions.live) return json(res, 501, { error: 'not_implemented' });
+          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const out = await actions.live(body, false, desktopConfirmed);
+          return json(res, out.ok ? 200 : 400, out);
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
       if (url.pathname === '/api/account') {
         try {
           const body = await readBodyJson(req);
           if (!actions.account) return json(res, 501, { error: 'not_implemented' });
-          const out = await actions.account(body);
+          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const out = await actions.account(body, desktopConfirmed);
           return json(res, out.ok ? 200 : 400, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
       }

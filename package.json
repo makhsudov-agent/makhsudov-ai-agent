@@ -1,6 +1,6 @@
 {
   "name": "jarvis-makhsudov-ecosystem",
-  "version": "3.4.3",
+  "version": "3.5.0",
   "description": "Makhsudov AI Agent: Telegram orqali boshqariladigan AI agentlar jamoasi (Claude Code yoki Google Antigravity)",
   "main": "app/main.js",
   "scripts": {
@@ -59,12 +59,14 @@
     "asarUnpack": [
       "app/icons/**/*",
       "bot/**/*",
+      "shared/**/*",
       ".claude/agents/**/*",
       ".agents/**/*"
     ],
     "files": [
       "app/**/*",
       "bot/**/*",
+      "shared/**/*",
       ".claude/agents/**/*",
       ".agents/**/*",
       "package.json",
@@ -87,7 +89,8 @@
       "!bot/data/tmp/**/*",
       "!dist/**/*",
       "!**/.simple-workflow/**",
-      "!bot/call/test_*.py"
+      "!bot/call/test_*.py",
+      "!app/**/*.test.js"
     ],
     "extraMetadata": {
       "name": "makhsudov-ai-agent",

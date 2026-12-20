@@ -14,6 +14,7 @@ const { default: worker } = await import('./src/worker.js');
 const { verifyInitData, mergeFacts, InstanceHub } = await import('./src/accounts.js');
 const require = createRequire(import.meta.url);
 const { buildReport, startTelemetry } = require('../../bot/lib/telemetry.js');
+const { hashPayload } = require('../../bot/lib/live-approval.js');
 
 /** D1 ga o'xshash yupqa qatlam. */
 function d1() {
@@ -95,6 +96,63 @@ await t('overview: foydalanuvchi, faoliyat lentasi, statistika', async () => {
   assert.strictEqual(o.feed[0].status, 'running'); assert.strictEqual(o.feed[0].agent, 'Jackson'); assert.strictEqual(o.feed[0].title, 'Landing sahifa');
   assert(o.feed.some((j) => j.id === 6 && j.title === 'Kalkulyator'));
   assert.strictEqual(o.series.length, 30); assert.strictEqual(o.series[29].tokens, 1500);
+});
+
+await t('live approval: metadata-only request, signed binding, atomic consume and success/error result', async () => {
+  const { LIVE_ACTIONS } = await import('./src/live-actions.generated.js');
+  const sourceRegistry = require('../../shared/live-actions.json');
+  assert.deepStrictEqual([...LIVE_ACTIONS], sourceRegistry.actions, 'Cloud generated registry shared manba bilan mos');
+  const rid = '4f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c22';
+  const payload = { peer: 555, text: 'maxfiy matn' };
+  const payloadHash = hashPayload(payload);
+  const created = await call('/api/live/request', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY },
+    body: JSON.stringify({ id: rid, instanceId: ID, action: 'account.send', target: 'Dilnoza', payloadHash, ttlMs: 300000 }),
+  });
+  const createdBody = await created.json();
+  assert.strictEqual(created.status, 201, JSON.stringify(createdBody));
+  assert(!JSON.stringify(createdBody).includes('maxfiy matn'));
+  const poll = async () => (await call('/api/live/poll?instanceId=' + ID, { headers: { 'x-instance-key': KEY } })).json();
+  assert.deepStrictEqual((await poll()).requests, []);
+  const adminPost = (p, b) => call(p, { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-admin': '1', origin: BASE }, body: JSON.stringify(b) });
+  const decision = await adminPost('/admin/api/live-requests/decision', { id: rid, decision: 'approved' });
+  assert.strictEqual(decision.status, 200, await decision.text());
+  assert.strictEqual((await adminPost('/admin/api/live-requests/decision', { id: rid, decision: 'denied' })).status, 409);
+  const approved = (await poll()).requests.find((r) => r.id === rid);
+  assert(approved && approved.status === 'approved' && approved.token, JSON.stringify(approved));
+  assert.strictEqual(approved.payloadHash, payloadHash);
+  assert(!JSON.stringify(approved).includes('maxfiy matn'));
+  const binding = { id: rid, instanceId: ID, action: 'account.send', payloadHash };
+  const consume = (token, extra = {}) => call('/api/live/consume', { method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY }, body: JSON.stringify({ ...binding, token, ...extra }) });
+  assert.strictEqual((await consume('bad-token')).status, 403);
+  assert.strictEqual((await consume(approved.token, { action: 'live.delete' })).status, 403);
+  assert.strictEqual((await consume(approved.token, { payloadHash: '0'.repeat(64) })).status, 403);
+  const parallel = await Promise.all([consume(approved.token), consume(approved.token)]);
+  assert.deepStrictEqual(parallel.map((r) => r.status).sort((a, b) => a - b), [200, 403], 'parallel consume faqat bir marta bandlaydi');
+  assert.strictEqual((await consume(approved.token)).status, 403, 'bir marta ishlatiladigan token');
+  const result = (kind, extra = {}) => call('/api/live/result', { method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY }, body: JSON.stringify({ ...binding, token: approved.token, kind, ...extra }) });
+  assert.strictEqual((await result('executed', { action: 'live.delete' })).status, 403);
+  assert.strictEqual((await result('executed')).status, 200);
+  assert.strictEqual((await result('action_failed')).status, 403);
+
+  const rid2 = '5f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c33';
+  const payload2 = { peer: 555, text: 'reply', replyTo: 7 };
+  const hash2 = hashPayload(payload2);
+  const created2 = await call('/api/live/request', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY },
+    body: JSON.stringify({ id: rid2, instanceId: ID, action: 'live.reply', target: 'chat', payloadHash: hash2 }),
+  });
+  assert.strictEqual(created2.status, 201, await created2.text());
+  assert.strictEqual((await adminPost('/admin/api/live-requests/decision', { id: rid2, decision: 'approved' })).status, 200);
+  const approved2 = (await poll()).requests.find((r) => r.id === rid2);
+  const binding2 = { id: rid2, instanceId: ID, action: 'live.reply', payloadHash: hash2 };
+  const consume2 = await call('/api/live/consume', { method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY }, body: JSON.stringify({ ...binding2, token: approved2.token }) });
+  assert.strictEqual(consume2.status, 200);
+  const errorResult = await call('/api/live/result', { method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY }, body: JSON.stringify({ ...binding2, token: approved2.token, kind: 'action_failed' }) });
+  assert.strictEqual(errorResult.status, 200, "reservation'dan keyin xato natija ham yoziladi");
+  const overview = await (await call('/admin/api/overview', { headers: { cookie } })).json();
+  assert(overview.liveRequests.some((r) => r.id === rid && r.status === 'done'));
+  assert(overview.liveRequests.some((r) => r.id === rid2 && r.status === 'error' && r.result === 'action_failed'));
 });
 
 await t('litsenziya, hammaga xabar (hisobot javobida keladi), CSRF', async () => {
@@ -384,6 +442,18 @@ await t('WebSocket fallbak kaliti bo‘lmasa chipta bermaydi', async () => {
   assert(j.ok && !j.ws, JSON.stringify(j));
   const forged = await worker.fetch(new Request(BASE + `/api/instance/ws?i=${id}&t=1.${'a'.repeat(64)}`, { headers: { upgrade: 'websocket' } }), envNoSecret);
   assert.strictEqual(forged.status, 403);
+});
+
+await t('live request: per-instance 60/daqiqa rate limit', async () => {
+  const limitedInstance = '6f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c44';
+  const limitedRequest = '7f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c55';
+  for (let i = 0; i < 61; i++) {
+    const response = await call('/api/live/request', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': KEY },
+      body: JSON.stringify({ id: limitedRequest, instanceId: limitedInstance, action: 'not.allowlisted', payloadHash: '0'.repeat(64) }),
+    });
+    assert.strictEqual(response.status, i < 60 ? 400 : 429, `rate limit urinish #${i + 1}`);
+  }
 });
 
 console.log(`\nNATIJA: ${passed} ta sinov o'tdi`);

@@ -22,12 +22,15 @@ const ALLOWED_ROUTES = {
     /^\/api\/audit(\?n=\d{1,3})?$/,
     /^\/api\/activity(\?n=\d{1,3})?$/,
     /^\/api\/logs(\?n=\d{1,3})?$/,
+    /^\/api\/openbot$/,  // OpenBot holati (token qaytarilmaydi)
   ],
   POST: [
     /^\/api\/settings$/, // jamoa, avtomatlashtirish (doimiy bypass, avto-yuborish), yo'nalish
     /^\/api\/mode$/,     // vaqtinchalik to'liq / xavfsiz rejim
     /^\/api\/engine$/,   // AI dvigateli
+    /^\/api\/openbot$/,  // OpenBot agentini tanlash / ulanish sinovi
     /^\/api\/account$/,  // agent hisobini o'qish: tekshir / suhbatlar / o'qi (yubormaydi)
+    /^\/api\/live$/,     // desktop Live amallari: bot source=desktop + confirm=true check qiladi
     /^\/api\/chat-message$/,
     /^\/api\/task$/,
     /^\/api\/cancel$/,
@@ -62,7 +65,7 @@ function isAllowedRoute(method, endpoint) {
  * Panelga so'rov. Hech qachon reject qilmaydi: xatoda { ok: false, error } qaytaradi
  * (renderer'dagi eski fetch asosidagi apiCall bilan bir xil shakl).
  */
-function panelRequest({ port, token, method = 'GET', endpoint, body = null, host = '127.0.0.1' }) {
+function panelRequest({ port, token, desktopConfirmToken = '', method = 'GET', endpoint, body = null, host = '127.0.0.1' }) {
   return new Promise((resolve) => {
     method = String(method || 'GET').toUpperCase();
     if (!isAllowedRoute(method, endpoint)) {
@@ -98,6 +101,9 @@ function panelRequest({ port, token, method = 'GET', endpoint, body = null, host
       authorization: `Bearer ${token}`,
       'x-panel': '1', // panel CSRF tekshiruvi (Origin yo'q + to'g'ri Bearer)
     };
+    const desktopConfirmation = endpoint === '/api/live'
+      || (endpoint === '/api/account' && body?.source === 'desktop' && body?.confirm === true);
+    if (desktopConfirmToken && desktopConfirmation) headers['x-desktop-confirm'] = desktopConfirmToken;
     if (payload) {
       headers['content-type'] = 'application/json';
       headers['content-length'] = payload.length;

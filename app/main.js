@@ -21,6 +21,8 @@ const { panelRequest } = require('./panel-proxy');
 const setupTools = require('./setup-tools');
 const { mergeMissingEnv, migrateSession } = require('./runtime-config');
 const { normalizeDialerTarget } = require('./dialer');
+const { stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
+const { createAccount2faSignalParser, normalizeAccount2faPassword } = require('./account-auth');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BOT_DIR = (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')))
@@ -126,11 +128,44 @@ const MAX_LOG_BUFFER = 2000;
 const logBuffer = [];
 let panelPort = 8787;
 let panelToken = '';
+let desktopConfirmToken = '';
 // Ilovadan tashqarida (masalan, avto-ishga tushirish bilan) ishlayotgan bot: { pid }. Ilova unga ulanadi,
 // ikkinchi nusxani ishga tushirmaydi va uni to'xtatmaydi.
 let externalBot = null;
 let externalWatch = null;
 let externalRestarting = false;
+
+/**
+ * MCP rejimi: «Makhsudov AI Agent.exe --mcp-server» — OpenBot, Claude Desktop, Cursor uchun stdio MCP server.
+ * Node o'rnatish shart emas: dastur o'zini ELECTRON_RUN_AS_NODE bilan bot/mcp/server.js uchun ishga tushiradi.
+ * Oyna, tray va bot ochilmaydi; yagona nusxa qulfi olinmaydi (ilova ochiq bo'lsa ham ishlaydi). stdin/stdout to'g'ridan-to'g'ri o'tadi.
+ */
+function runMcpServer() {
+  if (app.dock) { try { app.dock.hide(); } catch { /* macOS emas */ } }
+  const dirs = getRuntimeDirs();
+  const at = process.argv.indexOf('--mcp-server');
+  const extra = process.argv.slice(at + 1).filter((a) => /^--(env-file|data-dir|version)(=|$)/.test(a) || !a.startsWith('--'));
+  const child = spawn(process.execPath, [path.join(BOT_DIR, 'mcp', 'server.js'), ...extra], {
+    cwd: BOT_DIR,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      BOT_ENV_FILE: dirs.envFile,
+      BOT_DATA_DIR: dirs.dataDir,
+      BOT_LOG_DIR: dirs.logDir,
+      BOT_PROJECTS_DIR: dirs.projectsDir,
+      ...(dirs.workDir ? { BOT_ROOT_DIR: dirs.workDir, STATE_FILE: dirs.stateFile } : {}),
+    },
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  child.on('error', (e) => { try { process.stderr.write(`[mcp] ishga tushmadi: ${e.message}\n`); } catch { /* yopiq */ } app.exit(1); });
+  child.on('exit', (code) => app.exit(code == null ? 1 : code));
+}
+if (process.argv.includes('--mcp-server')) {
+  runMcpServer();
+  return; // CommonJS: qolgan qism (oyna, tray, bot) MCP rejimida yuklanmaydi
+}
 
 // Yagona nusxa tekshiruvi (Single Instance Lock)
 const gotLock = app.requestSingleInstanceLock();
@@ -185,7 +220,7 @@ function sendSetupOperation(id, label, status, error = '') {
  * Sozlash buyrug'i alohida terminal ochmasdan ishlaydi. stdout/stderr ichidagi terminalga
  * uzatiladi; rendererga faqat holat yuboriladi (o'rnatuvchi natijasining xom chiqishi sir bo'lishi mumkin).
  */
-function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null, onDone = null, onOutput = null, spawnProcess = null, verify = null }) {
+function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = null, onDone = null, onOutput = null, onSafeOutput = null, spawnProcess = null, verify = null, redactOutput = false, interactiveStdin = false }) {
   if (setupProcesses.has(id)) return { ok: false, error: `${label}: jarayon allaqachon ishlamoqda` };
   let child;
   try {
@@ -195,7 +230,7 @@ function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = 
       env: env ? { ...process.env, ...env } : process.env,
       windowsHide: true,
       detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [interactiveStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
   } catch (e) {
     appendLog('error', `${label}: jarayonni ochib bo'lmadi: ${e.message}`);
@@ -232,6 +267,13 @@ function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = 
   };
   const collect = (chunk) => {
     const text = chunk.toString('utf8');
+    // Faqat explicitly allowed protocol parser'ga uzatamiz. Qolgan sirli
+    // output (QR URL, sessiya, API hash) log'ga va renderer'ga berilmaydi.
+    if (typeof onSafeOutput === 'function') {
+      try { onSafeOutput(text); } catch (e) { appendLog('error', `${label}: safe output callback xatosi`); }
+    }
+    // QR login url/session sirlarini renderer/internal log'ga yozmaymiz.
+    if (redactOutput) return;
     for (const line of text.split(/\r?\n/).filter(Boolean)) appendLog('info', `[${label}] ${line}`);
     if (typeof onOutput === 'function') {
       try { onOutput(text); } catch (e) { appendLog('error', `${label}: output callback xatosi: ${e.message}`); }
@@ -239,6 +281,11 @@ function runSetupProcess({ id, label, command, args = [], cwd = ROOT_DIR, env = 
   };
   child.stdout?.on('data', collect);
   child.stderr?.on('data', collect);
+  if (interactiveStdin) {
+    child.stdin?.on('error', () => {
+      if (!finished) finish('failed', 'Telegram kirish oqimi uzildi');
+    });
+  }
   child.on('error', (e) => finish('failed', e.message));
   child.on('close', (code, signal) => {
     if (code === 0) finish('done');
@@ -267,6 +314,29 @@ function getServerStatus() {
     restarting: externalRestarting,
     // PANEL_TOKEN renderer'ga berilmaydi: panel so'rovlari 'panel:api' IPC orqali shu jarayondan yuboriladi (A12).
   };
+}
+
+function desktopConfirmFile() {
+  return path.join(getRuntimeDirs().dataDir, 'desktop-confirm.token');
+}
+
+/** Desktop confirmation sirini .env/renderer'ga chiqarmasdan, runtime data faylida saqlaydi.
+ * Fon bot ham shu faylni o'qiydi; ilova qayta ochilganda ham token o'zgarmaydi. */
+function readDesktopConfirmToken() {
+  const file = desktopConfirmFile();
+  try {
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{64}$/.test(existing)) {
+      desktopConfirmToken = existing;
+      return desktopConfirmToken;
+    }
+  } catch { /* birinchi ishga tushirish */ }
+  desktopConfirmToken = require('crypto').randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, desktopConfirmToken, { encoding: 'utf8', mode: 0o600 });
+  } catch { /* xotira tokeni bilan fail-closed; tashqi bot uchun fayl talab qilinadi */ }
+  return desktopConfirmToken;
 }
 
 function readPanelCredentials() {
@@ -310,6 +380,7 @@ function attachExternalBot() {
   const ext = findExternalBot();
   if (!ext) return false;
   readPanelCredentials();
+  readDesktopConfirmToken();
   if (!externalBot || externalBot.pid !== ext.pid) {
     externalBot = ext;
     appendLog('success', `🔗 Bot fon rejimida allaqachon ishlayapti (PID: ${ext.pid}). Ilova unga ulandi: http://127.0.0.1:${panelPort}`);
@@ -363,6 +434,7 @@ function startBot() {
   }
 
   try {
+    readDesktopConfirmToken();
     botProcess = spawn(nodeBin, [BOT_SCRIPT], {
       cwd: BOT_DIR,
       env: {
@@ -371,12 +443,16 @@ function startBot() {
         BOT_DESKTOP_APP: '1',
         APP_VERSION: app.getVersion(),
         PANEL_TOKEN: panelToken,
+        DESKTOP_CONFIRM_TOKEN: desktopConfirmToken,
+        DESKTOP_CONFIRM_FILE: desktopConfirmFile(),
         PANEL_PORT: String(panelPort),
         BOT_ENV_FILE: envFile,
         BOT_DATA_DIR: dirs.dataDir,
         BOT_LOG_DIR: dirs.logDir,
         BOT_PROJECTS_DIR: dirs.projectsDir,
         ...(dirs.workDir ? { BOT_ROOT_DIR: dirs.workDir, STATE_FILE: dirs.stateFile } : {}),
+        // /mcp va OpenBot kartasi tayyor MCP sozlamasini ko'rsatishi uchun (dastur fayli «--mcp-server» bilan)
+        ...(app.isPackaged ? { MK_APP_EXE: process.execPath } : {}),
       },
       windowsHide: true, // ENG MUHIM: PowerShell/CMD oynasi MUTLAQO OCHILMAYDI!
       stdio: ['pipe', 'pipe', 'pipe']
@@ -846,6 +922,7 @@ ipcMain.handle('panel:api', async (event, req = {}) => {
   return panelRequest({
     port: panelPort,
     token: panelToken,
+    desktopConfirmToken,
     method: req && req.method,
     endpoint: req && req.endpoint,
     body: req && req.body,
@@ -1498,8 +1575,8 @@ function botLib(name) { return require(path.join(BOT_DIR, 'lib', name)); }
 function settingsLib() { process.env.BOT_DATA_DIR = getRuntimeDirs().dataDir; const s = botLib('settings.js'); s.initSettings(); return s; }
 // Har bir foydalanuvchi o'z AI kalitlarini oladi va ular faqat shu kompyuterdagi .env da turadi
 const SETUP_SECRET_KEYS = ['TELEGRAM_BOT_TOKEN', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ZAI_API_KEY', 'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY',
-  'CEREBRAS_API_KEY', 'MISTRAL_API_KEY', 'GITHUB_MODELS_TOKEN', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY'];
-const SETUP_ENV_KEYS = new Set([...SETUP_SECRET_KEYS, 'OWNER_ID', 'OWNER_NAME', 'AI_ENGINE', 'DEFAULT_MODE', 'TTS_VOICE', 'VOICE_REPLY', 'TELEMETRY', 'TELEMETRY_SHARE_NAME', 'TELEMETRY_SHARE_TASKS', 'SETUP_DONE', 'AGY_BIN', 'AGY_DIR', 'CLAUDE_BIN', 'CLAUDE_DIR']);
+  'CEREBRAS_API_KEY', 'MISTRAL_API_KEY', 'GITHUB_MODELS_TOKEN', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY', 'TG_API_HASH'];
+const SETUP_ENV_KEYS = new Set([...SETUP_SECRET_KEYS, 'OWNER_ID', 'OWNER_NAME', 'AI_ENGINE', 'DEFAULT_MODE', 'TTS_VOICE', 'VOICE_REPLY', 'TELEMETRY', 'TELEMETRY_SHARE_NAME', 'TELEMETRY_SHARE_TASKS', 'SETUP_DONE', 'AGY_BIN', 'AGY_DIR', 'CLAUDE_BIN', 'CLAUDE_DIR', 'TG_API_ID']);
 
 function engineStatus() {
   const A = botLib('antigravity.js');
@@ -1508,9 +1585,12 @@ function engineStatus() {
   const claudePath = A.findClaude(vars);
   const agyPath = A.findAgyBin(vars);
   const additional = cliEngines.detectEngines(vars).map((d) => ({ id: d.id, name: d.name, installed: true, ready: d.ready, path: d.path }));
+  let openbot = { installed: false, connected: false };
+  try { const OB = botLib('openbot.js'); openbot = { installed: OB.isInstalled(vars), connected: OB.isConnected(vars), site: OB.SITE }; } catch { /* modul yo'q: eski bot */ }
   return {
     claude: { installed: !!claudePath, ready: !!claudePath && A.claudeReady(vars), path: claudePath },
     agy: { installed: !!agyPath, ready: !!agyPath && A.agyReady(vars), path: agyPath },
+    openbot,
     additional,
     backup: { openrouter: !!vars.OPENROUTER_API_KEY, zai: !!vars.ZAI_API_KEY },
     engine: vars.AI_ENGINE || 'auto',
@@ -1540,6 +1620,169 @@ async function engineStatusDeep() {
   };
 }
 
+function agentAccountSession() {
+  const dirs = getRuntimeDirs();
+  const vars = readEnvVars();
+  const custom = String(vars.CALL_SESSION || '').replace(/\.session$/, '');
+  const source = path.join(BOT_DIR, 'call', 'kibriddin_call');
+  const runtime = path.join(dirs.dataDir, 'call', 'kibriddin_call');
+  const session = custom || (fs.existsSync(source + '.session') ? source : runtime);
+  return {
+    session,
+    configured: !!(vars.TG_API_ID && vars.TG_API_HASH),
+    hasSession: fs.existsSync(session + '.session'),
+  };
+}
+
+ipcMain.handle('account:status', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const state = agentAccountSession();
+  const vars = readEnvVars();
+  let sidecar = false;
+  let account = {};
+  try {
+    const base = String(vars.CALL_SIDECAR_URL || 'http://127.0.0.1:8791').replace(/\/+$/, '');
+    const r = await fetch(base + '/health', { headers: { 'x-call-secret': vars.CALL_SECRET || '' }, signal: AbortSignal.timeout(4000) });
+    if (r.ok) {
+      const j = await r.json();
+      sidecar = j.ok !== false;
+      if (j.name) account = { name: String(j.name).slice(0, 64), username: String(j.username || '').slice(0, 64) };
+    }
+  } catch { /* sidecar offline bo'lishi mumkin */ }
+  return { ok: true, ...state, sidecar, account };
+});
+
+function requestAccount2fa() {
+  const entry = setupProcesses.get('account:link');
+  if (!entry || entry.awaiting2fa) return;
+  entry.awaiting2fa = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('account:2fa-request', { operation: 'account:link' });
+  }
+}
+
+function closeAccount2faPrompt() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('account:2fa-close', { operation: 'account:link' });
+  }
+}
+
+ipcMain.handle('account:2faSubmit', async (event, { password } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const entry = setupProcesses.get('account:link');
+  if (!entry || !entry.awaiting2fa || !entry.child?.stdin || entry.child.stdin.destroyed) {
+    return { ok: false, error: '2FA so\'rovi faol emas' };
+  }
+  let cleanPassword;
+  try { cleanPassword = normalizeAccount2faPassword(password); }
+  catch (e) { return { ok: false, error: e.message }; }
+  entry.awaiting2fa = false;
+  try {
+    // Parol faqat child stdin'ga uzatiladi; log, disk yoki renderer state'ga yozilmaydi.
+    entry.child.stdin.write(`${cleanPassword}\n`, 'utf8');
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Telegram kirish oqimini ochib bo\'lmadi' };
+  }
+});
+
+ipcMain.handle('account:2faCancel', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const entry = setupProcesses.get('account:link');
+  if (!entry || !entry.child) return { ok: false, error: 'Telegram ulanishi faol emas' };
+  entry.awaiting2fa = false;
+  try { entry.child.stdin?.end(); } catch { /* jarayon allaqachon tugagan */ }
+  treeKill(entry.child);
+  return { ok: true };
+});
+
+ipcMain.handle('account:link', async (event, { apiId, apiHash } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const vars = readEnvVars();
+  const id = String(apiId || vars.TG_API_ID || '').trim();
+  const hash = String(apiHash || vars.TG_API_HASH || '').trim();
+  if (!/^\d{1,10}$/.test(id)) return { ok: false, error: 'Telegram API ID faqat raqamlardan iborat bo\'lishi kerak' };
+  if (hash.length < 16) return { ok: false, error: 'Telegram API hashni kiriting' };
+  const saved = writeEnvUpdates({ TG_API_ID: id, TG_API_HASH: hash });
+  if (!saved.ok) return saved;
+  const script = path.join(BOT_DIR, 'call', 'link-account.ps1');
+  if (!fs.existsSync(script)) return { ok: false, error: 'call/link-account.ps1 topilmadi' };
+  const dirs = getRuntimeDirs();
+  const parse2faSignal = createAccount2faSignalParser(requestAccount2fa);
+  return runSetupProcess({
+    id: 'account:link', label: 'Telegram agent hisobini ulash',
+    command: 'powershell.exe',
+    args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script],
+    cwd: path.dirname(script),
+    env: { BOT_ENV_FILE: dirs.envFile, BOT_DATA_DIR: dirs.dataDir, BOT_LOG_DIR: dirs.logDir, LOGIN_MODE: '1', LOGIN_QR_ONLY: '1', LOGIN_BROKER: '1' },
+    redactOutput: true,
+    interactiveStdin: true,
+    onSafeOutput: parse2faSignal,
+    onDone: closeAccount2faPrompt,
+    verify: async () => {
+      const s = agentAccountSession();
+      return s.hasSession ? { ok: true } : { ok: false, error: 'Sessiya hali yaratilmadi. QR-kodni skanerlab ko\'ring.' };
+    },
+  });
+});
+
+ipcMain.handle('account:attach', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: 'Telegramga yuborish uchun faylni tanlang',
+      properties: ['openFile'],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { ok: true, canceled: true };
+    const staged = stageAccountFile(picked.filePaths[0], getRuntimeDirs().dataDir);
+    return { ok: true, ...staged };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:release', async (event, { file } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    return releaseAccountFile(file, getRuntimeDirs().dataDir);
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:stageData', async (event, { dataUrl } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, ...stageAccountData(dataUrl, getRuntimeDirs().dataDir) }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:stageAudio', async (event, { dataUrl } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, ...stageAccountAudio(dataUrl, getRuntimeDirs().dataDir) }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:saveMedia', async (event, { dataUrl, name } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const decoded = decodeAccountMedia(dataUrl);
+    const base = String(name || 'telegram-media')
+      .replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
+      .replace(/\.[A-Za-z0-9]{1,10}$/, '')
+      .trim().slice(0, 100) || 'telegram-media';
+    const picked = await dialog.showSaveDialog(mainWindow, {
+      title: 'Telegram media’ni saqlang',
+      defaultPath: path.join(app.getPath('downloads'), `${base}${decoded.extension}`),
+      filters: [{ name: 'Telegram media', extensions: [decoded.extension.slice(1)] }],
+    });
+    if (picked.canceled || !picked.filePath) return { ok: true, canceled: true };
+    fs.writeFileSync(picked.filePath, decoded.buffer);
+    return { ok: true, path: picked.filePath, name: path.basename(picked.filePath), size: decoded.buffer.length };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:read', async (event, { file } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, ...readAccountFile(file, getRuntimeDirs().dataDir) }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
 ipcMain.handle('setup:status', (event) => {
   if (!isTrustedSender(event)) return { ok: false, needed: false, error: 'Ruxsat yo\'q' };
   try {
@@ -1561,7 +1804,8 @@ ipcMain.handle('setup:read', (event) => {
     }
     let cloud = { linked: false };
     try { const c = JSON.parse(fs.readFileSync(path.join(getRuntimeDirs().dataDir, 'cloud.json'), 'utf8')); cloud = { linked: !!c.session, firstName: c.firstName || '' }; } catch { /* hali kirilmagan */ }
-    return { ok: true, settings, env, engines: engineStatus(), cloud };
+    const agent = agentAccountSession();
+    return { ok: true, settings, env, engines: engineStatus(), cloud, agentAccount: { configured: agent.configured, hasSession: agent.hasSession } };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 

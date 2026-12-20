@@ -46,6 +46,9 @@ async function main() {
 
   assert.strictEqual(isAllowedRoute('GET', '/api/activity?n=100'), true, 'desktop proxy activity route');
   assert.strictEqual(isAllowedRoute('POST', '/api/account-send-request'), false, "maxfiy POST yo'llari yopiq qoladi");
+  assert.strictEqual(isAllowedRoute('POST', '/api/live'), true, "desktop Live yo'li ruxsat etiladi");
+  assert.strictEqual(isAllowedRoute('POST', '/api/live-request'), false, "admin request yo'li desktop proxy'ga kirmaydi");
+  assert.strictEqual(isAllowedRoute('POST', '/api/live/../account-send-request'), false, "yo'l traversal rad etiladi");
 
   const stateDir = path.join(dir, 'automation');
   fs.mkdirSync(stateDir, { recursive: true });
@@ -75,6 +78,19 @@ async function main() {
   assert.strictEqual(recovered, 1, 'restartdan keyin dedup takror javob bermaydi');
   const finalState = JSON.parse(fs.readFileSync(path.join(stateDir, 'telegram-automation-state.json'), 'utf8'));
   assert.strictEqual(finalState.outbox.length, 0, 'outbox muvaffaqiyatli yuborilgandan sonra tozalanadi');
+
+  // Desktop confirmation token .env/renderer'ga chiqmasdan runtime fayldan o'qiladi.
+  const confirmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-confirm-'));
+  const confirmToken = 'b'.repeat(64);
+  fs.writeFileSync(path.join(confirmDir, 'desktop-confirm.token'), confirmToken);
+  const childEnv = { ...process.env, BOT_DATA_DIR: confirmDir, BOT_ENV_FILE: path.join(confirmDir, 'missing.env'), EXPECTED_CONFIRM: confirmToken };
+  delete childEnv.DESKTOP_CONFIRM_TOKEN;
+  delete childEnv.DESKTOP_CONFIRM_FILE;
+  const configPath = path.join(__dirname, '../lib/config.js');
+  const script = `const c = require(${JSON.stringify(configPath)}); if (c.DESKTOP_CONFIRM_TOKEN !== process.env.EXPECTED_CONFIRM) throw new Error('token fayl o\\'qilmadi');`;
+  const confirmCheck = require('child_process').spawnSync(process.execPath, ['-e', script], { env: childEnv, encoding: 'utf8' });
+  assert.strictEqual(confirmCheck.status, 0, confirmCheck.stderr);
+  fs.rmSync(confirmDir, { recursive: true, force: true });
 
   const renderer = fs.readFileSync(path.join(__dirname, '../../app/renderer/activity.js'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '../../app/renderer/index.html'), 'utf8');

@@ -16,7 +16,8 @@
  * mamlakat (Cloudflare IP dan aniqlaydi; IP ning o'zi saqlanmaydi). Xabarlar, fayllar, kalitlar hech qachon kelmaydi.
  */
 import { ASSETS } from './assets.generated.js';
-import { accountsRoute } from './accounts.js';
+import { LIVE_ACTIONS } from './live-actions.generated.js';
+import { accountsRoute, wake } from './accounts.js';
 
 export { InstanceHub } from './accounts.js';
 
@@ -166,12 +167,19 @@ async function report(req, env, now) {
 async function overview(env, now) {
   const db = env.DB;
   const since = dayKey(now - 29 * DAY);
-  const [lics, insts, days, notice] = await Promise.all([
+  const [lics, insts, days, notice, live] = await Promise.all([
     db.prepare('SELECT * FROM licenses ORDER BY created_at').all(),
     db.prepare('SELECT * FROM instances ORDER BY last_seen DESC').all(),
     db.prepare('SELECT * FROM days WHERE date >= ?').bind(since).all(),
     getMeta(db, 'notice'),
+    db.prepare('SELECT * FROM live_requests ORDER BY created_at DESC LIMIT 50').all(),
   ]);
+  const liveRows = live.results || [];
+  const liveView = (r) => ({
+    id: r.id, instanceId: r.instance_id, action: str(r.action, 40), target: str(r.target, 80),
+    status: str(r.status, 14), createdAt: num(r.created_at), expiresAt: num(r.expires_at),
+    decidedAt: num(r.decided_at), consumedAt: num(r.consumed_at), result: str(r.result, 40),
+  });
   const byInst = new Map();
   for (const d of days.results) {
     if (!byInst.has(d.instance_id)) byInst.set(d.instance_id, new Map());
@@ -203,6 +211,7 @@ async function overview(env, now) {
       firstSeen: x.first_seen, lastSeen: x.last_seen, online: now - x.last_seen < ONLINE_MS,
       today: range(x.id, 1), week: range(x.id, 7), month: range(x.id, 30), providers: parse(x.providers, {}), product: x.product || '',
       activity: a ? { ...a, recent: (a.recent || []).slice(0, 15) } : null, _activity: a,
+      live: liveRows.filter((r) => r.instance_id === x.id).slice(0, 10).map(liveView),
     };
   };
   const all = insts.results.map(view);
@@ -226,6 +235,7 @@ async function overview(env, now) {
   feed.sort((a, b) => (b.status === 'running') - (a.status === 'running') || (b.endedAt || b.startedAt) - (a.endedAt || a.startedAt));
   return {
     now, brand: brandOf(env), notice: notice || null, feed: feed.slice(0, 60), customers, series,
+    liveRequests: liveRows.map(liveView),
     totals: { customers: customers.length, instances: all.length, online: all.filter((x) => x.online).length },
   };
 }
@@ -299,6 +309,25 @@ async function adminApi(req, env, url, now) {
   if (req.method !== 'POST') return json(404, { error: 'topilmadi' });
   if (!csrfOk(req, url)) return json(403, { error: 'csrf' });
   let b; try { b = await readJson(req); } catch { return json(400, { ok: false, error: 'json emas' }); }
+  if (p === '/admin/api/live-requests/decision') {
+    const id = String(b.id || '').toLowerCase();
+    if (!UUID.test(id)) return json(400, { ok: false, error: 'request id' });
+    const decision = b.decision === 'approved' ? 'approved' : b.decision === 'denied' ? 'denied' : '';
+    if (!decision) return json(400, { ok: false, error: 'decision' });
+    const r = await db.prepare('SELECT * FROM live_requests WHERE id = ?').bind(id).first();
+    if (!r) return json(404, { ok: false, error: 'so\'rov topilmadi' });
+    if (!LIVE_ACTIONS.has(r.action)) return json(400, { ok: false, error: 'noma\'lum Live action' });
+    if (r.consumed_at || r.status !== 'pending') return json(409, { ok: false, error: 'so\'rov allaqachon yopilgan' });
+    if (decision === 'approved' && num(r.expires_at) < now) return json(410, { ok: false, error: 'so\'rov muddati o\'tgan' });
+    // Faqat pending holatdagi so'rov qaror qabul qiladi; parallel Tasdiq/Rad
+    // ikinci decision'ni o'chira olmaydi.
+    const saved = await db.prepare(
+      "UPDATE live_requests SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND consumed_at IS NULL",
+    ).bind(decision, now, id).run();
+    if (Number(saved?.meta?.changes || 0) !== 1) return json(409, { ok: false, error: 'so\'rov holati o\'zgargan' });
+    await wake(env, r.instance_id, 'live');
+    return json(200, { ok: true, id, status: decision });
+  }
   if (p === '/admin/api/licenses') {
     const bytes = crypto.getRandomValues(new Uint8Array(18));
     const key = 'mk_' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

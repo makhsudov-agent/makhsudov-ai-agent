@@ -15,10 +15,20 @@ Sizning nazoratingiz ostida ishlaydigan professional avtonom AI dasturlash va mu
 ## Yuklab olish va o'rnatish
 
 1. **Releases** bo'limidan (yoki Telegramda yuborilgan) **`Makhsudov-AI-Agent-<versiya>.zip`** ni yuklab oling, ZIP'dan chiqaring va ichidagi `Makhsudov-AI-Agent-Setup-<versiya>.exe` ni ishga tushiring.
-2. Dastur birinchi ochilganda **Sozlash ustasi** chiqadi: o'z Telegram botingiz, Telegram orqali hisobga kirish, ism va agentlar ismlari, AI dvigateli (Claude yoki tekin Google Antigravity) va o'zingizning AI kalitlaringiz, ovoz, kompyuter boshqaruvi. Har qadamda qisqa qo'llanma bor.
+2. Dastur birinchi ochilganda **Sozlash ustasi** chiqadi: o'z Telegram botingiz, Telegram orqali hisobga kirish, ism va agentlar ismlari, AI dvigateli (Claude, OpenBot agenti yoki tekin Google Antigravity) va o'zingizning AI kalitlaringiz, ovoz, kompyuter boshqaruvi. Har qadamda qisqa qo'llanma bor.
 3. Telegramda botingizga yozing yoki botdagi **Boshqaruv** tugmasi bilan Mini App'ni oching. Tamom.
 
 Qisqa qo'llanma: [docs/ORNATISH.md](docs/ORNATISH.md). **Claude'ning tekin tarifida** Claude Code ishlamaydi: unda ustada Google Antigravity'ni ulang (Google akkaunt bilan tekin) yoki «Jamoa» belgili kalitlardan birini qo'ying.
+
+## 🤝 OpenBot bilan
+
+[OpenBot](https://openbot.run) o'rnatilgan bo'lsa, Claude Code shart emas: vazifalarni sizning OpenBot agentingiz o'zingiz ulagan provayder (masalan Claude) bilan bajaradi. Teskari yo'nalishda OpenBot agentlari MCP server orqali botga vazifa beradi, ish holatini kuzatadi va to'xtatadi.
+
+1. OpenBot'ni o'rnating, OpenBot hisobingiz bilan kiring va AI provayderni ulang.
+2. Agent chatining yon panelidagi sozlamalarda **Permissions → «Local scripts»** ni yoqing.
+3. Sozlash ustasida **OpenBot** (yoki **Avto**) ni tanlang va Telegramda ⚙️ Sozlamalar → 🤖 AI dvigateli → **🤝 OpenBot: agent va sinov** → **🧪 Sinash** (`/openbot`).
+
+Avto rejimda tartib: Claude Code (kirilgan bo'lsa) → OpenBot agenti (Claude yo'q yoki limiti tugasa) → Antigravity / boshqa AI CLI → tekin modellar. To'liq qo'llanma: [docs/OPENBOT.md](docs/OPENBOT.md).
 
 Manba koddan ishlatish (dasturchilar uchun): `ORNATISH.bat`, keyin `MAKHSDUVOV-AGENTS-APP.bat`. Foydalanuvchilarga yuboriladigan ZIP: `npm run build:win`, keyin `npm run release:zip`.
 
@@ -48,7 +58,7 @@ Bot endi har bir xabarni (matn ham, ovoz ham) o'zi to'g'ri joyga yo'naltiradi. B
 - **Maxfiylik:** hisobdagi xabarlar, ismlar va kontaktlar AI provayderga **yuborilmaydi**. AI faqat sizning buyrug'ingizni tahlil qiladi; ismni topish va natijani ko'rsatish kompyuteringizda bajariladi.
 - **Aqlli tugmalar:** chatbot javobi ostida «👥 Jamoaga topshir» (katta ishga o'xshasa) va «↩️ Kamola ga yuborish» (agent hisobiga yaqinda yozgan odamga Reply qilmay javob yozgan bo'lsangiz).
 - **🧭 Yo'nalish** (⚙️ Sozlamalar): doimiy rejim: 🤖 Avto · 💬 Chatbot · 👥 Jamoa (avvalgidek hammasi jamoaga) · 📱 Hisob. Standart: `.env` da `ROUTE_DEFAULT=auto`. **📋 Holat** hozirgi yo'nalishni ko'rsatadi.
-- **🔌 MCP server** (`bot/mcp/server.js`, loyiha ildizida `.mcp.json`): tizim Claude Code, Claude Desktop, Cursor kabi istalgan MCP mijozga 9 ta asbob bilan ochiladi — `hisob_yangi_xabarlar`, `hisob_suhbatlar`, `hisob_chatni_oqi`, `hisob_xabar_yubor` (faqat sizning ✅ tasdig'ingiz bilan), `jamoaga_vazifa`, `jamoa_holati`, `xotira_qidir`, `egasiga_xabar`, `tizim_holati`. Har chaqiruv `bot/data/mcp-audit.jsonl` ga yoziladi. Botda: `/mcp`.
+- **🔌 MCP server** (`bot/mcp/server.js`, loyiha ildizida `.mcp.json`; o'rnatilgan dasturda `Makhsudov AI Agent.exe --mcp-server`, Node shart emas): tizim OpenBot, Claude Code, Claude Desktop, Cursor kabi istalgan MCP mijozga 13 ta asbob bilan ochiladi — `hisob_yangi_xabarlar`, `hisob_suhbatlar`, `hisob_chatni_oqi`, `hisob_xabar_yubor` (faqat sizning ✅ tasdig'ingiz bilan), `jamoaga_vazifa`, `ish_holati`, `ishni_toxtat`, `jamoa_holati`, `loyihalar`, `dvigatel_holati`, `xotira_qidir`, `egasiga_xabar`, `tizim_holati`. Sozlamalarni o'zi topadi (manba kod yoki o'rnatilgan dastur papkasi). Har chaqiruv `data/mcp-audit.jsonl` ga yoziladi. Botda: `/mcp`.
 - **Xavfsizlik tuzatishlari:** panel endi tokensiz «desktop» sarlavhasini qabul qilmaydi (ilova tokeni bilan ishlaydi); JARVIS fayl asboblari faqat loyiha papkasi ichida, `.env`/sessiya/data ga yo'q; `.gitignore` ga `*.session`, `.env`, `settings.local.json` qo'shildi; dumaloq video izohiga Reply ham agent hisobidan javob bo'lib ketadi.
 
 ## Yangi (2026-12-14): tizim holati, kiruvchi xabarlar, agent akkaunti
@@ -188,7 +198,7 @@ Botda hech qanday `/buyruq` yozish shart emas va «/» menyusi bo'sh. Pastdagi d
 | 🧠 Xotira | ➕ Fakt qo'shish · 📌 Qoida qo'shish · 🔎 Qidirish · 🗑 O'chirish (yozuvlar tugma bo'lib chiqadi) · 🖥 Mini App'da tahrirlash |
 | 📱 Hisob | 📥 Yangi xabarlar · 💬 Suhbatlar (bosilsa o'qiladi, ✍️ Javob yozish) · ✍️ Xabar yozish · 👻 Kuzatuv |
 | 📞 Qo'ng'iroq | Avval tasdiq so'raydi; qo'ng'iroq paytida 📵 Uzish |
-| ⚙️ Sozlamalar | 🔐 Ruxsat rejimi · 🧭 Yo'nalish · 🤖 AI dvigateli (Avto, Claude, Antigravity, Zaxira, OpenRouter, DeepSeek, Groq, Gemini, OpenAI) · 🔊 Ovozli javob (Har doim / Ovozli savolga / O'chiq, 🎧 Ovoz tanlash) · 👥 Jamoa ismlari · 🖱 Kompyuter boshqaruvi · 👻 Kuzatuv · 💰 Xarajat (📅 Bugungi hisobot) · 🩺 Tizimni tekshirish (📜 Log, 🔌 MCP, 🖥 Panel) · 🧰 Asboblar |
+| ⚙️ Sozlamalar | 🔐 Ruxsat rejimi · 🧭 Yo'nalish · 🤖 AI dvigateli (Avto, Claude, OpenBot (🤝 agent va sinov), Antigravity, Zaxira, OpenRouter, DeepSeek, Groq, Gemini, OpenAI) · 🔊 Ovozli javob (Har doim / Ovozli savolga / O'chiq, 🎧 Ovoz tanlash) · 👥 Jamoa ismlari · 🖱 Kompyuter boshqaruvi · 👻 Kuzatuv · 💰 Xarajat (📅 Bugungi hisobot) · 🩺 Tizimni tekshirish (📜 Log, 🔌 MCP, 🖥 Panel) · 🧰 Asboblar |
 | ❓ Yordam | Qisqa yo'riqnoma, 🧰 Asboblar, 🩺 Tekshirish |
 
 **🧰 Asboblar:** 🕒 Navbat · 📅 Kunlik hisobot · 📝 Vazifa berish · 👥 Agentlar · 📜 Log · 🔌 MCP server · 🖥 Panel havolasi · 🧠 JARVIS · 🎧 Ovoz namunalari · 💁‍♀️ Reception.
@@ -366,6 +376,8 @@ node bot/test/activity-test.js   # activity API, persistent dedup/outbox va prox
 node bot/test/run-test.js        # hammasi
 node bot/test/intent-test.js     # yo'naltirgich: 36 ta ibora
 TEST_ONLY=rejimlar node bot/test/run-test.js   # faqat 3 rejim + MCP
+node bot/test/openbot-test.js    # OpenBot: ulanish, agent tanlash, dvigatel tartibi (soxta OpenBot bilan)
+node bot/test/mcp-test.js        # MCP server: sozlamalarni topish, 13 asbob, JSON-RPC
 ```
 
 Soxta Telegram, soxta STT va soxta `claude` bilan ishlaydi: token/kalit kerak emas, haqiqiy `.env`, `projects/` va loglarga tegmaydi (vaqtinchalik papkalar).

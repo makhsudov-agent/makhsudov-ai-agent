@@ -1387,9 +1387,57 @@ function playChimeSound(type = 'success') {
 // -------------------------------------------------------------
 let updateSimulationActive = false;
 let updateReleasesUrl = '';
+let updateNoticeVersion = '';
+let updatePollTimer = null;
+let updateCheckInFlight = false;
+
+function notifyUpdate(res, force = false) {
+  if (!res.hasUpdate || !res.latestVersion) return;
+  const version = String(res.latestVersion);
+  const isNew = updateNoticeVersion !== version;
+  if (isNew) updateNoticeVersion = version;
+  if (!isNew && !force) return;
+  showToast(`🚀 Yangi dastur talqini topildi: v${version}!`, 'success');
+  playChimeSound('alert');
+}
+
+function startUpdatePolling() {
+  if (updatePollTimer) return;
+  updatePollTimer = setInterval(() => {
+    // Updates viewingda qo'lda tekshirish yetarli; fonda esa yangi release
+    // bildirishnomasi bir marta ko'rsatiladi.
+    if (state.activeView !== 'updates') checkUpdatesAndRender(true);
+  }, 15 * 60 * 1000);
+}
+
+function renderUpdateChangelog(res) {
+  const version = res.hasUpdate ? (res.latestVersion || res.currentVersion) : (res.currentVersion || res.latestVersion);
+  const chip = $('#changelogVerChip');
+  if (chip) chip.textContent = `v${version || '—'} Yangiliklari`;
+  const container = $('#changelogItemsContainer');
+  if (!container) return;
+  const notes = Array.isArray(res.changelog)
+    ? res.changelog.map((note) => String(note || '').trim()).filter(Boolean)
+    : [];
+  container.innerHTML = notes.length
+    ? notes.map((note) => `<div class="changelog-item"><span class="ci-bullet">•</span><div><p>${escapeHtml(note)}</p></div></div>`).join('')
+    : '<div class="changelog-item"><div><p>Bu release uchun changelog manbada ko\'rsatilmagan.</p></div></div>';
+}
+
+function renderUpdateHero(res) {
+  const subtitle = $('#updateHeroSubtitle');
+  if (!subtitle) return;
+  const parts = [`Joriy versiya: v${res.currentVersion || '—'}`];
+  if (res.hasUpdate) parts.push(`Yangi versiya: v${res.latestVersion || '—'}`);
+  if (res.releaseName) parts.push(res.releaseName);
+  if (res.releaseDate) parts.push(`Release sanasi: ${res.releaseDate}`);
+  if (res.assetSize) parts.push(`Hajmi: ${res.assetSize}`);
+  subtitle.textContent = parts.join(' · ');
+}
 
 async function checkUpdatesAndRender(silent = false) {
-  if (!window.desktopAPI) return;
+  if (!window.desktopAPI || updateCheckInFlight) return;
+  updateCheckInFlight = true;
   const btnCheck = $('#btnCheckUpdatesNow');
   if (btnCheck && !silent) {
     btnCheck.disabled = true;
@@ -1400,6 +1448,8 @@ async function checkUpdatesAndRender(silent = false) {
     const res = await desktopAPI.checkUpdate({ simulate: updateSimulationActive });
     if (!res || res.ok === false) throw new Error((res && res.error) || 'Update so’rovi bajarilmadi.');
     updateReleasesUrl = res.releasesUrl || '';
+    renderUpdateChangelog(res);
+    renderUpdateHero(res);
     if (res.updateError && !silent) showToast(`Update manifestini bo'lmadi: ${res.updateError}`, 'warn');
     const releasesButton = $('#btnOpenReleasesPage');
     if (releasesButton) releasesButton.style.display = updateReleasesUrl ? 'inline-flex' : 'none';
@@ -1426,9 +1476,6 @@ async function checkUpdatesAndRender(silent = false) {
         updateStateBadge.className = 'key-status-badge untested';
         updateStateBadge.textContent = `🚀 Yangi talqin: v${res.latestVersion}`;
       }
-      if (updateHeroSubtitle) {
-        updateHeroSubtitle.innerHTML = `Yangi versiya (${res.releaseName || 'v' + res.latestVersion}) tayyor! Hajmi: <b>${res.assetSize || 'ma’lum emas'}</b>.`;
-      }
       if (btnDownload) {
         btnDownload.style.display = res.updateConfigured === false ? 'none' : 'inline-flex';
         btnDownload.textContent = `⚡ Hozir yangilash (v${res.latestVersion})`;
@@ -1437,10 +1484,7 @@ async function checkUpdatesAndRender(silent = false) {
         updateHeroSubtitle.textContent = 'Update manzili sozlanmagan. Yangi release’ni manuel yuklang.';
       }
 
-      if (!silent) {
-        showToast(`🚀 Yangi dastur talqini topildi: v${res.latestVersion}!`, 'success');
-        playChimeSound('alert');
-      }
+      notifyUpdate(res, !silent);
     } else if (res.updateError) {
       if (tbUpdateAlertChip) tbUpdateAlertChip.style.display = 'none';
       if (navUpdateBadge) navUpdateBadge.style.display = 'none';
@@ -1458,9 +1502,6 @@ async function checkUpdatesAndRender(silent = false) {
         updateStateBadge.className = 'key-status-badge success';
         updateStateBadge.textContent = '🟢 Tizim yangilangan';
       }
-      if (updateHeroSubtitle) {
-        updateHeroSubtitle.textContent = `Dastur eng so'nggi barqaror talqinda (v${res.currentVersion || '—'}) ishlamoqda.`;
-      }
       if (btnDownload) btnDownload.style.display = 'none';
 
       if (!silent) {
@@ -1471,6 +1512,7 @@ async function checkUpdatesAndRender(silent = false) {
   } catch (err) {
     if (!silent) showToast(`Yangilanishni tekshirishda xato: ${err.message}`, 'error');
   } finally {
+    updateCheckInFlight = false;
     if (btnCheck) {
       btnCheck.disabled = false;
       btnCheck.textContent = '🔄 Yangilanishlarni tekshirish';
@@ -1826,4 +1868,5 @@ window.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => {
     checkUpdatesAndRender(true);
   }, 1200);
+  startUpdatePolling();
 });

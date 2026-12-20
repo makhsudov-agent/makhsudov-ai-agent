@@ -24,6 +24,7 @@
  * Mini App kuzatuvi 45 soniyada bir.
  */
 import { ASSETS } from './assets.generated.js';
+import { LIVE_ACTIONS } from './live-actions.generated.js';
 
 const TG_PUBKEY_PROD = 'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -214,6 +215,135 @@ async function instanceAuth(req, db, id) {
   const inst = await db.prepare('SELECT id, key_hash FROM instances WHERE id = ?').bind(String(id).toLowerCase()).first();
   if (inst && !safeEq(inst.key_hash, keyHash)) return { ok: false, status: 403 };
   return { ok: true, exists: !!inst, keyHash };
+}
+
+// ---------------------------------------------------------------- Telegram Live admin approval
+// Faqat action + sanitized target + payload hash admin'ga boradi. Xabar/media/token lokal qoladi.
+const liveTarget = (v) => str(v, 80).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+const liveSecret = (env) => String(env.HUB_SECRET || env.ADMIN_TOKEN || '');
+async function liveToken(env, id, expiresAt, action, payloadHash) {
+  const secret = liveSecret(env);
+  if (!secret) return '';
+  const binding = `live:${id}:${expiresAt}:${action}:${payloadHash}`;
+  return `${expiresAt}.${id}.${await hmacHex(secret, binding)}`;
+}
+async function liveTokenOk(env, id, expiresAt, token, action, payloadHash, now, allowExpired = false) {
+  const secret = liveSecret(env);
+  if (!secret || (!allowExpired && Number(expiresAt) <= now)) return false;
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || Number(parts[0]) !== Number(expiresAt) || parts[1] !== id) return false;
+  const binding = `live:${id}:${expiresAt}:${action}:${payloadHash}`;
+  return safeEq(parts[2], await hmacHex(secret, binding));
+}
+async function liveAuth(req, db, id, { register = false, now = Date.now(), product = '' } = {}) {
+  const auth = await instanceAuth(req, db, id);
+  if (!auth.ok) return auth;
+  if (auth.exists) return auth;
+  if (!register) return { ok: false, status: 403 };
+  if (await limited(db, 'live-reg:' + ipOf(req), 20, 3600000, now)) return { ok: false, status: 429 };
+  const instanceId = String(id).toLowerCase();
+  await db.prepare('INSERT INTO instances (id, key_hash, first_seen, last_seen, product) VALUES (?, ?, ?, ?, ?)')
+    .bind(instanceId, auth.keyHash, now, now, str(product, 60)).run();
+  return { ...auth, exists: true };
+}
+
+async function liveRequest(req, env, now) {
+  if (req.method !== 'POST') return json(405, { ok: false });
+  let b; try { b = await readBody(req, 16384); } catch { return json(400, { ok: false, error: 'json yoki hajm xatosi' }); }
+  const id = String(b.id || '').toLowerCase();
+  if (!UUID.test(id)) return json(400, { ok: false, error: 'request id' });
+  const instanceId = String(b.instanceId || '').toLowerCase();
+  if (!UUID.test(instanceId)) return json(400, { ok: false, error: 'instance id' });
+  const auth = await liveAuth(req, env.DB, instanceId, { register: true, now, product: b.product });
+  if (!auth.ok) return json(auth.status || 403, { ok: false, error: 'o\'rnatma kaliti' });
+  if (await limited(env.DB, 'live-request:' + instanceId, 60, 60000, now)) return json(429, { ok: false, error: 'juda ko\'p Live so\'rovi' });
+  const action = str(b.action, 40);
+  if (!LIVE_ACTIONS.has(action)) return json(400, { ok: false, error: 'noma\'lum action' });
+  const payloadHash = str(b.payloadHash, 64).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(payloadHash)) return json(400, { ok: false, error: 'payload hash' });
+  const old = await env.DB.prepare('SELECT id FROM live_requests WHERE id = ?').bind(id).first();
+  if (old) return json(409, { ok: false, error: 'request mavjud' });
+  const ttl = Math.max(60000, Math.min(900000, num(b.ttlMs, 300000)));
+  const expiresAt = now + ttl;
+  await env.DB.prepare(
+    'INSERT INTO live_requests (id, instance_id, action, target, payload_hash, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, \'pending\', ?, ?)',
+  ).bind(id, instanceId, action, liveTarget(b.target), payloadHash, now, expiresAt).run();
+  return json(201, { ok: true, id, status: 'pending', expiresAt });
+}
+
+async function livePoll(req, env, url, now) {
+  if (req.method !== 'GET') return json(405, { ok: false });
+  const id = String(url.searchParams.get('instanceId') || '').toLowerCase();
+  const auth = await liveAuth(req, env.DB, id);
+  if (!auth.ok) return json(auth.status || 403, { ok: false, error: 'o\'rnatma kaliti' });
+  if (softLimited('live-poll:' + id, 240, 60000, now)) return json(429, { ok: false, error: 'juda tez', poll: 10 });
+  const rows = await env.DB.prepare(
+    "SELECT * FROM live_requests WHERE instance_id = ? AND status IN ('approved', 'denied') AND consumed_at IS NULL AND expires_at >= ? ORDER BY created_at LIMIT 10",
+  ).bind(id, now).all();
+  const requests = [];
+  for (const r of rows.results || []) {
+    if (r.status === 'denied') {
+      const claimed = await env.DB.prepare(
+        "UPDATE live_requests SET consumed_at = ? WHERE id = ? AND status = 'denied' AND consumed_at IS NULL",
+      ).bind(now, r.id).run();
+      if (Number(claimed?.meta?.changes || 0) !== 1) continue;
+      requests.push({ id: r.id, action: r.action, target: r.target, payloadHash: r.payload_hash, status: 'denied', expiresAt: r.expires_at });
+      continue;
+    }
+    const token = await liveToken(env, r.id, r.expires_at, r.action, r.payload_hash);
+    if (!token) continue;
+    requests.push({ id: r.id, action: r.action, target: r.target, payloadHash: r.payload_hash, status: 'approved', token, expiresAt: r.expires_at });
+  }
+  return json(200, { ok: true, requests });
+}
+
+async function liveConsume(req, env, now) {
+  if (req.method !== 'POST') return json(405, { ok: false });
+  let b; try { b = await readBody(req, 16384); } catch { return json(400, { ok: false, error: 'json' }); }
+  const id = String(b.id || '').toLowerCase();
+  const instanceId = String(b.instanceId || '').toLowerCase();
+  const action = String(b.action || '');
+  const payloadHash = String(b.payloadHash || '').toLowerCase();
+  const auth = await liveAuth(req, env.DB, instanceId);
+  if (!auth.ok) return json(auth.status || 403, { ok: false, error: 'o\'rnatma kaliti' });
+  if (await limited(env.DB, 'live-consume:' + instanceId, 240, 60000, now)) return json(429, { ok: false, error: 'juda ko\'p consume urinishlari' });
+  const r = await env.DB.prepare('SELECT * FROM live_requests WHERE id = ? AND instance_id = ?').bind(id, instanceId).first();
+  if (!r || r.status !== 'approved' || r.consumed_at) return json(403, { ok: false, error: 'so\'rov yaroqsiz yoki ishlatilgan' });
+  if (action !== r.action || payloadHash !== r.payload_hash) return json(403, { ok: false, error: 'action yoki payload hash' });
+  if (!(await liveTokenOk(env, id, r.expires_at, b.token, r.action, r.payload_hash, now))) return json(403, { ok: false, error: 'token' });
+  // D1 conditional update: parallel consume'lardan faqat biri approved + unconsumed
+  // holatni o'zgartira oladi. Handler consume javobidan keyin chaqiriladi.
+  const claimed = await env.DB.prepare(
+    "UPDATE live_requests SET status = 'consuming', consumed_at = ?, result = 'executing' WHERE id = ? AND instance_id = ? AND status = 'approved' AND consumed_at IS NULL",
+  ).bind(now, id, instanceId).run();
+  if (Number(claimed?.meta?.changes || 0) !== 1) return json(403, { ok: false, error: 'so\'rov allaqachon bandlangan' });
+  return json(200, { ok: true });
+}
+
+async function liveResult(req, env, now) {
+  if (req.method !== 'POST') return json(405, { ok: false });
+  let b; try { b = await readBody(req, 16384); } catch { return json(400, { ok: false, error: 'json' }); }
+  const id = String(b.id || '').toLowerCase();
+  const instanceId = String(b.instanceId || '').toLowerCase();
+  const action = String(b.action || '');
+  const payloadHash = String(b.payloadHash || '').toLowerCase();
+  const auth = await liveAuth(req, env.DB, instanceId);
+  if (!auth.ok) return json(auth.status || 403, { ok: false, error: 'o\'rnatma kaliti' });
+  if (await limited(env.DB, 'live-result:' + instanceId, 240, 60000, now)) return json(429, { ok: false, error: 'juda ko\'p result urinishlari' });
+  const r = await env.DB.prepare('SELECT * FROM live_requests WHERE id = ? AND instance_id = ?').bind(id, instanceId).first();
+  // Faqat consume bilan bandlangan so'rovning natijasi yoziladi; xato natijasi ham ruxsat etiladi.
+  // Amal TTL'dan keyin tugasa ham reservation'ni yopish uchun token imzosi yetarli.
+  if (!r || r.status !== 'consuming' || !r.consumed_at) return json(403, { ok: false, error: 'so\'rov bandlanmagan' });
+  if (action !== r.action || payloadHash !== r.payload_hash) return json(403, { ok: false, error: 'action yoki payload hash' });
+  if (!(await liveTokenOk(env, id, r.expires_at, b.token, r.action, r.payload_hash, now, true))) return json(403, { ok: false, error: 'token' });
+  const requestedKind = String(b.kind || 'action_failed');
+  const kind = ['executed', 'action_failed', 'cancelled', 'expired', 'validation', 'privacy', 'flood', 'blocked', 'sidecar'].includes(requestedKind) ? requestedKind : 'action_failed';
+  const status = kind === 'executed' ? 'done' : kind === 'cancelled' ? 'cancelled' : kind === 'expired' ? 'expired' : 'error';
+  const saved = await env.DB.prepare(
+    'UPDATE live_requests SET status = ?, result = ? WHERE id = ? AND instance_id = ? AND status = \'consuming\' AND consumed_at IS NOT NULL',
+  ).bind(status, kind, id, instanceId).run();
+  if (Number(saved?.meta?.changes || 0) !== 1) return json(403, { ok: false, error: 'so\'rov natijasi saqlanmadi' });
+  return json(200, { ok: true });
 }
 
 // WebSocket ulangan va 12 daqiqa ichida sync bo'lgan (har 10 daqiqada keladi) yoki oxirgi 3 daqiqada ko'ringan
@@ -542,6 +672,10 @@ export async function accountsRoute(req, env, url, now) {
   if (p === '/api/login/confirm') return req.method === 'POST' ? loginConfirm(req, env, now) : json(405, { ok: false });
   if (p === '/api/login/poll') return req.method === 'GET' ? loginPoll(req, env, url, now) : json(405, { ok: false });
   if (p === '/api/app/auth') return req.method === 'POST' ? appAuth(req, env, now) : json(405, { ok: false });
+  if (p === '/api/live/request') return liveRequest(req, env, now);
+  if (p === '/api/live/poll') return livePoll(req, env, url, now);
+  if (p === '/api/live/consume') return liveConsume(req, env, now);
+  if (p === '/api/live/result') return liveResult(req, env, now);
   if (p === '/api/instance/sync') return req.method === 'POST' ? instanceSync(req, env, now) : json(405, { ok: false });
   if (p === '/api/instance/ws') return req.method === 'GET' ? instanceWs(req, env, url, now) : json(405, { ok: false });
   if (['/api/me', '/api/state', '/api/logout', '/api/command', '/api/profile', '/api/memory'].includes(p)) return sessionApi(req, env, url, now);

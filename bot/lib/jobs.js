@@ -15,6 +15,7 @@ const { buildClaudeArgs } = require('./modes');
 const { latestProject } = require('./projects');
 const agy = require('./antigravity');
 const cliEngines = require('./engines');
+const openbot = require('./openbot');
 const { LIMIT_RE } = require('./gateway');
 
 // Claude Code'ga kirilmagan yoki obuna yo'q (tekin tarif): ish boshqa dvigatelga o'tadi
@@ -37,6 +38,8 @@ function detectGitBash() {
 }
 
 function treeKill(child) {
+  // OpenBot ishi jarayon emas: kutish AbortController bilan to'xtatiladi
+  if (child && typeof child.abort === 'function') { try { child.abort(); } catch { /* tugagan */ } return; }
   if (!child || !child.pid) return;
   if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
   else { try { child.kill('SIGKILL'); } catch { /* o'chgan */ } }
@@ -393,6 +396,8 @@ class Jobs extends EventEmitter {
       this.emit('started', job);
       this.emit('change');
 
+      // OpenBot agenti: tanlangan bo'lsa yoki avto rejimda Claude Code ishlatib bo'lmasa (OpenBot ochiq va ulangan)
+      if (this._useOpenBot(job)) { job.viaOpenBot = true; this._runOpenBot(job, mode, limitMs, resolve); return; }
       // Google Antigravity (tekin): tanlangan bo'lsa yoki Claude'ga kirilmagan bo'lsa
       if (this._useAgy(job)) { job.viaAgy = true; this._runAgy(job, mode, limitMs, resolve); return; }
       // Claude/Antigravity'dan tashqari lokal AI CLI engine'lari: generic adapter
@@ -490,6 +495,77 @@ class Jobs extends EventEmitter {
   }
 
   _engine() { return this.gateway ? this.gateway.engine() : 'auto'; }
+
+  /** Claude Code ishlatsa bo'ladimi: kirilgan va dasturi o'rnatilgan (natija 60 soniya eslab qolinadi). */
+  _claudeUsable() {
+    const { cfg } = this;
+    if (!agy.claudeReady(cfg)) return false;
+    if (cfg.CLAUDE_READY === '1') return true;
+    const now = Date.now();
+    if (!this._claudeBinCache || now - this._claudeBinCache.at > 60000) this._claudeBinCache = { at: now, ok: !!agy.findClaude(cfg) };
+    return this._claudeBinCache.ok;
+  }
+
+  /** Qaysi OpenBot agenti ishlaydi: Sozlamalarda tanlangan (state) > .env OPENBOT_AGENT > yagona agent. */
+  openbotAgent() { return String((this.state && this.state.data && this.state.data.openbotAgent) || this.cfg.OPENBOT_AGENT || ''); }
+
+  /** Ish OpenBot agentida bajarilsinmi: «openbot» tanlangan yoki avto rejimda Claude Code yo'q va OpenBot ulangan. */
+  _useOpenBot(job) {
+    if (job.viaOpenBot) return true;
+    if (job.openbotFailed || job.viaGateway || job.viaAgy || job.viaAdditional) return false;
+    const eng = this._engine();
+    if (eng === 'openbot') return true;
+    if (eng !== 'auto') return false;
+    // Claude yo'q yoki limiti tugagan (vaqtincha belgilangan): foydalanuvchining OpenBot agenti zaxira modeldan oldin
+    return openbot.isConnected(this.cfg) && (!this._claudeUsable() || (!!this.gateway && typeof this.gateway.isLimited === 'function' && this.gateway.isLimited()));
+  }
+
+  /**
+   * Vazifa foydalanuvchining OpenBot agentiga yuboriladi (lib/openbot.js), javob Claude `result` ko'rinishida qaytadi.
+   * Jarayon yo'q: job.child.abort() kutishni to'xtatadi (bekor qilish va vaqt tugashi uchun treeKill shuni chaqiradi).
+   */
+  _runOpenBot(job, mode, limitMs, resolve) {
+    const { cfg } = this;
+    const ctrl = new AbortController();
+    job.child = { abort: () => ctrl.abort() };
+    job.openbotErrCode = null;
+    job.agents.kibriddin.task = 'OpenBot agentida ishlamoqda';
+    this._line(job, 'kibriddin', '🤝 Vazifa OpenBot agentiga topshirilmoqda');
+    let prompt;
+    try {
+      prompt = openbot.buildOpenBotPrompt({ cfg, job, mode, base: buildPrompt(job, false, mode, this.guide) });
+    } catch (e) {
+      this._finish(job, { result: null, code: null, stderr: e.message, spawnError: e, resumeId: null }).then(resolve);
+      return;
+    }
+    const heartbeat = setInterval(() => this.emit('heartbeat', job), cfg.HEARTBEAT_MS);
+    const killer = setTimeout(() => { job.timedOut = true; ctrl.abort(); }, limitMs);
+    const end = (args) => { clearInterval(heartbeat); clearTimeout(killer); this._finish(job, { code: null, spawnError: null, resumeId: null, ...args }).then(resolve); };
+    openbot.runTask({
+      cfg, text: prompt, agent: this.openbotAgent() || null, timeoutMs: limitMs + 5000, signal: ctrl.signal,
+      clientMessageId: `mk-${job.id}-${Date.now().toString(36)}`,
+      onAgent: (a) => { job.openbotAgent = a.name; job.agents.kibriddin.task = `OpenBot: ${a.name} ishlamoqda`; this._line(job, 'kibriddin', `🤝 OpenBot agenti «${a.name}» ishni oldi`); this.emit('change'); },
+      onWaiting: () => { this._line(job, 'kibriddin', '⏳ OpenBot agenti sizdan javob yoki tasdiq kutmoqda: OpenBot ilovasini oching'); this.emit('change'); },
+    }).then((out) => {
+      if (cfg.RAW_LOG) { try { fs.appendFileSync(cfg.RAW_LOG, String(out.answer || '').slice(-20000) + '\n'); } catch { /* e'tiborsiz */ } }
+      const result = openbot.toResult(out);
+      if (result.is_error && LIMIT_RE.test(result.result)) job.rateLimited = true;
+      end({ result, stderr: '' });
+    }).catch((e) => {
+      job.openbotErrCode = e && e.code ? e.code : 'failed';
+      end({ result: null, stderr: maskSecrets(String((e && e.message) || e)) });
+    });
+  }
+
+  /** OpenBot yiqilganda (avto rejim) ish qaysi dvigatelga o'tadi. Yo'q bo'lsa false. */
+  _fallbackAfterOpenBot(job) {
+    const gw = this.gateway;
+    if (agy.findAgyBin(this.cfg)) { job.viaAgy = true; return true; }
+    const additional = cliEngines.detectEngines(this.cfg).filter((d) => d.ready !== false);
+    if (additional.length) { job.viaAdditional = additional[0].id; job.additionalFailed = [additional[0].id]; return true; }
+    if (gw && gw.enabled()) { job.viaGateway = true; job.gwIdx = 0; return true; }
+    return false;
+  }
 
   /** Ish Google Antigravity'da bajarilsinmi: «antigravity» tanlangan yoki avto rejimda Claude'ga kirilmagan (va agy o'rnatilgan). */
   _useAgy(job) {
@@ -615,6 +691,26 @@ class Jobs extends EventEmitter {
     const errText = String((result && result.is_error ? result.result : '') || stderr || '');
     const failed = !job.cancelled && !job.timedOut && (!result || result.is_error);
 
+    // OpenBot ishlamadi. Ish boshqa dvigatelga faqat OpenBot uni boshlamagan bo'lsa (yopiq, agent topilmadi)
+    // yoki limit/kirish xatosi bo'lsa o'tadi: yarim bajarilgan ish ikki marta qilinmasin.
+    if (job.viaOpenBot && failed) {
+      const notStarted = ['not_running', 'unreachable', 'not_found', 'choose_agent'].includes(job.openbotErrCode);
+      const limited = job.rateLimited || LIMIT_RE.test(errText) || LOGIN_RE.test(errText);
+      if (notStarted || limited) {
+        job.viaOpenBot = false; job.openbotFailed = true;
+        let switched = false;
+        if (this._engine() === 'auto') switched = this._fallbackAfterOpenBot(job);
+        else if (gw && gw.enabled()) { job.viaGateway = true; job.gwIdx = 0; switched = true; }
+        if (switched) {
+          job.openbotFailReason = oneLine(errText, 200);
+          this._requeue(job);
+          try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }
+          return;
+        }
+        job.viaOpenBot = true; // dvigatel o'zgarmadi: hisobotda OpenBot ko'rinadi
+      }
+    }
+
     // Generic CLI engine yiqilsa: navbatdagi lokal engine, so'ng zaxira shlyuz.
     if (job.viaAdditional && failed) {
       const next = cliEngines.nextEngine(this.cfg, job.viaAdditional, job.additionalFailed || []);
@@ -641,8 +737,19 @@ class Jobs extends EventEmitter {
       return;
     }
 
+    // Avto rejim: Claude limiti tugadi yoki kirilmagan, OpenBot ulangan: foydalanuvchining o'z OpenBot agenti (o'z provayderi bilan)
+    // zaxira modeldan oldin ishlaydi. Limit belgilanadi: keyingi ishlar ham Claude'ni kutmay to'g'ri OpenBot'ga boradi.
+    if (!job.viaAgy && !job.viaAdditional && !job.viaGateway && !job.viaOpenBot && !job.openbotFailed && failed && this._engine() === 'auto'
+      && (job.rateLimited || LIMIT_RE.test(errText) || LOGIN_RE.test(errText)) && openbot.isConnected(this.cfg)) {
+      if (gw) gw.markLimited(oneLine(errText, 140));
+      job.viaOpenBot = true; job.rateLimited = false;
+      this._requeue(job);
+      try { await this.hooks.failover?.(job); } catch { /* e'tiborsiz */ }
+      return;
+    }
+
     // Claude limiti tugadi yoki kirilmagan, zaxira shlyuz yo'q: Antigravity yoki boshqa lokal CLI engine'da qayta boshlanadi
-    if (!job.viaAgy && !job.viaAdditional && !job.viaGateway && !job.agyFailed && failed && this._engine() !== 'claude' && !(gw && gw.canFailover())
+    if (!job.viaAgy && !job.viaAdditional && !job.viaGateway && !job.viaOpenBot && !job.agyFailed && failed && this._engine() !== 'claude' && !(gw && gw.canFailover())
       && (job.rateLimited || LIMIT_RE.test(errText) || LOGIN_RE.test(errText))) {
       const agyBin = agy.findAgyBin(this.cfg);
       const additional = cliEngines.detectEngines(this.cfg).filter((d) => d.ready !== false);
@@ -669,7 +776,7 @@ class Jobs extends EventEmitter {
     }
 
     // Claude limiti tugadi: bir marta zaxira backend orqali qayta ishga tushiramiz
-    const limitHit = !!gw && !job.viaGateway && gw.canFailover() && !job.cancelled && !job.timedOut
+    const limitHit = !!gw && !job.viaGateway && !job.viaOpenBot && gw.canFailover() && !job.cancelled && !job.timedOut
       && (!result || result.is_error) // faqat xato bilan tugagan ish (javob matnida "limit" so'zi bo'lishi yetarli emas)
       && (job.rateLimited || (result?.is_error && gw.isLimitText(result.result)) || (!result && gw.isLimitText(stderr)) || LOGIN_RE.test(errText));
     if (limitHit) {
@@ -722,9 +829,10 @@ class Jobs extends EventEmitter {
     }
 
     job.status = status;
-    if (gw && status === 'done' && !job.viaGateway && gw.isLimited()) gw.clearLimit(); // Claude qaytdi
+    // Claude qaytdi (faqat ish haqiqatan Claude'da bajarilgan bo'lsa: OpenBot/Antigravity/boshqa CLI muvaffaqiyati Claude limitini bekor qilmaydi)
+    if (gw && status === 'done' && !job.viaGateway && !job.viaOpenBot && !job.viaAgy && !job.viaAdditional && gw.isLimited()) gw.clearLimit();
     const outcome = {
-      viaAgy: !!job.viaAgy, viaGateway: !!job.viaGateway, gwName: job.viaGateway && gw ? gw.nameOf(job.gwIdx || 0) : '', gwModel: job.viaGateway && gw ? gw.model(job.gwIdx || 0) : '', status, text, files, spoken, memories, calls: status === 'done' ? calls : [], tasks: job.kind === 'chat' ? tasks : [], learns: learns || [], lessons: lessons || [], verdict: verdict || null, denied: job.denied, isError: !!result?.is_error, subtype: result?.subtype || null,
+      viaAgy: !!job.viaAgy, viaOpenBot: !!job.viaOpenBot, openbotAgent: job.viaOpenBot ? (job.openbotAgent || '') : '', viaGateway: !!job.viaGateway, gwName: job.viaGateway && gw ? gw.nameOf(job.gwIdx || 0) : '', gwModel: job.viaGateway && gw ? gw.model(job.gwIdx || 0) : '', status, text, files, spoken, memories, calls: status === 'done' ? calls : [], tasks: job.kind === 'chat' ? tasks : [], learns: learns || [], lessons: lessons || [], verdict: verdict || null, denied: job.denied, isError: !!result?.is_error, subtype: result?.subtype || null,
       costUsd: job.costUsd, durationMs, code, spawnError: spawnError ? spawnError.message : null,
       stderrTail: maskSecrets(String(stderr || '').trim().slice(-1200)),
     };

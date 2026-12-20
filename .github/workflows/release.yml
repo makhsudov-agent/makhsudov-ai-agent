@@ -38,7 +38,16 @@ jobs:
         run: |
           node bot/test/telegram-automation-test.js
           node bot/test/activity-test.js
+          node bot/test/live-approval-test.js
           node bot/test/sidecar-guard-env-test.js
+          node server/admin/live-test.js
+          node server/admin/test.js
+          node server/cloud/test.js
+          node app/account-files.test.js
+          node app/account-chat.test.js
+          node app/account-auth.test.js
+          node app/media-studio.test.js
+          node app/updates.test.js
           python -m unittest discover -s bot/call -p 'test_*.py'
 
       - name: Update, engine va release sinovlari
@@ -47,6 +56,8 @@ jobs:
           node bot/test/engine-spawn-test.js
           node bot/test/engines-test.js
           node bot/test/additional-jobs-test.js
+          node bot/test/openbot-test.js
+          node bot/test/mcp-test.js
           node deploy/setup-tools-test.js
           node deploy/finalize-release-test.js
           node app/runtime-config.test.js

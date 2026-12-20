@@ -93,6 +93,13 @@ async function t(name, fn) { await fn(); ok++; console.log('OK   ' + name); }
       assert.strictEqual(c.instances[0].today.tokensIn, 1000);
       assert.strictEqual(c.instances[0].today.jobs, 2);
       assert(c.instances[0].online && o.totals.online === 1);
+      // «bugun» mijozning mahalliy sanasi bo'yicha: UTC+14 mijozda UTC sanasi boshqa kun bo'lsa ham bugungi ishlar ko'rinadi
+      const farLic = addLicense('Uzoq mijoz');
+      const farDay = new Date(Date.now() + 840 * 60000).toISOString().slice(0, 10);
+      const farRep = { v: 1, instanceId: require('crypto').randomUUID(), tz: -840, days: [{ date: farDay, jobs: 7, done: 7, failed: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0, messages: 0, voice: 0, llmCalls: 0 }] };
+      assert.strictEqual((await fetch(base + '/api/report', { method: 'POST', headers: { authorization: 'Bearer ' + farLic.key }, body: JSON.stringify(farRep) })).status, 200);
+      const far = (await (await fetch(base + '/api/overview', { headers: { cookie } })).json()).customers.find((x) => x.name === 'Uzoq mijoz');
+      assert.strictEqual(far.instances[0].today.jobs, 7, 'bugun mijozning mahalliy sanasi bo\'yicha');
       // faoliyat lentasi: hozirgi ish birinchi, keyin tugaganlari
       const rep2 = buildReport({ usage, cfg: { LICENSE_KEY: lic.key, TELEMETRY_SHARE_TASKS: '1' }, activity: act, product: 'Aziz AI' });
       assert.strictEqual((await fetch(base + '/api/report', { method: 'POST', headers: { authorization: 'Bearer ' + lic.key }, body: JSON.stringify(rep2) })).status, 200);

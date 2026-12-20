@@ -34,6 +34,7 @@ const { createActivity } = require('./lib/activity');
 const { createSidecarGuard } = require('./lib/sidecar-guard');
 const gemini = require('./lib/gemini');
 const { createGateway } = require('./lib/gateway');
+const openbot = require('./lib/openbot');
 const { createLlm } = require('./lib/llm');
 const { runDoctor } = require('./lib/doctor');
 const { isQuestion } = require('./lib/router');
@@ -41,12 +42,22 @@ const { PROVIDERS } = require('./lib/providers');
 const menu = require('./lib/menu');
 const { createUsage } = require('./lib/usage');
 const { startTelemetry } = require('./lib/telemetry');
+const { createLiveApproval, ACTIONS: LIVE_ACTION_REGISTRY } = require('./lib/live-approval');
 const updater = require('./lib/updater');
 const { ownerName, ownerTitle, cleanName } = require('./lib/settings');
 /** Agentning hozirgi ismi va belgisi: Sozlamalardagi nom (har bir egasi o'z jamoasiga ism qo'yadi). */
 const agentOf = (k) => getResolvedAgents()[k] || AGENTS[k] || { name: k, icon: '•', role: '' };
 const brand = require('./lib/brand');
 const APP_VERSION = process.env.APP_VERSION || (() => { try { return require('../package.json').version; } catch { return '0.0.0'; } })();
+// Sidecar, desktop va admin approval bir xil canonical action allowlist'dan foydalanadi.
+const LIVE_ACTIONS = new Set([...LIVE_ACTION_REGISTRY].filter((a) => a.startsWith('live.')).map((a) => a.slice(5)));
+const LIVE_ALIASES = {
+  yubor: 'send', javob: 'reply', qayta_yubor: 'forward', nusxa: 'copy', tahrirla: 'edit',
+  ochir: 'delete', "o'chir": 'delete', reaksiya: 'reaction', "so'rovnoma": 'poll',
+  kontakt: 'contact', joylashuv: 'location', tepish: 'pin', tepishni_ochish: 'unpin',
+  istoriyalar: 'stories', "istoriya_ko'rish": 'story_views', istoriya_yubor: 'story_send',
+  istoriya_tahrirla: 'story_edit', istoriya_ochir: 'story_delete', istoriya_repost: 'story_repost',
+};
 const { buildGuide } = require('./lib/guide');
 const { createMiniApp, slimSnapshot } = require('./lib/miniapp');
 const tunnel = require('./lib/tunnel');
@@ -141,6 +152,7 @@ function modeText() {
 const facts = createFacts({ file: path.join(cfg.DATA_DIR, 'memory.json'), log });
 const memory = createMemory({ cfg, log, facts });
 let cloud = null; // bulut hisobi va Mini App aloqasi (main() ichida ishga tushadi)
+let liveApproval = null; // Telegram Live adminapproval ko'prigi
 const jobs = new Jobs({ cfg, state, budget, log, getMode, memory, gateway, usage, guide: (a) => guideFor(a) });
 
 // ---------- qo'ng'iroq (eksperimental): miya + ko'prik ----------
@@ -551,9 +563,25 @@ setInterval(() => { if (jobs.current) live.get(jobs.current.id)?.update(renderRu
 
 /** Claude limiti tugadi: ish zaxira shlyuz (OmniRoute) orqali boshqa modelda qayta ishga tushdi. */
 jobs.hooks.failover = async (job) => {
+  // Oldingi dvigatel kim edi: OpenBot yiqilgan bo'lsa u, aks holda Claude
+  const was = job.openbotFailed ? `OpenBot ishlamadi${job.openbotFailReason ? ` (${security.maskSecrets(job.openbotFailReason)})` : ''}` : 'Claude ishlamadi (limit tugagan yoki kirilmagan)';
+  const tail = ' Rejimni o\'zgartirish: ⚙️ Sozlamalar → 🤖 AI dvigateli.';
+  if (job.viaOpenBot) {
+    audit.add('gateway', `Ish #${job.id} OpenBot agentiga o'tkazildi`, { jobId: job.id });
+    await say(`⚡ ${was}. Ishni OpenBot agentingizga (o'z provayderingiz bilan) o'tkazdim.${tail}`);
+    live.get(job.id)?.update(renderRunning(job), runKb(job));
+    return;
+  }
   if (job.viaAgy) {
     audit.add('gateway', `Ish #${job.id} Antigravity (Google) dvigateliga o'tkazildi`, { jobId: job.id });
-    await say('⚡ Claude ishlamadi (limit tugagan yoki kirilmagan). Ishni Google Antigravity dvigateliga o\'tkazdim. Rejimni o\'zgartirish: ⚙️ Sozlamalar → 🤖 AI dvigateli.');
+    await say(`⚡ ${was}. Ishni Google Antigravity dvigateliga o'tkazdim.${tail}`);
+    live.get(job.id)?.update(renderRunning(job), runKb(job));
+    return;
+  }
+  if (job.viaAdditional && !job.viaGateway) {
+    const def = require('./lib/engines').getEngine(job.viaAdditional, cfg);
+    audit.add('gateway', `Ish #${job.id} ${def ? def.name : job.viaAdditional} dvigateliga o'tkazildi`, { jobId: job.id });
+    await say(`⚡ ${job.openbotFailed ? was : 'Oldingi dvigatel ishlamadi'}. Ishni ${def ? def.name : job.viaAdditional} dvigateliga o'tkazdim.${tail}`);
     live.get(job.id)?.update(renderRunning(job), runKb(job));
     return;
   }
@@ -562,6 +590,7 @@ jobs.hooks.failover = async (job) => {
   const label = `${gateway.nameOf(idx)} · ${gateway.model(idx)}`;
   audit.add('gateway', `Ish #${job.id} zaxira backendga o'tkazildi (${label})`, { jobId: job.id });
   if (idx > 0) await say(`⚡ Oldingi zaxira (${gateway.nameOf(idx - 1)}) ham ishlamadi. Keyingisiga o'tdim: ${label}.`);
+  else if (job.openbotFailed) await say(`⚡ ${was}. Ishni zaxira modelga o'tkazdim: ${label}.${tail}`);
   else await say(`⚡ Claude limiti tugadi. Ishni zaxira modelga o'tkazdim: ${label}.\n${cfg.GATEWAY_RETRY_MIN} daqiqadan keyin Claude yana sinab ko'riladi. Rejimni o'zgartirish: ⚙️ Sozlamalar → 🤖 AI dvigateli.`);
   live.get(job.id)?.update(renderRunning(job), runKb(job));
 };
@@ -707,7 +736,7 @@ jobs.hooks.finished = async (job, o) => {
   if (o.status === 'cancelled') { if (!ls || ls.dead) await say('🛑 Ish bekor qilindi.'); return; }
   if (o.status === 'timeout') { if (!ls || ls.dead) await say(`⏱ Vaqt tugadi (${Math.round(cfg.JOB_TIMEOUT_MS / 60000)} daqiqa), ish to'xtatildi.`); return; }
   if (o.status === 'failed') {
-    const why = o.spawnError || o.error || `chiqish kodi ${o.code}`;
+    const why = o.spawnError || o.error || (o.viaOpenBot ? `OpenBot agenti${o.openbotAgent ? ' «' + o.openbotAgent + '»' : ''}` : `chiqish kodi ${o.code}`);
     await say(`❌ Jamoa ishni yakunlay olmadi (${security.maskSecrets(why)}).${o.stderrTail ? '\n\n' + o.stderrTail : ''}`);
     return;
   }
@@ -722,7 +751,8 @@ jobs.hooks.finished = async (job, o) => {
     state.data.sessionId = null; state.data.sessionJobs = 0; state.save();
     longChat = `\n\n🧹 Suhbat ${autoReset} ta ishdan oshdi: xarajatni kamaytirish uchun keyingi vazifa yangi suhbatdan boshlanadi (loyihalar xotirasi saqlanadi).`;
   }
-  const agyNote = o.viaAgy ? '\n\n🛰 Google Antigravity dvigateli bajardi (tekin).' : '';
+  const agyNote = o.viaAgy ? '\n\n🛰 Google Antigravity dvigateli bajardi (tekin).'
+    : o.viaOpenBot ? `\n\n🤝 OpenBot agenti${o.openbotAgent ? ` «${o.openbotAgent}»` : ''} bajardi (sizning provayderingiz orqali).` : '';
   const gwNote = o.viaGateway ? `\n\n🔀 Zaxira model ishladi: ${o.gwName} · ${o.gwModel} (Claude limiti tugagan edi; natijani diqqat bilan tekshiring).` : '';
   await say(`${head}\n\n${o.text || '(matn qaytarilmadi)'}${deniedText(o.denied, job.mode)}${agyNote}${gwNote}${longChat}\n\n⏱ ${mins} daqiqa${cost}`, { markup: postKb(job.project, !!(o.denied && o.denied.length) && job.mode !== 'full') });
   if (wantVoice(job) && tts.status().ok) await speak(o.spoken || prepareSpeech(o.text, 400));
@@ -1368,13 +1398,14 @@ function currentVoiceLabel() {
 /** /model holat matni. */
 async function modelText() {
   const s = gateway.status();
-  const names = { auto: 'avto: Claude, limit tugasa yoki kirilmagan bo\'lsa zaxira', claude: 'faqat Claude', antigravity: 'Google Antigravity (tekin)', gateway: 'doim zaxira model' };
+  const names = { auto: 'avto: Claude, limit tugasa yoki kirilmagan bo\'lsa OpenBot yoki zaxira', claude: 'faqat Claude', antigravity: 'Google Antigravity (tekin)', gateway: 'doim zaxira model', openbot: 'OpenBot agenti (o\'z provayderingiz)' };
   const A = require('./lib/antigravity');
   const extraEngines = require('./lib/engines').detectEngines(cfg);
   for (const d of extraEngines) names[d.id] = d.name;
   const lines = [`🤖 AI rejimi: ${names[s.engine] || s.engine}`];
   lines.push(`🧠 Claude Code: ${A.claudeReady(cfg) ? 'kirilgan' : 'kirilmagan (obuna yoki kalit kerak)'} · 🛰 Antigravity: ${A.findAgyBin(cfg) ? 'o\'rnatilgan' : 'o\'rnatilmagan'}`);
   if (extraEngines.length) lines.push(`🤖 Qo'shimcha AI CLI: ${extraEngines.map((d) => `${d.name} (${d.ready ? 'tayyor' : 'kirish kerak'})`).join(' · ')}`);
+  lines.push(`🤝 OpenBot: ${openbotLine()}`);
   if (!s.enabled) lines.push('🔀 Zaxira agent: sozlanmagan (SOZLASH-AI.bat: OmniRoute yoki OpenRouter/GLM/DeepSeek kaliti)');
   else {
     lines.push(`🔀 Zaxira agentlar (ketma-ket): ${s.backends.map((b) => `${b.name} · ${b.model}`).join(' → ')}`);
@@ -1430,8 +1461,69 @@ function voiceCard() {
   };
 }
 
+// ---------- 🤝 OpenBot (foydalanuvchining o'z OpenBot agenti va provayderi) ----------
+const OPENBOT_STEPS = [
+  `1) OpenBot'ni o'rnating: ${openbot.SITE}`,
+  '2) OpenBot hisobingiz bilan kiring va AI provayderni (masalan Claude) ulang.',
+  '3) Ishlatmoqchi bo\'lgan agent chatining yon panelidagi sozlamalarda: Permissions → «Local scripts» ni yoqing.',
+  '4) Shu yerda «🤝 OpenBot» dvigatelini tanlang (yoki «Avto» qoldiring: Claude yo\'q yoki limiti tugasa OpenBot ishlaydi).',
+];
+/** Tarmoqsiz qisqa holat (/model kartasi uchun). */
+function openbotLine() {
+  if (openbot.isConnected(cfg)) return `ulangan${state.data.openbotAgentName ? ` · agent: ${state.data.openbotAgentName}` : ''}`;
+  return openbot.isInstalled(cfg) ? 'o\'rnatilgan, ulanmagan (agentda «Local scripts» yoqilmagan yoki ilova yopiq)' : 'o\'rnatilmagan';
+}
+async function openbotStatus() { return openbot.status({ ...cfg, OPENBOT_AGENT: jobs.openbotAgent() }); }
+/**
+ * MCP serverni ulash uchun tayyor sozlama (OpenBot, Claude Desktop, Cursor). Sirlar yo'q.
+ * O'rnatilgan dasturda: dastur faylining o'zi «--mcp-server» bilan (Node o'rnatish shart emas); ishlab chiqishda: node + server.js.
+ */
+function mcpSetup() {
+  const exe = process.env.MK_APP_EXE || '';
+  const entry = exe ? { command: exe, args: ['--mcp-server'] } : { command: 'node', args: [path.join(__dirname, 'mcp', 'server.js')] };
+  return { name: 'makhsudov-agent', transport: 'stdio', ...entry, json: JSON.stringify({ mcpServers: { 'makhsudov-agent': entry } }, null, 2) };
+}
+/** OpenBot agentini tanlash (id yoki ism): Sozlamalarda saqlanadi, .env dagi OPENBOT_AGENT dan ustun. */
+async function selectOpenBotAgent(ref, by = 'Telegram') {
+  const a = await openbot.resolveAgent(cfg, String(ref || ''));
+  state.data.openbotAgent = a.id; state.data.openbotAgentName = a.name; state.save();
+  audit.add('settings', `OpenBot agenti: ${a.name} (${by})`);
+  panel?.notify();
+  return a;
+}
+/** Ulanish sinovi: tanlangan agentga qisqa topshiriq (provayder kvotasidan juda oz sarflanadi). */
+async function testOpenBot() {
+  const t0 = Date.now();
+  const out = await openbot.runTask({ cfg, text: 'Makhsudov AI Agent ulanish sinovi. Hech qanday asbob ishlatma, faqat bitta so\'z bilan javob ber: OK', agent: jobs.openbotAgent() || null, timeoutMs: 180000 });
+  if (out.agent && out.agent.name !== state.data.openbotAgentName && (!state.data.openbotAgent || state.data.openbotAgent === out.agent.id)) { state.data.openbotAgentName = out.agent.name; state.save(); }
+  return { ok: out.status === 'completed' && !!String(out.answer || '').trim(), agent: out.agent ? out.agent.name : '', status: out.status, answer: security.maskSecrets(String(out.answer || '').slice(0, 300)), error: out.error ? security.maskSecrets(out.error) : '', ms: Date.now() - t0 };
+}
+async function openbotCard() {
+  const st = await openbotStatus();
+  const cur = gateway.engine();
+  const lines = ['🤝 OpenBot integratsiyasi', ''];
+  if (!st.connected) lines.push(st.installed ? '⚠️ OpenBot o\'rnatilgan, lekin ulanmagan: ilova yopiq yoki hech bir agentda «Local scripts» yoqilmagan.' : '⚠️ OpenBot o\'rnatilmagan.', '', ...OPENBOT_STEPS);
+  else if (!st.reachable) lines.push(`⚠️ ${st.error}`, 'OpenBot ilovasini oching yoki qayta ishga tushiring.');
+  else {
+    lines.push(`✅ Ulangan. «Local scripts» yoqilgan agentlar: ${st.agents.length} ta.`);
+    lines.push(st.agent ? `Ishlaydigan agent: ${st.agent.name}` : `⚠️ ${st.error}${st.agents.length > 1 ? '\nQuyidan agentni tanlang.' : ''}`);
+  }
+  lines.push('', `Dvigatel: ${cur === 'openbot' ? 'faqat OpenBot' : cur === 'auto' ? 'avto (Claude yo\'q yoki limiti tugasa OpenBot)' : `${cur} (OpenBot faqat «Avto» yoki «OpenBot» tanlanganda ishlaydi)`}`);
+  const rows = [];
+  for (const a of st.agents.slice(0, 8)) {
+    const cb = `ob:a:${a.id}`;
+    if (cb.length <= 64) rows.push([btn(`${st.agent && st.agent.id === a.id ? '• ' : ''}🤖 ${shortTitle(a.name, 30)}`, cb)]);
+  }
+  const r = [];
+  if (cur !== 'openbot' && st.connected) r.push(btn('🤝 Faqat OpenBot', 'eng:openbot'));
+  if (st.agent) r.push(btn('🧪 Sinash', 'ob:t'));
+  r.push(btn('🔄 Yangilash', 'ob:r'));
+  rows.push(r, [btn('🤖 AI dvigateli', 'go:model')]);
+  return { text: lines.join('\n'), markup: kb(rows) };
+}
+
 /** 🤖 AI dvigateli: holat + har bir dvigatel uchun tugma (joriysi • bilan). */
-const BASE_ENGINES = [['auto', '🤖 Avto'], ['claude', '🧠 Claude'], ['antigravity', '🛰 Antigravity'], ['zaxira', '🔀 Zaxira'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['groq', 'Groq'], ['gemini', 'Gemini'], ['openai', 'OpenAI']];
+const BASE_ENGINES = [['auto', '🤖 Avto'], ['claude', '🧠 Claude'], ['openbot', '🤝 OpenBot'], ['antigravity', '🛰 Antigravity'], ['zaxira', '🔀 Zaxira'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['groq', 'Groq'], ['gemini', 'Gemini'], ['openai', 'OpenAI']];
 function engineChoices() {
   const extra = require('./lib/engines').detectEngines(cfg).map((d) => [d.id, `🤖 ${d.name}`]);
   return [...BASE_ENGINES, ...extra];
@@ -1440,11 +1532,12 @@ function applyEngine(a) {
   const choices = engineChoices();
   if (!choices.some(([k]) => k === a)) return 'Bunday dvigatel yo\'q yoki o\'rnatilmagan.';
   if (a === 'antigravity' && !require('./lib/antigravity').findAgyBin(cfg)) return '🛰 Antigravity o\'rnatilmagan. Dasturda: Sozlamalar → Sozlash ustasi → AI dvigateli → «Antigravity o\'rnatish».';
+  if (a === 'openbot' && !openbot.isConnected(cfg)) return `🤝 OpenBot ulanmagan.\n\n${OPENBOT_STEPS.join('\n')}`;
   const extraDef = require('./lib/engines').getEngine(a, cfg);
   if (extraDef && !require('./lib/engines').findEngineBin(extraDef, cfg)) return `${extraDef.name} o\'rnatilmagan yoki yo\'li sozlanmagan.`;
   if (a === 'zaxira' && !gateway.enabled()) return '🔀 Zaxira agent sozlanmagan. SOZLASH-AI.bat ni ishga tushiring (OmniRoute kaliti va modeli, yoki OpenRouter/GLM/DeepSeek kaliti).';
   gateway.setEngine(a === 'zaxira' ? 'gateway' : a);
-  if (['auto', 'claude', 'antigravity', ...require('./lib/engines').listEngineIds(cfg)].includes(a)) gateway.clearLimit();
+  if (['auto', 'claude', 'antigravity', 'openbot', ...require('./lib/engines').listEngineIds(cfg)].includes(a)) gateway.clearLimit();
   audit.add('settings', `AI dvigateli: ${a} (Telegram)`);
   return '';
 }
@@ -1453,6 +1546,7 @@ async function engineCard() {
   const b = engineChoices().map(([k, l]) => btn(((k === 'zaxira' ? cur === 'gateway' : cur === k) ? '• ' : '') + l, `eng:${k}`));
   const rows = [];
   for (let i = 0; i < b.length; i += 2) rows.push(b.slice(i, i + 2));
+  rows.push([btn('🤝 OpenBot: agent va sinov', 'go:openbot')]);
   return { text: `${await modelText()}\n\nQaysi dvigatel ishlasin?`, markup: kb(rows) };
 }
 
@@ -1519,11 +1613,13 @@ async function onCommand(cmd, arg, m) {
       let last = [];
       try { last = fs.readFileSync(auditFile, 'utf8').trim().split('\n').slice(-5).map((l) => JSON.parse(l)); } catch { /* hali chaqirilmagan */ }
       const lines = TOOLS.map((t) => `• ${t.name}${t.annotations?.readOnlyHint ? '' : ' ✳️'} — ${t.title}`);
+      const m = mcpSetup();
       return say([
         `🔌 MCP server: makhsudov-agent (${TOOLS.length} ta asbob)`, '',
         ...lines, '', '✳️ = o\'zgartiradi (hisobdan yuborish doim sizning ✅ tasdig\'ingiz bilan)', '',
-        'Ulash: loyiha papkasidagi .mcp.json (Claude Code o\'zi taklif qiladi).',
-        'Claude Desktop: "command": "node", "args": ["<loyiha>/bot/mcp/server.js"]',
+        '🤝 OpenBot\'ga ulash: OpenBot → Marketplace → Apps → MCP server (stdio), yoki OpenBot agentingizga shu ikki qatorni yuborib «MCP serverni ulab ber» deng:',
+        `   buyruq: ${m.command}`, `   argumentlar: ${m.args.join(' ')}`,
+        'Claude Desktop / Cursor (mcpServers):', m.json,
         last.length ? `\nSo'nggi chaqiruvlar:\n${last.map((e) => `  ${e.ok ? '✅' : '⚠️'} ${new Date(e.t).toLocaleTimeString('uz-UZ', { hour12: false })} ${e.tool} (${e.ms} ms)`).join('\n')}` : '',
       ].join('\n'));
     }
@@ -1782,6 +1878,14 @@ async function onCommand(cmd, arg, m) {
       const e = await engineCard();
       return say(e.text, { markup: e.markup });
     }
+    case '/openbot': { // 🤝 OpenBot: holat, agent tanlash, sinov. «/openbot <agent nomi yoki id>» shu agentni tanlaydi
+      if (arg) {
+        try { const a = await selectOpenBotAgent(arg); await say(`✅ OpenBot agenti tanlandi: ${a.name}`); }
+        catch (e) { await say(`⚠️ ${security.maskSecrets(e.message)}`); }
+      }
+      const c = await openbotCard();
+      return say(c.text, { markup: c.markup });
+    }
     case '/xarajat': return say(costText(), { markup: kb([[btn('📅 Bugungi hisobot', 'go:kunlik'), btn('📊 Dashboard', 'go:dashboard')]]) });
     case '/kunlik': return say(dailyText());
     case '/log': {
@@ -1813,7 +1917,7 @@ async function onCommand(cmd, arg, m) {
 /** «go:» tugmalari ochishi mumkin bo'lgan bo'limlar (boshqasi e'tiborsiz). */
 const GO_CMDS = new Set(['holat', 'navbat', 'toxtat', 'loyihalar', 'oxirgi', 'davom', 'xotira', 'unut', 'hisob', 'kuzatuv', 'qongiroq', 'uzish',
   'namuna', 'kunlik', 'xarajat', 'dashboard', 'log', 'mcp', 'panel', 'jarvis', 'memory', 'workspace', 'tekshir', 'jamoa', 'asboblar', 'bekor',
-  'reception', 'model', 'ovoz', 'sozlamalar', 'yangilanish', 'ismlar', 'kompyuter', 'rejim', 'yonalish', 'help', 'menu']);
+  'reception', 'model', 'openbot', 'ovoz', 'sozlamalar', 'yangilanish', 'ismlar', 'kompyuter', 'rejim', 'yonalish', 'help', 'menu']);
 async function clearButtons(cq) {
   const mid = cq.message?.message_id;
   if (mid) await tg.call('editMessageReplyMarkup', { chat_id: cq.message.chat.id, message_id: mid, reply_markup: { inline_keyboard: [] } }, { retries: 0 }).catch(() => {});
@@ -2009,6 +2113,24 @@ async function onCallback(cq) {
       await tg.editText(cq.message.chat.id, cq.message.message_id, e.text, e.markup).catch(() => {});
       return undefined;
     }
+    if (kind === 'ob') { // 🤝 OpenBot: a = agent tanlash, t = sinov, r = yangilash
+      const refresh = async () => { const c = await openbotCard(); await tg.editText(cq.message.chat.id, cq.message.message_id, c.text, c.markup).catch(() => {}); };
+      if (a === 'a') {
+        try { const ag = await selectOpenBotAgent(parts.slice(2).join(':')); tg.answerCallback(cq.id, `Tanlandi: ${shortTitle(ag.name, 40)}`); }
+        catch (e) { tg.answerCallback(cq.id); await say(`⚠️ ${security.maskSecrets(e.message)}`); }
+        return void await refresh();
+      }
+      if (a === 't') {
+        tg.answerCallback(cq.id, 'Sinayapman...');
+        await say('🧪 OpenBot agentiga sinov topshirig\'i yuborildi (bir daqiqagacha)...', { silent: true });
+        try {
+          const r = await testOpenBot();
+          return void await say(r.ok ? `✅ OpenBot ishlayapti: «${r.agent}» ${Math.round(r.ms / 1000)} soniyada javob berdi: ${shortTitle(r.answer, 120)}` : `⚠️ OpenBot agenti «${r.agent}» javob bermadi (${r.status}${r.error ? ': ' + r.error : ''}).`);
+        } catch (e) { return void await say(`⚠️ OpenBot sinovi o'tmadi: ${security.maskSecrets(e.message)}`); }
+      }
+      tg.answerCallback(cq.id, 'Yangilandi');
+      return void await refresh();
+    }
     if (kind === 'fx') { // 🗑 xotiradan bitta yozuvni o'chirish
       const ok = facts.remove(parts.slice(1).join(':'));
       if (ok) audit.add('memory', 'yozuv o\'chirildi (Telegram tugmasi)');
@@ -2124,6 +2246,7 @@ function getSnapshot() {
     fullUntil: state.data.mode === 'full' ? state.data.fullUntil : 0,
     route: routeMode(),
     engine: gateway.engine(),
+    openbot: { installed: openbot.isInstalled(cfg), connected: openbot.isConnected(cfg), agent: state.data.openbotAgentName || '' },
     cost: budget.summary(),
     usage: usage.summary(14),
     projects: listProjects(cfg.PROJECTS_DIR).slice(0, 80),
@@ -2177,6 +2300,7 @@ const panelActions = {
     return jarvis.mcp.getToolsList();
   },
   cancel: () => { audit.add('panel', 'Panel: joriy ish to\'xtatildi'); return jobs.cancel({}); },
+  cancelJob: (id) => { audit.add('panel', `Panel: #${id} ish to'xtatildi`); return jobs.cancelJob(id); },
   clearQueue: () => { audit.add('panel', 'Panel: navbat tozalandi'); return jobs.cancel({ all: true, keepCurrent: true }); },
   newSession: () => { audit.add('panel', 'Panel: yangi sessiya'); state.data.sessionId = null; state.save(); return { reset: true }; },
   setMode: (targetMode) => {
@@ -2189,12 +2313,17 @@ const panelActions = {
     return { ok: true, mode: m, fullUntil: state.data.fullUntil };
   },
   setEngine: (eng) => {
+    if (eng === 'openbot' && !openbot.isConnected(cfg)) return { ok: false, error: 'OpenBot ulanmagan: OpenBot ilovasini oching va agent sozlamalarida (Permissions) «Local scripts» ni yoqing.', engine: gateway.engine(), status: gateway.status() };
     gateway.setEngine(eng);
     if (eng !== 'zaxira' && eng !== 'gateway') gateway.clearLimit();
     audit.add('model', `Rahbar (panel): AI rejimi ${eng} ga o'zgartirildi`);
     if (panel) panel.notify();
     return { ok: true, engine: gateway.engine(), status: gateway.status() };
   },
+  // 🤝 OpenBot: holat (token qaytarilmaydi), agent tanlash, ulanish sinovi
+  openbotStatus: async () => ({ ...(await openbotStatus()), engine: gateway.engine(), site: openbot.SITE, steps: OPENBOT_STEPS, mcp: mcpSetup() }),
+  setOpenBotAgent: async (ref) => ({ ok: true, agent: await selectOpenBotAgent(ref, 'panel') }),
+  testOpenBot: () => testOpenBot(),
   getSettings: () => getSettings(),
   updateSettings: (newSettings = {}) => {
     const before = { ...automation() };
@@ -2435,15 +2564,88 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
       return { ok: false, error: e.message };
     }
   },
+  // Desktop Telegram Live: faqat ilova ichidagi explicit tasdig'i bilan.
+  // MCP/Telegram/admin so'rovlari bu yo'lga kira olmaydi; ularning alohida
+  // confirmation/admin-approval yo'li bor.
+  live: async (body = {}, trustedApproval = false, desktopConfirmed = false) => {
+    if (!cfg.CALL_ENABLED) return { ok: false, error: 'Agent hisobi xizmati o\'chiq (CALL_ENABLED)' };
+    const requested = String(body.action || '').trim().toLowerCase();
+    const action = LIVE_ALIASES[requested] || requested;
+    if (!LIVE_ACTIONS.has(action)) return { ok: false, error: 'Bu Telegram Live amali ruxsat etilmagan' };
+    const readOnly = action === 'stories' || action === 'story_views';
+    const desktopSource = desktopConfirmed && body.source === 'desktop';
+    const desktopMutation = desktopSource && body.confirm === true;
+    if (!trustedApproval && ((!readOnly && !desktopMutation) || (readOnly && !desktopSource))) {
+      return { ok: false, error: readOnly ? "Stories o'qish uchun main-process tasdig'i va desktop panel tokeni kerak" : 'Telegram Live amali uchun main-process ✅ tasdig\'i talab qilinadi' };
+    }
+    const p = await call.ping().catch((e) => ({ ok: false, reason: e.message }));
+    if (!p.ok) return { ok: false, error: call.lastAuthError?.() || p.reason || 'sidecar ishlamayapti' };
+    try {
+      await accountDialogs();
+      const ownStory = ['story_views', 'story_send', 'story_edit', 'story_delete', 'story_repost'].includes(action) || (action === 'story_reaction' && body.peer === 'me');
+      const syntheticStory = ownStory || (action === 'stories' && (!body.peer || body.peer === 'me'));
+      const found = syntheticStory ? { match: { id: 'me', name: 'Mening istoriyalarim' } } : resolveTarget(String(body.peer || ''), knownContacts());
+      if (!found.match) return { ok: false, error: found.candidates.length ? `Bir nechta mos suhbat: ${found.candidates.map(dname).join('; ')}. Aniqroq yozing (@username yoki ID).` : 'Suhbat topilmadi' };
+      const fields = ['text', 'file', 'files', 'kind', 'replyTo', 'reply_to', 'msgId', 'msgIds', 'messageId', 'id', 'storyId', 'storyIds', 'caption', 'privacy', 'pinned', 'reaction', 'emoji', 'question', 'options', 'answers', 'multiple_choice', 'quiz', 'public_voters', 'correctAnswers', 'correct_answers', 'phone', 'firstName', 'first_name', 'lastName', 'last_name', 'lat', 'lon', 'latitude', 'longitude', 'accuracy', 'scheduleAt', 'schedule_at', 'silent', 'noforwards', 'link_preview', 'revoke', 'notify', 'pm_oneside', 'big', 'add_to_recent'];
+      const payload = { action, peer: found.match.id };
+      for (const key of fields) if (body[key] !== undefined) payload[key] = body[key];
+      if (action === 'forward' || action === 'copy' || action === 'story_repost') {
+        const sourceValue = body.fromPeer || body.from_peer || (action === 'story_repost' ? '' : body.peer);
+        const source = resolveTarget(String(sourceValue || ''), knownContacts());
+        if (!source.match) return { ok: false, error: 'Manba suhbati topilmadi' };
+        payload.fromPeer = source.match.id;
+      }
+      const result = await call.liveAction(payload);
+      audit.add('account', `Telegram Live: ${action} -> ${dname(found.match)}`);
+      return { ok: true, action, to: dname(found.match), ...result };
+    } catch (e) {
+      return { ok: false, error: security.maskSecrets(e.message).slice(0, 240), kind: e.kind || 'live' };
+    }
+  },
+  // Agent/MCP/panel tomondan advanced Live so'rovi: admin approved bo'lmasa
+  // sidecar'ga hech qanday side effect yubormaymiz.
+  liveRequest: async (body = {}) => {
+    if (!cfg.CALL_ENABLED) return { ok: false, error: 'Agent hisobi xizmati o\'chiq (CALL_ENABLED)' };
+    if (!liveApproval?.enabled) return { ok: false, error: "Admin approval ulanmagani uchun advanced Live amali bajarilmaydi. Desktop ✅ tasdig‘ini bosing.", reason: 'admin_unavailable' };
+    const requested = String(body.action || '').trim().toLowerCase();
+    const action = LIVE_ALIASES[requested] || requested;
+    if (!LIVE_ACTIONS.has(action)) return { ok: false, error: 'Bu Telegram Live amali ruxsat etilmagan' };
+    if (action === 'stories' || action === 'story_views') return { ok: false, error: "Stories o'qish admin request emas, desktop read yo'li orqali bajariladi" };
+    try {
+      await accountDialogs();
+      const ownStory = ['story_send', 'story_edit', 'story_delete', 'story_repost'].includes(action) || (action === 'story_reaction' && body.peer === 'me');
+      const found = ownStory ? { match: { id: 'me', name: 'Mening istoriyalarim' } } : resolveTarget(String(body.peer || ''), knownContacts());
+      if (!found.match) return { ok: false, error: found.candidates.length ? `Bir nechta mos suhbat: ${found.candidates.map(dname).join('; ')}. Aniqroq yozing.` : 'Suhbat topilmadi' };
+      const fields = ['text', 'file', 'files', 'kind', 'replyTo', 'reply_to', 'msgId', 'msgIds', 'messageId', 'id', 'storyId', 'storyIds', 'caption', 'privacy', 'pinned', 'reaction', 'emoji', 'question', 'options', 'answers', 'multiple_choice', 'quiz', 'public_voters', 'correctAnswers', 'correct_answers', 'phone', 'firstName', 'first_name', 'lastName', 'last_name', 'lat', 'lon', 'latitude', 'longitude', 'accuracy', 'scheduleAt', 'schedule_at', 'silent', 'noforwards', 'link_preview', 'revoke', 'notify', 'pm_oneside', 'big', 'add_to_recent'];
+      const payload = { action, peer: found.match.id };
+      for (const key of fields) if (body[key] !== undefined) payload[key] = body[key];
+      if (action === 'forward' || action === 'copy' || action === 'story_repost') {
+        const sourceValue = body.fromPeer || body.from_peer || (action === 'story_repost' ? '' : body.peer);
+        const source = resolveTarget(String(sourceValue || ''), knownContacts());
+        if (!source.match) return { ok: false, error: 'Manba suhbati topilmadi' };
+        payload.fromPeer = source.match.id;
+      }
+      const name = dname(found.match);
+      const r = await liveApproval.request({
+        action: `live.${action}`, target: name, payload,
+        handler: (p) => panelActions.live(p, true),
+      });
+      if (!r.ok) return { ok: false, error: r.error || 'Admin so\'rovi yaratilmadi', reason: r.reason || 'approval_error' };
+      audit.add('account', `Telegram Live admin so'rovi: ${action} -> ${name}`);
+      return { ok: true, queued: true, via: 'admin', requestId: r.id, action, to: name, note: 'Admin tasdig\'i kelguncha amal bajarilmaydi. Xabar/media/admin\'ga yuborilmaydi.' };
+    } catch (e) {
+      return { ok: false, error: security.maskSecrets(e.message).slice(0, 240), kind: e.kind || 'live_request' };
+    }
+  },
   // Dashboard'dan agent HISOBINI bevosita boshqarish (chatni chetlab, tez va bepul)
-  account: async ({ action = 'tekshir', peer = '', hours = 24, text = '', confirm = false, source = '', replyTo = 0, limit = 20 } = {}) => {
+  account: async ({ action = 'tekshir', peer = '', hours = 24, text = '', confirm = false, source = '', replyTo = 0, limit = 20, msgId = '', query = '' } = {}, desktopConfirmed = false) => {
     if (!cfg.CALL_ENABLED) return { ok: false, error: 'Qo\'ng\'iroq/hisob xizmati o\'chiq (CALL_ENABLED)' };
     const p = await call.ping().catch((e) => ({ ok: false, reason: e.message }));
     if (!p.ok) return { ok: false, error: call.lastAuthError?.() || p.reason || 'sidecar ishlamayapti' };
     const clean = (s) => security.maskSecrets(String(s || '')).replace(/\s+/g, ' ').trim();
     try {
       if (action === 'send' || action === 'yubor') {
-        if (source !== 'desktop' || confirm !== true) return { ok: false, error: 'Desktop chat orqali yuborish uchun ilova ichidagi ✅ tasdig\'i talab qilinadi' };
+        if (!desktopConfirmed || source !== 'desktop' || confirm !== true) return { ok: false, error: 'Desktop chat orqali yuborish uchun main-process ✅ tasdig\'i talab qilinadi' };
         const t = String(text || '').trim();
         if (!peer || !t) return { ok: false, error: 'peer va text kerak' };
         await accountDialogs();
@@ -2455,7 +2657,12 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
         return { ok: true, sent: true, to: name, ...result };
       }
       if (action === 'suhbatlar' || action === 'dialogs') return { ok: true, action, dialogs: (await call.dialogs({ limit: Math.max(1, Math.min(50, Number(limit) || 20)) })).map((d) => ({ ...d, name: clean(d.name) })) };
-      if (action === 'oqi' || action === 'read') { if (!peer) return { ok: false, error: 'peer kerak' }; return { ok: true, action, messages: (await call.readChat({ peer, limit: Math.max(1, Math.min(60, Number(limit) || 20)) })).map((x) => ({ ...x, from_name: clean(x.from_name), username: clean(x.username), text: clean(x.text) })) }; }
+      if (action === 'media') {
+        if (!peer || !msgId) return { ok: false, error: 'peer va msgId kerak' };
+        const media = await call.media({ peer, msgId: String(msgId).slice(0, 30) });
+        return { ok: true, action, ...media };
+      }
+      if (action === 'oqi' || action === 'read') { if (!peer) return { ok: false, error: 'peer kerak' }; return { ok: true, action, messages: (await call.readChat({ peer, limit: Math.max(1, Math.min(60, Number(limit) || 20)), query: String(query || '').slice(0, 100) })).map((x) => ({ ...x, from_name: clean(x.from_name), username: clean(x.username), text: clean(x.text), reply_text: clean(x.reply_text), file_name: clean(x.file_name) })) }; }
       const since = Math.floor(Date.now() / 1000 - Math.max(1, Math.min(24 * 30, Number(hours) || 24)) * 3600);
       return { ok: true, action: 'tekshir', hours: Number(hours) || 24, messages: (await call.inbox({ since, limit: 40 })).map((x) => ({ ...x, from_name: clean(x.from_name), text: clean(x.text) })) };
     } catch (e) { return { ok: false, error: security.maskSecrets(e.message).slice(0, 200) }; }
@@ -2468,7 +2675,17 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
     await accountDialogs();
     const found = resolveTarget(String(peer), knownContacts());
     if (!found.match) return { ok: false, error: found.candidates.length ? `Bir nechta mos suhbat: ${found.candidates.map(dname).join('; ')}. Aniqroq yozing (@username yoki ID).` : 'Suhbat topilmadi' };
-    audit.add('account', `yuborish so'rovi (${source}) -> ${dname(found.match)}`);
+    const name = dname(found.match);
+    const payload = { peer: found.match.id, name, text: t.slice(0, 3500), replyTo: 0 };
+    if (liveApproval?.enabled) {
+      const r = await liveApproval.request({
+        action: 'account.send', target: name, payload,
+        handler: (p) => accountSend(p),
+      });
+      if (r.ok) return { ok: true, queued: true, via: 'admin', requestId: r.id, to: name, note: 'Admin tasdig\'i kelganda agent hesabidan yuboriladi. Xabar matni admin\'ga yuborilmaydi.' };
+      log.warn('Live admin so\'rovi yaratilmadi, Telegram tasdiqiga o\'tiladi:', r.error || r.reason || '');
+    }
+    audit.add('account', `yuborish so'rovi (${source}) -> ${name}`);
     // Manba har doim «mcp:...»: so'rov tanasidagi source avto-yuborishni ochib qo'ya olmaydi.
     await confirmSend({ peer: found.match.id, name: dname(found.match), text: t.slice(0, 3500), source: `mcp:${String(source).slice(0, 20)}` });
     return { ok: true, queued: true, to: dname(found.match), note: 'Egasi Telegramda ✅ Yubor tugmasini bossagina yuboriladi.' };
@@ -2773,7 +2990,8 @@ async function cloudExec(c) {
     case 'engine': {
       const e = String(p.engine || '');
       const cliIds = require('./lib/engines').listEngineIds(cfg);
-      if (!['auto', 'claude', 'antigravity', 'gateway', ...cliIds].includes(e)) return { ok: false, result: 'Noma\'lum dvigatel' };
+      if (!['auto', 'claude', 'antigravity', 'openbot', 'gateway', ...cliIds].includes(e)) return { ok: false, result: 'Noma\'lum dvigatel' };
+      if (e === 'openbot' && !openbot.isConnected(cfg)) return { ok: false, result: 'OpenBot ulanmagan: agent sozlamalarida «Local scripts» ni yoqing' };
       const def = require('./lib/engines').getEngine(e, cfg);
       if (def && !require('./lib/engines').findEngineBin(def, cfg)) return { ok: false, result: `${def.name} o'rnatilmagan` };
       panelActions.setEngine(e);
@@ -2833,7 +3051,7 @@ async function main() {
   }
   const other = acquireLock();
   if (other) { console.error(`Bot allaqachon ishlayapti (PID ${other}). Bitta nusxa yetarli.`); process.exit(3); }
-  process.on('exit', () => { releaseLock(); try { miniTunnel?.stop(); } catch { /* e'tiborsiz */ } });
+  process.on('exit', () => { releaseLock(); try { liveApproval?.stop(); } catch { /* e'tiborsiz */ } try { miniTunnel?.stop(); } catch { /* e'tiborsiz */ } });
 
   fs.mkdirSync(cfg.PROJECTS_DIR, { recursive: true });
   fs.mkdirSync(cfg.INBOX_DIR, { recursive: true });
@@ -2855,6 +3073,13 @@ async function main() {
     log.info('Bot: Lokal rejim (Desktop App faol)');
   }
 
+  try {
+    liveApproval = createLiveApproval({
+      cfg, instanceId: usage.instanceId(), key: cloudlink.instanceKey(path.join(cfg.DATA_DIR, 'telemetry.json')), log,
+      onStatus: (s) => { if (['error', 'denied', 'expired'].includes(s.status)) log.warn('Live approval:', s.status, s.error || ''); },
+    });
+    liveApproval.start();
+  } catch (e) { log.warn('Live approval ishga tushmadi:', e.message); }
   try { startCloud(); } catch (e) { log.warn('Bulut aloqasi ishga tushmadi:', e.message); }
   if (!OWNER && process.env.BOT_DESKTOP_APP !== '1') log.warn('DIQQAT: OWNER_ID yo\'q - bot hech kimning vazifasini bajarmaydi. SOZLASH.bat ni ishga tushiring.');
   if (jobs.gitBash) log.info('Git Bash:', jobs.gitBash);

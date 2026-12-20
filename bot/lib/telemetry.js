@@ -46,6 +46,7 @@ function buildReport({ usage, version, settings = {}, cfg = {}, days = 3, activi
     owner: cfg.TELEMETRY_SHARE_NAME === '1' ? String(settings.founder_name || process.env.OWNER_NAME || '').slice(0, 60) : '',
     team: cfg.TELEMETRY_SHARE_NAME === '1' ? String(settings.team_name || '').slice(0, 60) : '',
     sentAt: Date.now(),
+    tz: new Date().getTimezoneOffset(), // daqiqa: admin «bugun»ni mijozning mahalliy sanasi bo'yicha hisoblaydi (days[].date mahalliy)
     since: s.since,
     days: s.days.map((d) => ({
       date: d.date, jobs: d.jobs, done: d.done, failed: d.failed, costUsd: d.costUsd,
