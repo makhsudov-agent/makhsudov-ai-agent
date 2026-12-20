@@ -351,9 +351,13 @@ class Ghost:
         async for d in self.client.iter_dialogs(limit=max(1, min(int(limit), 50))):
             e = d.entity
             name = getattr(e, "title", None) or " ".join(x for x in [getattr(e, "first_name", ""), getattr(e, "last_name", "")] if x).strip() or "Noma'lum"
+            last_message = getattr(d, "message", None)
+            last_text = (getattr(last_message, "raw_text", "") or "")[:200] if last_message else ""
+            last_date = int(last_message.date.timestamp()) if last_message and getattr(last_message, "date", None) else 0
             out.append({"id": d.id, "name": name[:80], "username": (getattr(e, "username", "") or "")[:40],
                         "unread": int(getattr(d, "unread_count", 0) or 0), "is_user": bool(getattr(d, "is_user", False)),
-                        "is_group": bool(getattr(d, "is_group", False)), "is_channel": bool(getattr(d, "is_channel", False))})
+                        "is_group": bool(getattr(d, "is_group", False)), "is_channel": bool(getattr(d, "is_channel", False)),
+                        "last": last_text, "date": last_date})
         return out
 
     async def read_chat(self, peer, limit=20):

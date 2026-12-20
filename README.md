@@ -258,6 +258,10 @@ Panelning **Ofis** bo'limida agentlar piksel qahramon bo'lib ko'rinadi (aktivlar
 
 **Holat:** Node ko'prigi, wizard, VAD avtomatik sinovdan o'tgan; sidecar o'rnatilgan py-tgcalls 3.0 manba kodiga moslab yozilgan va `--selftest` bilan API mosligi tasdiqlangan. **Haqiqiy Telegram qo'ng'irog'i va o'zbekcha ovoz sifati sinalmagan** (sizning akkauntlaringizsiz sinab bo'lmaydi).
 
+## Telegram Akkaunt chat (desktop)
+
+Desktop ilovasida **📱 Telegram Akkaunt** bo'limi agent hisobingiz bilan to'liq chat beradi: suhbatlar ro'yxati, xabarlar tarixi, yangi `@username` yoki Telegram ID bilan chat ochish va agent hisobingiz nomidan xabar yuborish. Yuborishdan oldin ilova ichidagi ✅ tasdig'i talab qilinadi; boshqa manbalardan bevosita yuborish taqiqlanadi. **🤖 Agent bilan chat** rejimi esa shu bo'lim ichida AI agent bilan muloqot qilish imkonini beradi.
+
 ## Ko'p-AI zaxira: Claude limiti tugasa avtomatik boshqa AI
 
 `SOZLASH-AI.bat` ni oching. Dastur **OmniRoute** (bitta joydan GPT, Gemini va 150+ tekin modelga ulanish, `http://localhost:20128`) kalitini so'raydi, modellar ro'yxatini ko'rsatib **zaxira model/combo** ni tanlatadi (nomni taxmin qilmaymiz: GPT yoki boshqa model nomi ro'yxatdan tanlanadi) va botni qayta ishga tushiradi.

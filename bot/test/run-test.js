@@ -2012,7 +2012,7 @@ async function routeScenario() {
   await c('Sozlamalar: doimiy bypass + egasining buyrug\'i tasdiqsiz yuboriladi; MCP so\'rovi baribir tasdiqli; /rejim xavfsiz o\'chiradi', async () => {
     await S.owner('/panel');
     const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
-    const base = /(http:\/\/127\.0\.0\.1:\d+)/.exec(pm.text)[1];
+    const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
     const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
     const state = async () => JSON.parse((await req(base + '/api/state', { headers: { authorization: 'Bearer ' + PANEL_TOKEN } })).body.toString());
     assert.strictEqual((await state()).mode, 'safe', 'boshlanishda xavfsiz');
@@ -2046,6 +2046,42 @@ async function routeScenario() {
     r = await req(base + '/api/settings', { method: 'POST', headers: H, body: JSON.stringify({ automation: { permanent_full: false, account_auto_send: false } }) });
     assert.strictEqual(r.status, 200);
     await S.waitDone(6, 20000).catch(() => {});
+  });
+
+  await c('desktop account chat: faqat ilova ichidagi ✅ tasdig\'i bilan yuboradi', async () => {
+    await S.owner('/panel');
+    const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
+    const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
+    sidecarReqs.length = 0;
+    let r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: false }) });
+    assert.strictEqual(r.status, 400, r.body.toString());
+    assert(!sidecarReqs.some((x) => x.url === '/send'), 'tasdiqsiz desktop xabari yuborilmasligi kerak');
+    r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'send', peer: 'Dilnoza', text: 'desktop salom', source: 'desktop', confirm: true }) });
+    assert.strictEqual(r.status, 200, r.body.toString());
+    const sent = sidecarReqs.find((x) => x.url === '/send');
+    assert(sent, 'sidecar /send so\'rovi bo\'lishi kerak');
+    const body = JSON.parse(sent.body);
+    assert.strictEqual(body.peer, 555);
+    assert.strictEqual(body.text, 'desktop salom');
+  });
+
+  await c('desktop account chat: yangi @username/ID chatni o\'qish va agent chat tarixi', async () => {
+    await S.owner('/panel');
+    const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
+    const base = pm.text.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+    const H = { authorization: 'Bearer ' + PANEL_TOKEN, 'x-panel': '1', 'content-type': 'application/json' };
+    sidecarReqs.length = 0;
+    let r = await req(base + '/api/account', { method: 'POST', headers: H, body: JSON.stringify({ action: 'read', peer: '@yangi_user', limit: 60 }) });
+    assert.strictEqual(r.status, 200, r.body.toString());
+    const read = sidecarReqs.find((x) => x.url === '/read');
+    assert(read && JSON.parse(read.body).peer === '@yangi_user', 'yangi username sidecar ga to\'g\'ri o\'tishi kerak');
+    r = await req(base + '/api/chat-message', { method: 'POST', headers: H, body: JSON.stringify({ message: 'Agent chat uchun yangi savol', target: 'kibriddin', history: [{ role: 'user', text: 'Oldingi savol' }, { role: 'model', text: 'Oldingi javob' }] }) });
+    assert.strictEqual(r.status, 200, r.body.toString());
+    const chat = JSON.parse(r.body.toString());
+    assert(chat.ok && chat.reply, 'agent chat javobi bo\'lishi kerak');
+    const request = chats().pop();
+    assert(request && request.body.includes('Oldingi savol') && request.body.includes('Oldingi javob') && request.body.includes('Agent chat uchun yangi savol'), 'agent chat tarixi AI ga to\'g\'ri uzatilishi kerak');
   });
 
   await S.stop(failed);
@@ -2607,6 +2643,12 @@ async function cloudScenario() {
   if (process.env.TEST_ONLY === 'antigravity') { await antigravityScenario(); const bad = results.filter((r) => !r[1]); console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`); process.exit(bad.length ? 1 : 0); }
   if (process.env.TEST_ONLY === 'bulut' || process.env.TEST_ONLY === 'xotira') {
     if (process.env.TEST_ONLY === 'bulut') await cloudScenario(); else await memoryScenario();
+    const bad = results.filter((r) => !r[1]);
+    console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`);
+    process.exit(bad.length ? 1 : 0);
+  }
+  if (process.env.TEST_ONLY === 'qongiroq') {
+    await callScenario();
     const bad = results.filter((r) => !r[1]);
     console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`);
     process.exit(bad.length ? 1 : 0);

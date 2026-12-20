@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="studio.css">
   <link rel="stylesheet" href="wizard.css">
   <link rel="stylesheet" href="activity.css">
+  <link rel="stylesheet" href="account-chat.css">
 </head>
 <body>
 
@@ -88,6 +89,10 @@
         <button class="nav-item" data-view="call">
           <span class="nav-icon">📞</span> Qo'ng'iroq Markazi
           <span class="nav-badge alert" id="navCallBadge" style="display:none">Live</span>
+        </button>
+        <button class="nav-item" data-view="account">
+          <span class="nav-icon">📱</span> Telegram Akkaunt
+          <span class="nav-badge" id="navAccountBadge" style="display:none">Live</span>
         </button>
 
         <div class="nav-section-title">Jamoa va natijalar</div>
@@ -493,7 +498,48 @@
         </div>
       </section>
 
-      <!-- 5. VIEW: AGENTLAR ROSTERI & DOSSIERLARI -->
+      <!-- 5. VIEW: TELEGRAM ACCOUNT CHAT -->
+      <section class="view-panel" id="view-account">
+        <div class="view-header">
+          <div>
+            <h2>📱 Telegram Akkaunt</h2>
+            <p>Agent hisobingiz bilan to'liq chat: suhbatlar, xabar yuborish va agent bilan muloqot.</p>
+          </div>
+          <div class="header-actions">
+            <span class="top-chip" id="accountConnectionChip">Tekshirilmoqda...</span>
+            <button class="btn small" id="btnAccountRefresh">🔄 Yangilash</button>
+          </div>
+        </div>
+        <div class="account-mode-switch">
+          <button class="btn small active" id="btnAccountTelegramMode">💬 Telegram suhbati</button>
+          <button class="btn small" id="btnAccountAgentMode">🤖 Agent bilan chat</button>
+        </div>
+        <div class="account-chat-layout" id="accountChatLayout">
+          <aside class="account-dialogs-panel" id="accountDialogsPanel">
+            <div class="account-panel-title"><span>Suhbatlar</span><span id="accountDialogCount">0</span></div>
+            <input type="search" id="accountDialogSearch" class="account-search" placeholder="Suhbat qidirish..." autocomplete="off">
+            <div class="account-new-chat"><input id="accountNewPeer" placeholder="@username yoki ID" autocomplete="off" aria-label="Yangi chat uchun username yoki ID"><button class="btn small" id="btnAccountNewChat">Ochish</button></div>
+            <div id="accountDialogList" class="account-dialog-list"><div class="account-empty">Yuklanmoqda...</div></div>
+          </aside>
+          <main class="account-conversation-panel">
+            <div class="account-conversation-header">
+              <div><h3 id="accountChatTitle">Suhbatni tanlang</h3><p id="accountChatSubtitle">Agent hisobingiz orqali xabar yozing</p></div>
+              <span class="top-chip" id="accountPeerChip">Telegram</span>
+            </div>
+            <div id="accountMessages" class="account-messages"><div class="account-empty">Chapdagi suhbatni tanlang.</div></div>
+            <div id="accountSendConfirm" class="account-send-confirm" hidden>
+              <div><b>Yuborish tasdig'i</b><p id="accountConfirmText"></p></div>
+              <div class="account-confirm-actions"><button class="btn small gold" id="btnAccountConfirmSend">✅ Yubor</button><button class="btn small" id="btnAccountCancelSend">Bekor</button></div>
+            </div>
+            <div class="account-composer">
+              <textarea id="accountMessageInput" rows="2" placeholder="Xabar yozing..."></textarea>
+              <button class="btn primary" id="btnAccountSend">Yubor</button>
+            </div>
+          </main>
+        </div>
+      </section>
+
+      <!-- 6. VIEW: AGENTLAR ROSTERI & DOSSIERLARI -->
       <section class="view-panel" id="view-agents">
         <div class="view-header">
           <div>
@@ -1488,6 +1534,7 @@
   <script src="app.js"></script>
   <script src="activity.js"></script>
   <script src="control.js"></script>
+  <script src="account-chat.js"></script>
   <script src="wizard.js"></script>
   <script src="office.js"></script>
   <script type="module" src="office-scene.js"></script>

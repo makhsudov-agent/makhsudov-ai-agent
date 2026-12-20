@@ -100,6 +100,10 @@ function switchView(viewName) {
     if (viewName === 'activity') ActivityDashboard.activate();
     else ActivityDashboard.deactivate();
   }
+  if (typeof AccountChat !== 'undefined') {
+    if (viewName === 'account') AccountChat.activate();
+    else AccountChat.deactivate();
+  }
 
   if (viewName === 'ofis') renderOfficeCanvas();
   if (viewName === 'projects') loadProjects();
@@ -1613,6 +1617,7 @@ const COMMANDS = [
   { id: 'view:ofis', title: 'Virtual Ofis (Pixel HQ)', desc: 'Interaktiv piksel ofis xaritasi', icon: '🏢', cat: 'Bo\'limlar', action: () => switchView('ofis') },
   { id: 'view:voice', title: 'Ovozli Xabarlar Studiyasi (STT / TTS)', desc: 'Mikrofon orqali gapiring va ovozli topshiriq bering', icon: '🎙️', cat: 'Bo\'limlar', action: () => switchView('voice') },
   { id: 'view:call', title: 'Qo\'ng\'iroq Markazi (Telephony)', desc: 'Sardor bilan jonli telefon va audio muloqot', icon: '📞', cat: 'Bo\'limlar', action: () => switchView('call') },
+  { id: 'view:account', title: 'Telegram Akkaunt Chat', desc: 'Agent hisobingiz suhbatlar va xabar yuborish', icon: '📱', cat: 'Bo\'limlar', action: () => switchView('account') },
   { id: 'view:agents', title: 'Agentlar Dossieri & Jamoa', desc: '8 ta mutaxassis profili va ixtisosliklari', icon: '👥', cat: 'Bo\'limlar', action: () => switchView('agents') },
   { id: 'view:projects', title: 'Loyihalar & Sandbox', desc: 'Yaratilgan veb-saytlar va kodlarni ko\'rish', icon: '📁', cat: 'Bo\'limlar', action: () => switchView('projects') },
   { id: 'view:metrics', title: 'Tizim Holati & Xarajatlar Tahlili', desc: 'KPI, statistika va AI sarf-xarajati', icon: '📊', cat: 'Bo\'limlar', action: () => switchView('metrics') },

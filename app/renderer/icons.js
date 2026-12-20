@@ -75,7 +75,7 @@ window.StudioIcons = (() => {
     return root;
   }
 
-  const VIEW_ICONS = { overview: 'home', chat: 'chat', ofis: 'office', voice: 'mic', call: 'phone', agents: 'users', projects: 'folder', metrics: 'chart', terminal: 'terminal', settings: 'settings', updates: 'rocket' };
+  const VIEW_ICONS = { overview: 'home', chat: 'chat', ofis: 'office', voice: 'mic', call: 'phone', account: 'phone', agents: 'users', projects: 'folder', metrics: 'chart', terminal: 'terminal', settings: 'settings', updates: 'rocket' };
   const EMOJI = /^[\s\p{Extended_Pictographic}\p{Emoji_Component}‍️◉]+/u;
 
   // matn boshidagi emojini ikonka bilan almashtiradi

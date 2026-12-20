@@ -907,7 +907,7 @@ async function confirmSend({ peer, name, text, source = 'text', replyTo = 0, msg
 async function accountSend(p) {
   let file = ''; let kind = ''; let asVoice = false;
   try {
-    if (ghostSettings().voice_reply && tts.status().ok) {
+    if (p.allowVoice !== false && ghostSettings().voice_reply && tts.status().ok) {
       const v = await tts.synthesize(p.text, { format: 'ogg' });
       if (v && v.path) {
         const relayDir = path.join(cfg.DATA_DIR, 'tmp', 'relay');
@@ -917,9 +917,9 @@ async function accountSend(p) {
         file = target; kind = 'voice'; asVoice = true;
       }
     }
-    await call.sendAs({ peer: p.peer, text: asVoice ? '' : p.text, file, kind, replyTo: p.replyTo || 0 });
+    const sent = await call.sendAs({ peer: p.peer, text: asVoice ? '' : p.text, file, kind, replyTo: p.replyTo || 0 });
     audit.add('account', `yuborildi -> ${p.name}${asVoice ? ' (ovoz)' : ''}`);
-    return { ok: true, asVoice };
+    return { ok: true, asVoice, id: sent?.id };
   } finally { if (file) fs.rm(file, { force: true }, () => {}); }
 }
 
@@ -2436,14 +2436,26 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
     }
   },
   // Dashboard'dan agent HISOBINI bevosita boshqarish (chatni chetlab, tez va bepul)
-  account: async ({ action = 'tekshir', peer = '', hours = 24 } = {}) => {
+  account: async ({ action = 'tekshir', peer = '', hours = 24, text = '', confirm = false, source = '', replyTo = 0, limit = 20 } = {}) => {
     if (!cfg.CALL_ENABLED) return { ok: false, error: 'Qo\'ng\'iroq/hisob xizmati o\'chiq (CALL_ENABLED)' };
     const p = await call.ping().catch((e) => ({ ok: false, reason: e.message }));
     if (!p.ok) return { ok: false, error: call.lastAuthError?.() || p.reason || 'sidecar ishlamayapti' };
     const clean = (s) => security.maskSecrets(String(s || '')).replace(/\s+/g, ' ').trim();
     try {
-      if (action === 'suhbatlar' || action === 'dialogs') return { ok: true, action, dialogs: (await call.dialogs({ limit: 20 })).map((d) => ({ ...d, name: clean(d.name) })) };
-      if (action === 'oqi' || action === 'read') { if (!peer) return { ok: false, error: 'peer kerak' }; return { ok: true, action, messages: (await call.readChat({ peer, limit: 20 })).map((x) => ({ ...x, from_name: clean(x.from_name), username: clean(x.username), text: clean(x.text) })) }; }
+      if (action === 'send' || action === 'yubor') {
+        if (source !== 'desktop' || confirm !== true) return { ok: false, error: 'Desktop chat orqali yuborish uchun ilova ichidagi ✅ tasdig\'i talab qilinadi' };
+        const t = String(text || '').trim();
+        if (!peer || !t) return { ok: false, error: 'peer va text kerak' };
+        await accountDialogs();
+        const found = resolveTarget(String(peer), knownContacts());
+        if (!found.match) return { ok: false, error: found.candidates.length ? `Bir nechta mos suhbat: ${found.candidates.map(dname).join('; ')}. Aniqroq yozing (@username yoki ID).` : 'Suhbat topilmadi' };
+        const name = dname(found.match);
+        const result = await accountSend({ peer: found.match.id, name, text: t.slice(0, 3500), replyTo: Number(replyTo) || 0, allowVoice: false });
+        audit.add('account', `desktop chat orqali yuborildi -> ${name}`);
+        return { ok: true, sent: true, to: name, ...result };
+      }
+      if (action === 'suhbatlar' || action === 'dialogs') return { ok: true, action, dialogs: (await call.dialogs({ limit: Math.max(1, Math.min(50, Number(limit) || 20)) })).map((d) => ({ ...d, name: clean(d.name) })) };
+      if (action === 'oqi' || action === 'read') { if (!peer) return { ok: false, error: 'peer kerak' }; return { ok: true, action, messages: (await call.readChat({ peer, limit: Math.max(1, Math.min(60, Number(limit) || 20)) })).map((x) => ({ ...x, from_name: clean(x.from_name), username: clean(x.username), text: clean(x.text) })) }; }
       const since = Math.floor(Date.now() / 1000 - Math.max(1, Math.min(24 * 30, Number(hours) || 24)) * 3600);
       return { ok: true, action: 'tekshir', hours: Number(hours) || 24, messages: (await call.inbox({ since, limit: 40 })).map((x) => ({ ...x, from_name: clean(x.from_name), text: clean(x.text) })) };
     } catch (e) { return { ok: false, error: security.maskSecrets(e.message).slice(0, 200) }; }
