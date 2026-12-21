@@ -132,7 +132,7 @@ Yangi versiya chiqqanda yangi ZIP'ni yuklab, setup.exe'ni ustiga o'rnating. Sozl
 
 | Belgi | Yechim |
 |---|---|
-| Bot javob bermaydi | Dasturda **Sozlamalar → Umumiy holat**: qizil qatorlar nima yetishmayotganini aytadi. Tokenni ustada **Tekshirish** bilan sinang |
+| Bot javob bermaydi | Dasturda **Sozlamalar → Boshqaruv paneli**: qizil qatorlar nima yetishmayotganini aytadi. Tokenni ustada **Tekshirish** bilan sinang |
 | Logda 409 xatosi | Bot ikki joyda ishlayapti. Bittasini yoping |
 | «🔑 Kirish» xabari kelmadi | Avval botingizni oching va «Start» ni bosing, keyin ustada **Telegram orqali kirish** ni qayta bosing |
 | Mini App «Kompyuteringiz hozir oflayn» deydi | Kompyuterda dastur ochiq va internet bor bo'lishi kerak. Buyruqlar navbatda kutadi va dastur ishga tushganda bajariladi |

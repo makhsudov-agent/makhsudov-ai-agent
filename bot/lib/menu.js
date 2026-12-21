@@ -25,10 +25,11 @@ const MAIN = [
 const SETTINGS = [
   ['🔐 Ruxsat rejimi', '🧭 Yo\'nalish'],
   ['🤖 AI dvigateli', '🔊 Ovozli javob'],
-  ['👥 Jamoa ismlari', '🖱 Kompyuter boshqaruvi'],
-  ['👻 Kuzatuv', '💰 Xarajat'],
-  ['🔄 Yangilanishlar', '🩺 Tizimni tekshirish'],
-  ['🧰 Asboblar', '⬅️ Asosiy menyu'],
+  ['🎯 Ish uslubi', '🖱 Kompyuter boshqaruvi'],
+  ['👥 Jamoa ismlari', '💰 Xarajat'],
+  ['👻 Kuzatuv', '🩺 Tizimni tekshirish'],
+  ['🔄 Yangilanishlar', '🧰 Asboblar'],
+  ['⬅️ Asosiy menyu'],
 ];
 
 /** Tugma matni -> [buyruq, argument]. */
@@ -47,6 +48,7 @@ const ACTIONS = {
   '🤖 AI dvigateli': ['/model', ''],
   '🔊 Ovozli javob': ['/ovoz', ''],
   '👥 Jamoa ismlari': ['/ismlar', ''],
+  '🎯 Ish uslubi': ['/uslub', ''],
   '🖱 Kompyuter boshqaruvi': ['/kompyuter', ''],
   '👻 Kuzatuv': ['/kuzatuv', ''],
   '💰 Xarajat': ['/xarajat', ''],

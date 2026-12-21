@@ -1,21 +1,21 @@
 {
-  "latestVersion": "3.6.0",
-  "currentVersion": "3.6.0",
-  "releaseName": "Makhsudov AI Agent 3.6.0",
+  "latestVersion": "4.0.0",
+  "currentVersion": "4.0.0",
+  "releaseName": "Makhsudov AI Agent 4.0.0",
   "releaseDate": "2026-12-21",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v3.5.0/Makhsudov-AI-Agent-Setup-3.5.0.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v3.5.0",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v4.0.0/Makhsudov-AI-Agent-Setup-4.0.0.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v4.0.0",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
-  "assetSize": "110.7 MB",
-  "assetBytes": 116075237,
-  "sha256": "6611c148906adeb2fa1c458124294af9f9b5d5d1c1c042f8aebb111b4780b5c2",
+  "assetSize": "114.1 MB",
+  "assetBytes": 119635464,
+  "sha256": "64e99f9eaa2ff61f304bd4d25ce6727abeef08b18523b62543507e080d1b427b",
   "urgent": false,
   "changelog": [
-    "OpenBot integratsiyasi: vazifalarni foydalanuvchining o'z OpenBot agenti o'z AI provayderi bilan bajaradi, Claude Code o'rnatish shart emas. Telegram, ilova va Mini App'da «🤝 OpenBot» dvigateli, agent tanlash va sinov.",
-    "Avto rejim: Claude Code kirilmagan bo'lsa yoki limiti tugasa, ish OpenBot agentiga (ulangan bo'lsa), keyin Antigravity va tekin modellarga o'tadi.",
-    "MCP server 5.0: 13 ta asbob (ish holati, ishni to'xtatish, loyihalar, dvigatel holati qo'shildi). O'rnatilgan dasturda «Makhsudov AI Agent.exe --mcp-server», Node.js shart emas; sozlamalarni o'zi topadi.",
-    "Telegram Live: agent hisobi chatida javob, forward/nusxa, tahrir/o'chirish, reaksiya, so'rovnoma, kontakt, joylashuv, pin va rejalashtirilgan xabar; har amal oldidan ✅ tasdiq. Lokal Media Studio (rasm muharriri).",
-    "Panel ishni raqami bo'yicha to'xtatadi; admin panelda «bugun» mijozning mahalliy sanasi bo'yicha hisoblanadi."
+    "Upgrade Studio: faqat Telegram egasi tasdig'i bilan alohida AI chat, explicit CLI engine, Safe/full upgrade confirm va MCP/plugin/skill katalogi.",
+    "Ikkinchi miya / Obsidian: vault topish va ulanish, lokal eksport import, FTS qidiruv va agent xotirasiga bog'lanish; maxfiylik va ZIP protections.",
+    "Avtonom setup: dependency tekshiruvi, rasmiy manbadan o'rnatish, retry/skip/stop, Obsidian va MCP ulanishi.",
+    "Adaptiv ish oqimi: vazifa hajmiga qarab kichik/orta/katta/account yo'nalishi, token tejamkorligi va jobb xarajat hisobi.",
+    "Renderer va release: chat/settings/brain UI upgrade, local emoji font, owner gate hardening, SHA-256 manifest va ZIP secret scan."
   ]
 }

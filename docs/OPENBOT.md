@@ -15,7 +15,7 @@ OpenBot ([openbot.run](https://openbot.run)) bilan ikki tomonlama ishlash: **vaz
 4. **Makhsudov AI Agent'ni o'rnating** ([ORNATISH.md](ORNATISH.md)). Sozlash ustasining AI qadamida **OpenBot** ni tanlang (yoki **Avto** ni qoldiring).
 5. **Sinab ko'ring** (istalgan biri):
    - Telegramda: ⚙️ Sozlamalar → 🤖 AI dvigateli → **🤝 OpenBot: agent va sinov** → **🧪 Sinash** (yoki `/openbot` deb yozing).
-   - Ilovada: Sozlamalar → Avtomatlashtirish va ruxsatlar → **🤝 OpenBot integratsiyasi** → **Sinash**.
+   - Ilovada: Sozlamalar → **🤝 OpenBot** → **Sinash**.
 
    Sinov agentga «faqat OK deb javob ber» topshirig'ini yuboradi: provayderingizdan juda oz sarflanadi.
 

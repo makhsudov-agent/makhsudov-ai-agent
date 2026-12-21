@@ -645,10 +645,6 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
             <input type="text" id="cfgAgentColor" class="boss-input" style="flex:1" placeholder="#6366f1">
           </div>
         </div>
-        <div>
-          <label style="font-size:11.5px;font-weight:600;display:block;margin-bottom:2px;color:var(--ink2)">Tavsiya Etilgan AI Modeli:</label>
-          <input type="text" id="cfgAgentModel" class="boss-input" style="width:100%" placeholder="Claude 3.7 Sonnet / Auto">
-        </div>
         <div style="grid-column:1 / -1">
           <label style="font-size:11.5px;font-weight:600;display:block;margin-bottom:2px;color:var(--ink2)">Shior (Motto):</label>
           <input type="text" id="cfgAgentMotto" class="boss-input" style="width:100%" placeholder="Strategik shior...">
@@ -987,7 +983,6 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
     var col = a.color || fallback.color || '#6366f1';
     $('#cfgAgentColor').value = col;
     $('#cfgAgentColorPick').value = col.startsWith('#') && col.length === 7 ? col : '#6366f1';
-    $('#cfgAgentModel').value = a.model || fallback.model || '';
     $('#cfgAgentMotto').value = a.motto || fallback.motto || '';
     $('#cfgAgentBio').value = a.bio || fallback.bio || '';
   }
@@ -1000,7 +995,6 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
     localSettings.agents[key].name = $('#cfgAgentName').value.trim();
     localSettings.agents[key].title = $('#cfgAgentTitle').value.trim();
     localSettings.agents[key].color = $('#cfgAgentColor').value.trim();
-    localSettings.agents[key].model = $('#cfgAgentModel').value.trim();
     localSettings.agents[key].motto = $('#cfgAgentMotto').value.trim();
     localSettings.agents[key].bio = $('#cfgAgentBio').value.trim();
   }
@@ -1098,6 +1092,14 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
     gemini: ['Loyiha arxitekturasini tahlil qil', 'Tezkor algoritm yechimi taklif qil', 'Katta hajmdagi ma\'lumotlarni tahlil qil']
   };
 
+  // Haqiqiy model: Sozlamalar → Ish uslubi (boshqaruvchi) va AI jamoa (yordamchilar) tanlovi
+  function agentModel(key) {
+    var w = (S && S.settings && S.settings.work) || {};
+    if (key === 'reception') return 'Tezkor suhbat AI';
+    var m = key === 'kibriddin' ? w.model : (w.models || {})[key];
+    return m ? 'Claude ' + m.charAt(0).toUpperCase() + m.slice(1) : 'Avto model';
+  }
+
   function openAgentModal(key) {
     activeAgentKey = key;
     var info = null;
@@ -1108,7 +1110,7 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
     $('#agentModalName').textContent = info.name;
     $('#agentModalRole').textContent = info.title || info.role;
     $('#agentModalDept').textContent = '🏢 ' + (info.dept || 'Bosh ofis');
-    $('#agentModalModel').textContent = '🤖 ' + (info.model || 'Claude Sonnet');
+    $('#agentModalModel').textContent = '🤖 ' + agentModel(key);
     $('#agentModalMotto').textContent = info.motto ? ('« ' + info.motto + ' »') : '';
     $('#agentModalBio').textContent = info.bio || '';
     
@@ -1938,7 +1940,7 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
               h('div', { class: 'title', text: a.title || a.role }),
               h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap;margin-top:4px' },
                 h('span', { class: 'dept-tag', text: a.dept || a.role }),
-                h('span', { class: 'skill-pill', text: '🤖 ' + (a.model || 'Claude') })))),
+                h('span', { class: 'skill-pill', text: '🤖 ' + agentModel(a.key) })))),
           a.motto ? h('div', { class: 'agst-motto', text: '« ' + a.motto + ' »' }) : null,
           a.bio ? h('div', { class: 'agst-bio', text: a.bio }) : null,
           skillPills.length ? h('div', { class: 'agst-skills' }, skillPills) : null),
@@ -1963,7 +1965,7 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
       ['Obsidian xotira', S.memory && S.memory.ok ? S.memory.vault + ' · ' + S.memory.notes + ' yozuv' : 'o\'chiq'],
       ['Qo\'ng\'iroq', !S.call || !S.call.enabled ? 'o\'chiq' : (S.call.active ? '📞 davom etmoqda' : 'tayyor')],
       ['AI rejimi', S.ai ? ({ auto: 'avto (Claude → zaxira)', claude: 'faqat Claude', gateway: 'doim zaxira' }[S.ai.engine] || S.ai.engine) + (S.ai.limited ? ' · Claude limiti tugagan' : '') : '-'],
-      ['Zaxira model (OmniRoute / OpenRouter)', S.ai && S.ai.enabled ? S.ai.model : 'sozlanmagan (SOZLASH-AI.bat)'],
+      ['Zaxira model (OmniRoute / OpenRouter)', S.ai && S.ai.enabled ? S.ai.model : 'sozlanmagan'],
       ['Miya zanjiri', S.ai && S.ai.chain && S.ai.chain.length ? S.ai.chain.join(' → ') : 'suhbat agenti'],
       ['Ovoz → matn (STT)', S.voice.ok ? S.voice.provider : 'o\'chiq'],
       ['Matn → ovoz (TTS)', S.voice.tts ? S.voice.ttsVoice : 'o\'chiq'],

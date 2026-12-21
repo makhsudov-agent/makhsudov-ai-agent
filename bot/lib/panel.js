@@ -246,9 +246,18 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
     if (req.method === 'GET' && url.pathname === '/api/projects') return json(res, 200, listProjects(cfg.PROJECTS_DIR));
     if (req.method === 'GET' && url.pathname === '/api/settings') return json(res, 200, actions.getSettings ? actions.getSettings() : {});
     if (req.method === 'GET' && url.pathname === '/api/jarvis/mcp') return json(res, 200, actions.jarvisMcpTools ? actions.jarvisMcpTools() : []);
+    if (req.method === 'GET' && url.pathname === '/api/upgrade-studio') {
+      if (!actions.upgradeStudioStatus) return json(res, 501, { error: 'not_implemented' });
+      try { return json(res, 200, await actions.upgradeStudioStatus({ deep: url.searchParams.get('deep') === '1' })); }
+      catch (e) { return json(res, 500, { ok: false, error: maskSecrets(e.message) }); }
+    }
     if (req.method === 'GET' && url.pathname === '/api/inbox') return json(res, 200, actions.getInbox ? actions.getInbox() : []);
     if (req.method === 'GET' && url.pathname === '/api/keys-status') {
       try { return json(res, 200, actions.keysStatus ? await actions.keysStatus(url.searchParams.has('force')) : []); } catch (e) { return json(res, 500, { error: e.message }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/brain') { // 🧠 ikkinchi miya holati
+      if (!actions.brainStatus) return json(res, 501, { error: 'not_implemented' });
+      try { return json(res, 200, await actions.brainStatus({ force: url.searchParams.get('scan') === '1' })); } catch (e) { return json(res, 500, { ok: false, error: maskSecrets(e.message) }); }
     }
     if (req.method === 'GET' && url.pathname === '/api/openbot') { // 🤝 OpenBot holati (token qaytarilmaydi)
       if (!actions.openbotStatus) return json(res, 501, { error: 'not_implemented' });
@@ -340,6 +349,10 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
           return json(res, 200, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
       }
+      if (url.pathname === '/api/brain') { // 🧠 { action: import | distill | stop | search | add | edit | remove }
+        if (!actions.brainAction) return json(res, 501, { error: 'not_implemented' });
+        try { return json(res, 200, await actions.brainAction(await readBodyJson(req))); } catch (e) { return json(res, 400, { ok: false, error: maskSecrets(e.message) }); }
+      }
       if (url.pathname === '/api/openbot') { // 🤝 OpenBot: { action: 'select', agent } yoki { action: 'test' }
         try {
           const body = await readBodyJson(req);
@@ -403,6 +416,27 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
           const out = await actions.triggerCall(body);
           return json(res, out.ok ? 200 : 500, out);
         } catch (e) { return json(res, 500, { error: e.message }); }
+      }
+      // Upgrade Studio: faqat whitelisted DTO va alohida chat/run yo'llari. Raw MCP tools/call renderer'ga berilmaydi.
+      const studioRoute = {
+        '/api/upgrade-studio/owner': 'upgradeStudioOwner',
+        '/api/upgrade-studio/chat': 'upgradeStudioChat',
+        '/api/upgrade-studio/run': 'upgradeStudioRun',
+        '/api/upgrade-studio/reset': 'upgradeStudioReset',
+      }[url.pathname];
+      if (studioRoute) {
+        try {
+          const body = await readBodyJson(req, 64 * 1024);
+          const fn = actions[studioRoute];
+          if (!fn) return json(res, 501, { error: 'not_implemented' });
+          const out = await fn(body);
+          const status = out && out.ok ? 200 : out && out.code === 'owner_required' ? 403 : 400;
+          return json(res, status, out || { ok: false, error: 'Upgrade Studio javobi bo\'sh' });
+        } catch (e) { return json(res, 400, { ok: false, error: maskSecrets(e.message) }); }
+      }
+      if (url.pathname === '/api/job-result') { // tugagan ishning javobi (dasturdagi suhbat uchun)
+        try { const body = await readBodyJson(req, 4096); return json(res, 200, actions.jobResult ? actions.jobResult(body) : { ok: false, error: 'not_implemented' }); }
+        catch (e) { return json(res, 400, { error: e.message }); }
       }
       if (url.pathname === '/api/chat-message') {
         try {

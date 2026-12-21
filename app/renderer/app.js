@@ -105,6 +105,10 @@ function switchView(viewName) {
     else AccountChat.deactivate();
   }
 
+  if (typeof BrainView !== 'undefined') { if (viewName === 'brain') BrainView.activate(); else BrainView.deactivate(); }
+  if (typeof UpgradeStudio !== 'undefined') { if (viewName === 'upgrade') UpgradeStudio.activate(); else UpgradeStudio.deactivate(); }
+
+  if (viewName === 'chat' && typeof Chat !== 'undefined') Chat.onShow();
   if (viewName === 'ofis') renderOfficeCanvas();
   if (viewName === 'projects') loadProjects();
   if (viewName === 'settings') { loadSettingsFromEnv(); if (typeof showSection === 'function') showSection(CC.sec); }
@@ -376,80 +380,12 @@ function renderSnapshotData(s) {
   // Bosh panel va Sozlamalar (control.js) jonli holatni shu yerdan oladi
   if (typeof onControlSnapshot === 'function') { try { onControlSnapshot(s); } catch (e) { console.warn('control:', e); } }
 
-  // Active Job Pipeline
-  const activeCard = $('#activePipelineCard');
-  if (activeCard) {
-    if (s.current) {
-      activeCard.style.display = 'block';
-      const titleEl = $('#pipelineTaskTitle');
-      if (titleEl) titleEl.textContent = s.current.text || 'Vazifa bajarilmoqda...';
-      const badge = $('#navJobsBadge');
-      if (badge) {
-        badge.style.display = 'inline-block';
-        badge.textContent = '1';
-      }
-
-      const stepsDiv = $('#pipelineSteps');
-      if (stepsDiv) {
-        stepsDiv.innerHTML = '';
-        const steps = s.current.steps || [];
-        // Bot qadami: { agent, desc, progress, startedAt, endedAt, status } (bot/lib/jobs.js serialize)
-        const names = {};
-        for (const a of Array.isArray(s.agents) ? s.agents : []) if (a && a.key) names[a.key] = a.name || a.key;
-        for (const st of steps) {
-          const stepItem = document.createElement('div');
-          stepItem.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12.5px;padding:6px 10px;background:var(--bg-input);border-radius:8px';
-          const failed = st.status === 'error';
-          const done = !failed && (st.status === 'done' || !!st.endedAt);
-          const icon = failed ? '❌' : done ? '✅' : '⏳';
-          const text = !st.endedAt && st.progress ? st.progress : (st.desc || st.title || '');
-          stepItem.innerHTML = `<span>${icon}</span> <b>${escapeHtml(names[st.agent] || st.agent || 'Agent')}:</b> <span>${escapeHtml(text)}</span>`;
-          stepsDiv.appendChild(stepItem);
-        }
-      }
-
-      if (s.current.line) {
-        const outEl = $('#pipelineOutput');
-        if (outEl) outEl.textContent = s.current.line;
-      }
-    } else {
-      activeCard.style.display = 'none';
-      const badge = $('#navJobsBadge');
-      if (badge) badge.style.display = 'none';
-    }
-  }
-
-  // Jobs History (faqat ro'yxat o'zgarganda qayta chiziladi)
-  const historySig = Array.isArray(s.history) ? s.history.slice(0, 10).map((h) => `${h.id}:${h.status}:${h.costUsd}`).join('|') : '';
-  if (s.history && s.history.length && historySig !== renderSnapshotData.historySig) {
-    renderSnapshotData.historySig = historySig;
-    const list = $('#jobsHistoryList');
-    if (list) {
-      list.innerHTML = '';
-      for (const h of s.history.slice(0, 10)) {
-        const item = document.createElement('div');
-        item.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--bg-input);border-radius:10px;font-size:13px;border:1px solid var(--border)';
-        const statusIcon = h.status === 'done' ? '✅' : h.status === 'cancelled' ? '⏹' : '❌';
-        item.innerHTML = `
-          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
-            <span>${statusIcon}</span>
-            <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(h.text || '')}</span>
-          </div>
-          <div style="display:flex;gap:12px;color:var(--ink-secondary);font-size:12px;flex-shrink:0">
-            <span>${escapeHtml(h.project || 'Umumiy')}</span>
-            <span>$${(h.costUsd || 0).toFixed(3)}</span>
-            <span>${Math.round((h.durationMs || 0) / 1000)}s</span>
-          </div>
-        `;
-        list.appendChild(item);
-      }
-    }
-  }
+  if (typeof Chat !== 'undefined') { try { Chat.update(s); } catch (e) { console.warn('chat:', e); } }
 
   renderKpis(s);
 
   // Agents: dossier faqat ko'rinib turganda chiziladi
-  if (s.agents && s.agents.length) state.agents = s.agents;
+  if (s.agents && s.agents.length) { state.agents = s.agents; if (typeof Chat !== 'undefined') Chat.fillAgents(); }
   if (typeof AgentsDossier !== 'undefined') { try { AgentsDossier.update(s); } catch (e) { console.warn('agents:', e); } }
 }
 
@@ -505,268 +441,8 @@ function renderKpis(s) {
 }
 
 // -------------------------------------------------------------
-// 5. MISSION CONTROL: INTERACTIVE TWO-WAY CHAT & TASK FEED
+// 5. CHAT VA VAZIFALAR: chat.js (Chat.init, Chat.update)
 // -------------------------------------------------------------
-function formatMarkdown(text) {
-  let raw = escapeHtml(text || '');
-  // Code blocks: ```lang ... ```
-  raw = raw.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    const id = 'code-' + Math.random().toString(36).slice(2, 7);
-    return `<div style="position:relative;margin:8px 0">
-      <div style="display:flex;justify-content:space-between;align-items:center;background:#10141d;padding:4px 10px;border-radius:6px 6px 0 0;font-size:11px;color:#94a3b8">
-        <span>${lang || 'code'}</span>
-        <button class="btn small" style="padding:2px 8px;font-size:11px" data-copy-target="${id}">Nusxa olish</button>
-      </div>
-      <pre id="${id}" style="margin:0;border-top-left-radius:0;border-top-right-radius:0"><code>${code}</code></pre>
-    </div>`;
-  });
-  // Inline code: `code`
-  raw = raw.replace(/`([^`]+)`/g, '<code>$1</code>');
-  // Bold: **text**
-  raw = raw.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-  // Italic: *text*
-  raw = raw.replace(/\*([^*]+)\*/g, '<i>$1</i>');
-  // Newlines to <br>
-  raw = raw.replace(/\n/g, '<br>');
-  return raw;
-}
-
-function addChatMessageToFeed(role, text, meta = {}) {
-  const feed = $('#chatFeed');
-  if (!feed) return;
-
-  const row = document.createElement('div');
-  row.className = `chat-message-row ${role === 'user' ? 'user' : 'ai'}`;
-
-  const time = new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
-  const avatar = role === 'user' ? '👑' : (meta.icon || '👔');
-  const name = role === 'user' ? `${ownerLabel} (Siz)` : (meta.agentName ? `${meta.agentName} · ${meta.role || 'Agent'}` : 'Sardor · Executive PM');
-
-  row.innerHTML = `
-    <div class="cm-avatar">${avatar}</div>
-    <div class="cm-content">
-      <div class="cm-header">
-        <b>${escapeHtml(name)}</b>
-        <span class="cm-time">${time}</span>
-      </div>
-      <div class="cm-body">
-        ${formatMarkdown(text)}
-      </div>
-    </div>
-  `;
-
-  feed.appendChild(row);
-  feed.scrollTop = feed.scrollHeight;
-}
-
-function showChatTypingIndicator(agentName = 'Agent') {
-  const feed = $('#chatFeed');
-  if (!feed) return;
-  const existing = $('#chatTypingRow');
-  if (existing) existing.remove();
-
-  const row = document.createElement('div');
-  row.className = 'chat-message-row ai';
-  row.id = 'chatTypingRow';
-  row.innerHTML = `
-    <div class="cm-avatar">⏳</div>
-    <div class="cm-content">
-      <div class="cm-header">
-        <b>${escapeHtml(agentName)}</b>
-        <span class="cm-time">O'ylanmoqda...</span>
-      </div>
-      <div class="cm-body">
-        <div class="chat-typing-dots">
-          <span></span><span></span><span></span>
-        </div>
-      </div>
-    </div>
-  `;
-  feed.appendChild(row);
-  feed.scrollTop = feed.scrollHeight;
-}
-
-function removeChatTypingIndicator() {
-  const existing = $('#chatTypingRow');
-  if (existing) existing.remove();
-}
-
-function initTaskComposer() {
-  // Kod bloklaridagi "Nusxa olish" tugmalari (CSP inline onclick'ni taqiqlaydi, shuning uchun delegatsiya)
-  $('#chatFeed')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-copy-target]');
-    if (!btn) return;
-    const pre = document.getElementById(btn.getAttribute('data-copy-target'));
-    if (!pre) return;
-    navigator.clipboard.writeText(pre.innerText)
-      .then(() => showToast('Kod nusxalandi!', 'success'))
-      .catch(() => showToast('Nusxa olib bo\'lmadi', 'error'));
-  });
-
-  // Quick Prompt Chips
-  $$('.chip-btn').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      const prompt = chip.getAttribute('data-prompt');
-      const input = $('#taskInput');
-      if (input) {
-        input.value = prompt;
-        input.focus();
-      }
-    });
-  });
-
-  // Clear chat
-  $('#btnClearChatHistory')?.addEventListener('click', () => {
-    const feed = $('#chatFeed');
-    if (feed) {
-      feed.innerHTML = `
-        <div class="chat-message-row ai">
-          <div class="cm-avatar">👔</div>
-          <div class="cm-content">
-            <div class="cm-header">
-              <b>Sardor · Executive PM</b>
-              <span class="cm-time">Hozirgina</span>
-            </div>
-            <div class="cm-body">
-              Chat tozalandi. Qanday yangi topshiriq yoki savol bor?
-            </div>
-          </div>
-        </div>
-      `;
-      showToast('Chat tarixi tozalandi', 'info');
-    }
-  });
-
-  // Enter to send, Shift+Enter for newline
-  $('#taskInput')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      $('#btnSubmitTask')?.click();
-    }
-  });
-
-  // Submit button
-  $('#btnSubmitTask')?.addEventListener('click', async () => {
-    const input = $('#taskInput');
-    const text = input ? input.value.trim() : '';
-    if (!text) {
-      showToast('Iltimos, avval vazifa yoki xabar matnini yozing!', 'warn');
-      return;
-    }
-
-    const target = $('#taskTargetAgent')?.value || 'all';
-    // Bo'sh = joriy rejim saqlanadi (doimiy bypass yoki /rejim tanlovi tasodifan bosib ketilmasin)
-    const mode = $('#taskModeSelect')?.value || undefined;
-
-    // Add user message to chat feed immediately
-    addChatMessageToFeed('user', text);
-    input.value = '';
-    const attachEl = $('#attachedFileName');
-    if (attachEl) attachEl.textContent = '';
-
-    const btnSubmit = $('#btnSubmitTask');
-    if (btnSubmit) {
-      btnSubmit.disabled = true;
-      btnSubmit.textContent = 'Bajarilmoqda...';
-    }
-
-    const targetNames = {
-      all: 'Barcha Jamoa',
-      kibriddin: 'Sardor',
-      peter: 'Peter',
-      mark: 'Mark',
-      jackson: 'Jackson',
-      tester: 'Tester',
-      'abbos-marketing': 'Abbos',
-      reception: 'Zilola',
-      gemini: 'Gemini Core'
-    };
-
-    showChatTypingIndicator(targetNames[target] || 'Agentlar');
-
-    try {
-      // 1. Send to chat message endpoint for instant intelligent response
-      const chatRes = await apiCall('/api/chat-message', 'POST', {
-        message: text,
-        target,
-        history: state.chatHistory.slice(-8)
-      });
-
-      removeChatTypingIndicator();
-
-      if (chatRes && chatRes.ok && chatRes.reply) {
-        addChatMessageToFeed('ai', chatRes.reply, {
-          agentName: chatRes.agentName || targetNames[target],
-          role: chatRes.role || 'Mutaxassis',
-          icon: chatRes.icon || '👔'
-        });
-
-        state.chatHistory.push({ role: 'user', text });
-        state.chatHistory.push({ role: 'model', text: chatRes.reply });
-
-        // Optional speech synthesis if voice reply is active
-        if ($('#setVoiceReply')?.value === 'on') {
-          speakWithTTS(chatRes.reply.slice(0, 300));
-        }
-      }
-
-      // 2. Also register as formal project task in jobs engine
-      apiCall('/api/task', 'POST', { text, target, mode }).then((taskRes) => {
-        if (taskRes && taskRes.ok) {
-          showToast('Vazifa loyiha navbatiga muvaffaqiyatli qo\'shildi!', 'success');
-        }
-      });
-
-    } catch (err) {
-      removeChatTypingIndicator();
-      addChatMessageToFeed('ai', `Kechirasiz, javob olishda texnik xato: ${err.message}`, {
-        agentName: 'Tizim Nazoratchisi',
-        icon: '⚠️'
-      });
-    } finally {
-      if (btnSubmit) {
-        btnSubmit.disabled = false;
-        btnSubmit.textContent = '🚀 Yuborish';
-      }
-    }
-  });
-
-  $('#btnCancelCurrent')?.addEventListener('click', async () => {
-    const res = await apiCall('/api/cancel', 'POST', {});
-    if (res.ok) showToast('Joriy vazifa to\'xtatildi', 'info');
-  });
-
-  $('#btnNewSession')?.addEventListener('click', async () => {
-    const res = await apiCall('/api/new-session', 'POST', {});
-    if (res.ok) {
-      state.chatHistory = [];
-      showToast('Yangi toza sessiya boshlandi', 'success');
-    }
-  });
-
-  $('#btnClearQueue')?.addEventListener('click', async () => {
-    const res = await apiCall('/api/clear-queue', 'POST', {});
-    if (res.ok) showToast('Navbat tozalandi', 'info');
-  });
-
-  $('#btnAttachFile')?.addEventListener('click', async () => {
-    if (window.desktopAPI) {
-      const file = await desktopAPI.chooseFile({
-        title: 'Vazifa uchun fayl yoki rasmni tanlang',
-      });
-      if (file) {
-        const attachEl = $('#attachedFileName');
-        if (attachEl) attachEl.textContent = `Biriktirildi: ${file.split(/[\\/]/).pop()}`;
-        const input = $('#taskInput');
-        if (input) input.value += `\n[Fayl: ${file}]`;
-      }
-    }
-  });
-
-  $('#btnQuickRecord')?.addEventListener('click', () => {
-    switchView('voice');
-  });
-}
 
 // -------------------------------------------------------------
 // 6. VOICE STUDIO: MICROPHONE RECORDING & STT / TTS
@@ -849,7 +525,7 @@ function initVoiceStudio() {
           reader.onloadend = async () => {
             const base64data = reader.result.split(',')[1];
             state.activeBase64 = base64data;
-            transcribedText.textContent = 'Transkripsiya qilinmoqda (Gemini / Whisper)...';
+            transcribedText.dataset.ok = ''; transcribedText.textContent = 'Matnga aylantirilmoqda...';
 
             const sttRes = await apiCall('/api/stt', 'POST', {
               audioBase64: base64data,
@@ -857,7 +533,7 @@ function initVoiceStudio() {
             });
 
             if (sttRes && sttRes.ok && sttRes.text) {
-              transcribedText.textContent = sttRes.text;
+              transcribedText.textContent = sttRes.text; transcribedText.dataset.ok = '1';
               addVoiceHistoryItem('user', sttRes.text, blob);
             } else {
               // Local Web Speech Fallback if available
@@ -919,7 +595,7 @@ function initVoiceStudio() {
 
   $('#btnExecuteVoiceTask')?.addEventListener('click', async () => {
     const text = transcribedText.textContent;
-    if (!text || text.startsWith('Tahlil') || text.startsWith('Ovoz tanilmadi')) {
+    if (!text || transcribedText.dataset.ok !== '1') {
       showToast('Aniqlangan matn mavjud emas', 'warn');
       return;
     }
@@ -1478,6 +1154,7 @@ async function checkUpdatesAndRender(silent = false) {
     const updateHeroSubtitle = $('#updateHeroSubtitle');
 
     if (currentVerBadge) currentVerBadge.textContent = `v${res.currentVersion || '—'}`;
+    if (res.currentVersion && $('#tbVersion')) $('#tbVersion').textContent = `v${res.currentVersion}`;
     if (lastCheckTime) lastCheckTime.textContent = new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
 
     if (res.hasUpdate) {
@@ -1669,25 +1346,27 @@ function initDiagnosticsController() {
 // 14. COMMAND PALETTE (SPOTLIGHT SEARCH CTRL+K)
 // -------------------------------------------------------------
 const COMMANDS = [
-  { id: 'view:overview', title: 'Bosh panel', desc: 'Jonli holat, xarajat va natijalar', icon: '◉', cat: 'Bo\'limlar', action: () => switchView('overview') },
-  { id: 'view:chat', title: 'Buyruqlar & Jonli Muloqot Markazi', desc: 'Asosiy chat va vazifalar tasmasi', icon: '💬', cat: 'Bo\'limlar', action: () => switchView('chat') },
-  { id: 'view:ofis', title: 'Virtual Ofis (Pixel HQ)', desc: 'Interaktiv piksel ofis xaritasi', icon: '🏢', cat: 'Bo\'limlar', action: () => switchView('ofis') },
-  { id: 'view:voice', title: 'Ovozli Xabarlar Studiyasi (STT / TTS)', desc: 'Mikrofon orqali gapiring va ovozli topshiriq bering', icon: '🎙️', cat: 'Bo\'limlar', action: () => switchView('voice') },
-  { id: 'view:call', title: 'Qo\'ng\'iroq Markazi (Telephony)', desc: 'Sardor bilan jonli telefon va audio muloqot', icon: '📞', cat: 'Bo\'limlar', action: () => switchView('call') },
-  { id: 'view:account', title: 'Telegram Akkaunt Chat', desc: 'Agent hisobingiz suhbatlar va xabar yuborish', icon: '📱', cat: 'Bo\'limlar', action: () => switchView('account') },
-  { id: 'view:agents', title: 'Agentlar Dossieri & Jamoa', desc: '8 ta mutaxassis profili va ixtisosliklari', icon: '👥', cat: 'Bo\'limlar', action: () => switchView('agents') },
-  { id: 'view:projects', title: 'Loyihalar & Sandbox', desc: 'Yaratilgan veb-saytlar va kodlarni ko\'rish', icon: '📁', cat: 'Bo\'limlar', action: () => switchView('projects') },
-  { id: 'view:metrics', title: 'Tizim Holati & Xarajatlar Tahlili', desc: 'KPI, statistika va AI sarf-xarajati', icon: '📊', cat: 'Bo\'limlar', action: () => switchView('metrics') },
-  { id: 'view:activity', title: 'Jonli Faoliyat Dashboard', desc: 'Agentlar harakatlari real-vaqt kuzatuvi', icon: '📡', cat: 'Bo\'limlar', action: () => switchView('activity') },
-  { id: 'view:terminal', title: 'Ichki Server Terminali', desc: 'Fon bot jarayoni stdout/stderr loglari', icon: '🖥️', cat: 'Bo\'limlar', action: () => switchView('terminal') },
+  { id: 'view:overview', title: 'Bosh panel', desc: 'Jonli holat, xarajat va natijalar', icon: '🏠', cat: 'Bo\'limlar', action: () => switchView('overview') },
+  { id: 'view:chat', title: 'Buyruqlar va chat', desc: 'Asosiy chat va vazifalar tasmasi', icon: '💬', cat: 'Bo\'limlar', action: () => switchView('chat') },
+  { id: 'view:ofis', title: 'Virtual ofis', desc: 'Interaktiv piksel ofis xaritasi', icon: '🏢', cat: 'Bo\'limlar', action: () => switchView('ofis') },
+  { id: 'view:voice', title: 'Ovozli xabar', desc: 'Mikrofon orqali gapiring va ovozli topshiriq bering', icon: '🎙️', cat: 'Bo\'limlar', action: () => switchView('voice') },
+  { id: 'view:call', title: 'Qo\'ng\'iroqlar', desc: 'Sardor bilan jonli telefon va audio muloqot', icon: '📞', cat: 'Bo\'limlar', action: () => switchView('call') },
+  { id: 'view:account', title: 'Agent hisobi (Telegram)', desc: 'Agent hisobingiz suhbatlar va xabar yuborish', icon: '✈️', cat: 'Bo\'limlar', action: () => switchView('account') },
+  { id: 'view:brain', title: 'Ikkinchi miya', desc: 'ChatGPT, Claude va Gemini bilimi, Obsidian va agent xotirasi', icon: '🧠', cat: 'Bo\'limlar', action: () => switchView('brain') },
+  { id: 'view:upgrade', title: 'Upgrade Studio (Ega)', desc: 'Faqat Telegram egasi tasdig\'i bilan ayrı AI chat va engine kollaboratsiyasi', icon: '🛠️', cat: 'Bo\'limlar', action: () => switchView('upgrade') },
+  { id: 'view:agents', title: 'Agentlar', desc: '8 ta mutaxassis profili va ixtisosliklari', icon: '🤖', cat: 'Bo\'limlar', action: () => switchView('agents') },
+  { id: 'view:projects', title: 'Loyihalar', desc: 'Yaratilgan veb-saytlar va kodlarni ko\'rish', icon: '📁', cat: 'Bo\'limlar', action: () => switchView('projects') },
+  { id: 'view:metrics', title: 'Holat va xarajat', desc: 'KPI, statistika va AI sarf-xarajati', icon: '📊', cat: 'Bo\'limlar', action: () => switchView('metrics') },
+  { id: 'view:activity', title: 'Jonli faoliyat', desc: 'Agentlar harakatlari real-vaqt kuzatuvi', icon: '📡', cat: 'Bo\'limlar', action: () => switchView('activity') },
+  { id: 'view:terminal', title: 'Terminal', desc: 'Fon bot jarayoni stdout/stderr loglari', icon: '🖥️', cat: 'Bo\'limlar', action: () => switchView('terminal') },
   { id: 'view:settings', title: 'Sozlamalar', desc: 'Ruxsatlar, Telegram bot, agent hisobi, AI jamoa va kalitlar', icon: '⚙️', cat: 'Bo\'limlar', action: () => switchView('settings') },
-  { id: 'view:updates', title: 'Yangilanishlar & Tizim Nazorati', desc: 'Dastur versiyasi, 1-klik yangilash va diagnostika', icon: '🚀', cat: 'Bo\'limlar', action: () => switchView('updates') },
+  { id: 'view:updates', title: 'Yangilanishlar', desc: 'Dastur versiyasi, 1-klik yangilash va diagnostika', icon: '🚀', cat: 'Bo\'limlar', action: () => switchView('updates') },
 
-  { id: 'act:diag', title: 'Tizim Diagnostikasini Ishga Tushirish', desc: '6 nuqtali apparat va internet tekshiruvi', icon: '🩺', cat: 'Amallar', action: () => { switchView('updates'); $('#btnRunFullDiagnostics')?.click(); } },
-  { id: 'act:check-up', title: 'Yangi Versiyalarni Tekshirish', desc: 'Eng so\'nggi barqaror yangilanishni aniqlash', icon: '🔄', cat: 'Amallar', action: () => { switchView('updates'); $('#btnCheckUpdatesNow')?.click(); } },
-  { id: 'act:restart', title: 'Serverni Qayta Ishga Tushirish', desc: 'Fon bot jarayonini yangidan boshlash', icon: '🔄', cat: 'Amallar', action: () => $('#btnRestartServer')?.click() },
-  { id: 'act:theme', title: 'Mavzuni O\'zgartirish (Dark / Light)', desc: 'Qorong\'i va yorug\' interfeys rejimini almashtirish', icon: '🌓', cat: 'Amallar', action: () => $('#btnThemeToggle')?.click() },
-  { id: 'act:clear-chat', title: 'Chat Tarixini Tozalash', desc: 'Joriy muloqot tasmasini tozalash', icon: '🧹', cat: 'Amallar', action: () => $('#btnClearChatHistory')?.click() },
+  { id: 'act:diag', title: 'Tizimni tekshirish', desc: '6 nuqtali apparat va internet tekshiruvi', icon: '🩺', cat: 'Amallar', action: () => { switchView('updates'); $('#btnRunFullDiagnostics')?.click(); } },
+  { id: 'act:check-up', title: 'Yangi versiyani tekshirish', desc: 'Eng so\'nggi barqaror yangilanishni aniqlash', icon: '🔄', cat: 'Amallar', action: () => { switchView('updates'); $('#btnCheckUpdatesNow')?.click(); } },
+  { id: 'act:restart', title: 'Botni qayta yoqish', desc: 'Fon bot jarayonini yangidan boshlash', icon: '🔄', cat: 'Amallar', action: () => $('#btnRestartServer')?.click() },
+  { id: 'act:theme', title: 'Mavzuni almashtirish', desc: 'Qorong\'i va yorug\' interfeys rejimini almashtirish', icon: '🌓', cat: 'Amallar', action: () => $('#btnThemeToggle')?.click() },
+  { id: 'act:clear-chat', title: 'Chat tarixini tozalash', desc: 'Joriy muloqot tasmasini tozalash', icon: '🧹', cat: 'Amallar', action: () => $('#btnClearChatHistory')?.click() },
 
   { id: 'agent:sardor', title: 'Sardor (Executive PM) ga buyruq berish', desc: 'Loyiha boshqaruvi va vazifalar taqsimoti', icon: '👔', cat: 'Agentlar', action: () => { switchView('chat'); if ($('#taskTargetAgent')) $('#taskTargetAgent').value = 'kibriddin'; $('#taskInput')?.focus(); } },
   { id: 'agent:peter', title: 'Peter (SPEC Arxitektor) ga buyruq berish', desc: 'Texnik topshiriq (SPEC) va arxitektura', icon: '📝', cat: 'Agentlar', action: () => { switchView('chat'); if ($('#taskTargetAgent')) $('#taskTargetAgent').value = 'peter'; $('#taskInput')?.focus(); } },
@@ -1793,6 +1472,12 @@ function initCommandPaletteController() {
   });
 
   window.addEventListener('keydown', (e) => {
+    // Ctrl+1 … Ctrl+9: menyudagi bo'limlar tartib bilan
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+      const target = $$('.nav-item[data-view]')[Number(e.key) - 1];
+      if (target) { e.preventDefault(); target.click(); }
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (overlay?.classList.contains('open')) {
@@ -1855,7 +1540,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initWindowControls();
   initNavigation();
   initTerminalController();
-  initTaskComposer();
+  Chat.init();
   initVoiceStudio();
   initTelephonyHub();
   initSettingsController();
@@ -1871,6 +1556,7 @@ window.addEventListener('DOMContentLoaded', () => {
   if (typeof ActivityDashboard !== 'undefined') {
     ActivityDashboard.init();
   }
+  if (typeof UpgradeStudio !== 'undefined') UpgradeStudio.init();
 
   // Load all saved settings and keys immediately on startup!
   loadSettingsFromEnv();

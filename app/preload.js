@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('desktopAPI', {
   // Window control
@@ -45,6 +45,14 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   openDialer: (number) => ipcRenderer.invoke('shell:openDialer', number),
   chooseFolder: (title) => ipcRenderer.invoke('dialog:chooseFolder', title),
   chooseFile: (opts) => ipcRenderer.invoke('dialog:chooseFile', opts),
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // sudrab tashlangan fayl
+  savePastedImage: (dataUrl) => ipcRenderer.invoke('chat:pasteImage', dataUrl),
+
+  // Obsidian vaulti (ikkinchi miya)
+  vaultFind: () => ipcRenderer.invoke('vault:find'),
+  vaultCreate: () => ipcRenderer.invoke('vault:create'),
+  vaultUse: (folder) => ipcRenderer.invoke('vault:use', folder),
+  vaultOpen: (rel) => ipcRenderer.invoke('vault:open', rel),
 
   // Env file editor
   readEnv: () => ipcRenderer.invoke('env:read'),
@@ -103,4 +111,18 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   cloudAccount: () => ipcRenderer.invoke('cloud:account'),
   toolsStatus: () => ipcRenderer.invoke('tools:status'),
   toolsInstall: (id) => ipcRenderer.invoke('tools:install', id),
+
+  // Avtomatik sozlash
+  autoStatus: () => ipcRenderer.invoke('setup:auto:status'),
+  autoStart: (options) => ipcRenderer.invoke('setup:auto:start', options),
+  autoRetry: (id) => ipcRenderer.invoke('setup:auto:retry', id),
+  autoSkip: (id) => ipcRenderer.invoke('setup:auto:skip', id),
+  autoStop: () => ipcRenderer.invoke('setup:auto:stop'),
+  autoReopen: () => ipcRenderer.invoke('setup:auto:reopen'),
+  clipToken: () => ipcRenderer.invoke('setup:clipToken'),
+  onAutopilot: (cb) => {
+    const handler = (_, snap) => cb(snap);
+    ipcRenderer.on('setup:autopilot', handler);
+    return () => ipcRenderer.removeListener('setup:autopilot', handler);
+  },
 });

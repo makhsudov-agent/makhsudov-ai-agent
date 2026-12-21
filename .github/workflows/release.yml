@@ -1,5 +1,5 @@
 # setup.exe'ni yig'ib GitHub Releases'ga joylaydi.
-# Ishga tushirish: `git tag v3.0.1 && git push origin v3.0.1` yoki Actions → Release → Run workflow.
+# Ishga tushirish: `git tag v4.0.0 && git push origin v4.0.0` yoki Actions → Release → Run workflow.
 name: Release
 
 on:
@@ -30,7 +30,16 @@ jobs:
         run: choco install ffmpeg -y --no-progress
 
       - name: Bot sinovlari
-        run: node bot/test/run-test.js
+        # Har qism alohida Node process'da: scenario state, port va process birikmasin.
+        shell: pwsh
+        run: |
+          $parts = @('birlik', 'asosiy', 'byudjet', 'qongiroq', 'rejimlar', 'ai', 'wizard', 'xotira', 'bulut', 'antigravity')
+          foreach ($part in $parts) {
+            Write-Host "=== Bot test part: $part ==="
+            $env:TEST_ONLY = $part
+            node bot/test/run-test.js
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
         env:
           BOT_TEST: '1'
 
@@ -39,6 +48,8 @@ jobs:
           node bot/test/telegram-automation-test.js
           node bot/test/activity-test.js
           node bot/test/live-approval-test.js
+          node bot/test/brain-test.js
+          node bot/test/workflow-test.js
           node bot/test/sidecar-guard-env-test.js
           node server/admin/live-test.js
           node server/admin/test.js
@@ -49,6 +60,7 @@ jobs:
           node app/media-studio.test.js
           node app/agents-dossier.test.js
           node app/settings-pro.test.js
+          node app/setup-autopilot.test.js
           node app/updates.test.js
           python -m unittest discover -s bot/call -p 'test_*.py'
 
@@ -57,6 +69,10 @@ jobs:
           node bot/test/updater-test.js
           node bot/test/engine-spawn-test.js
           node bot/test/engines-test.js
+          node bot/test/upgrade-studio-test.js
+          node bot/test/upgrade-studio-panel-test.js
+          node app/upgrade-studio.test.js
+          node app/upgrade-studio-api.test.js
           node bot/test/additional-jobs-test.js
           node bot/test/openbot-test.js
           node bot/test/mcp-test.js

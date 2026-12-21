@@ -29,50 +29,50 @@ async function runDoctor({ cfg, gateway, llm, stt, tts, call, memory, state, bud
   if (cfg.GEMINI_API_KEY) {
     try { const m = await geminiApi.resolveModel(cfg, { preferred: cfg.GEMINI_MODEL }); add(OK, 'Gemini', `model: ${m}`); }
     catch (e) { add(BAD, 'Gemini', e.message.slice(0, 80), 'aistudio.google.com/apikey dan yangi kalit oling'); }
-  } else add(WARN, 'Gemini', 'kalit yo\'q', 'SOZLASH-QONGIROQ.bat: GEMINI_API_KEY (bepul)');
-  add(providers.length > 1 ? OK : WARN, 'Miya zanjiri', providers.length ? `${providers.length} ta: ${providers.join(' → ')}` : 'sozlanmagan', providers.length > 1 ? '' : 'Gemini kvotasi tugasa zaxira bo\'lishi uchun SOZLASH-AI.bat (Groq, Cerebras, OpenRouter... tekin kalitlar)');
+  } else add(WARN, 'Gemini', 'kalit yo\'q', 'dasturda 🪄 Sozlash ustasi → Ovoz: tekin kalit');
+  add(providers.length > 1 ? OK : WARN, 'Miya zanjiri', providers.length ? `${providers.length} ta: ${providers.join(' → ')}` : 'sozlanmagan', providers.length > 1 ? '' : 'Gemini kvotasi tugasa zaxira bo\'lishi uchun dasturda 🪄 Sozlash ustasi → AI va kalitlar (Groq, Cerebras, OpenRouter: tekin)');
   const pending = PROVIDERS.filter((p) => !cfg[p.keyEnv]).map((p) => p.name);
-  if (pending.length) add(WARN, 'Qo\'shilmagan tekin provayderlar', pending.join(', '), 'SOZLASH-AI.bat: kalitlar bepul olinadi, har biri zanjirga zaxira qo\'shadi');
+  if (pending.length) add(WARN, 'Qo\'shilmagan tekin provayderlar', pending.join(', '), 'dasturda 🪄 Sozlash ustasi → AI va kalitlar: tekin olinadi, har biri zaxira bo\'ladi');
 
   // Zaxira agent-backendlar (Claude Code)
   const gs = gateway.status();
   if (gs.backends.length) add(OK, 'Zaxira agentlar', gs.backends.map((b) => `${b.name} · ${b.model}`).join(' → '));
-  if (!cfg.GATEWAY_API_KEY && !gs.backends.length) add(WARN, 'Zaxira shlyuz (OmniRoute)', 'sozlanmagan', 'Claude limiti tugaganda boshqa AI ga o\'tish uchun SOZLASH-AI.bat');
+  if (!cfg.GATEWAY_API_KEY && !gs.backends.length) add(WARN, 'Zaxira shlyuz (OmniRoute)', 'sozlanmagan', 'Claude limiti tugaganda boshqa AI ga o\'tish uchun dasturda 🪄 Sozlash ustasi → AI va kalitlar');
   else if (!cfg.GATEWAY_API_KEY) { /* OmniRoute shart emas: boshqa backendlar bor */ }
   else {
     const c = await gateway.check({ force: true });
     if (!c.ok) add(BAD, 'Zaxira shlyuz (OmniRoute)', c.reason, 'OmniRoute ishlayaptimi? (localhost:20128) kalit to\'g\'rimi?');
-    else if (!cfg.GATEWAY_MODEL) add(WARN, 'Zaxira shlyuz (OmniRoute)', `ishlayapti, ${c.models.length} model`, 'SOZLASH-AI.bat bilan zaxira modelni tanlang');
-    else if (!c.modelOk) add(WARN, 'Zaxira shlyuz (OmniRoute)', `«${cfg.GATEWAY_MODEL}» ro'yxatda yo'q`, 'SOZLASH-AI.bat: ro\'yxatdan model/combo tanlang');
+    else if (!cfg.GATEWAY_MODEL) add(WARN, 'Zaxira shlyuz (OmniRoute)', `ishlayapti, ${c.models.length} model`, 'Sozlamalar → AI va kalitlar: zaxira modelni tanlang');
+    else if (!c.modelOk) add(WARN, 'Zaxira shlyuz (OmniRoute)', `«${cfg.GATEWAY_MODEL}» ro'yxatda yo'q`, 'Sozlamalar → AI va kalitlar: ro\'yxatdan model tanlang');
     else add(OK, 'Zaxira shlyuz (OmniRoute)', `model: ${cfg.GATEWAY_MODEL}`);
   }
   add(OK, 'AI rejimi', `${{ auto: 'avto (Claude, limit chiqsa zaxira)', claude: 'faqat Claude', gateway: 'doim zaxira' }[gs.engine]}${gs.limited ? '; Claude limiti hozir tugagan' : ''}`);
 
   // Ovoz
   const sv = stt.status();
-  add(sv.ok ? OK : WARN, 'Ovoz → matn (STT)', sv.ok ? sv.provider : sv.reason, sv.ok ? '' : 'SOZLASH-OVOZ.bat');
+  add(sv.ok ? OK : WARN, 'Ovoz → matn (STT)', sv.ok ? sv.provider : sv.reason, sv.ok ? '' : 'dasturda 🪄 Sozlash ustasi → Ovoz');
   const sick = (stt.healthReport ? stt.healthReport() : []).filter((h) => h.configured && (h.skippedMs > 0 || h.fails > 0));
   if (sick.length) {
     add(WARN, 'STT provayderlari', sick.map((h) => `${h.provider}: ${h.skippedMs > 0 ? `${Math.ceil(h.skippedMs / 1000)} s o'tkazib yuboriladi` : `${h.fails} ta ketma-ket xato`}${h.lastError ? ` (${maskSecrets(h.lastError).slice(0, 70)})` : ''}`).join('; '),
-      'kalit yoki kvotani tekshiring (SOZLASH-OVOZ.bat). Zaxira zanjiri: bot/.env da STT_PROVIDER=gemini,elevenlabs kabi');
+      'kalit yoki limitni tekshiring: dasturda 🪄 Sozlash ustasi → Ovoz');
   }
   const tv = tts.status();
-  add(tv.ok ? OK : WARN, 'Matn → ovoz (TTS)', tv.ok ? `${cfg.TTS_ENGINE}, ${cfg.TTS_VOICE}` : tv.reason, tv.ok ? '' : 'bot/tts/.venv yarating (README)');
+  add(tv.ok ? OK : WARN, 'Matn → ovoz (TTS)', tv.ok ? `${cfg.TTS_ENGINE}, ${cfg.TTS_VOICE}` : tv.reason, tv.ok ? '' : 'dasturda 🪄 Sozlash ustasi → Avtomatik sozlash (ovoz kutubxonasini o\'zi o\'rnatadi)');
 
   // Aisha kaliti formati/yaroqliligi (noto'g'ri kalit har safar sekinlashtirar edi)
   if (cfg.AISHA_API_KEY) {
     try {
       const r = await fetch(`${cfg.AISHA_API_BASE}/api/v1/tts/get/?page=1&limit=1`, { headers: { 'X-Api-Key': cfg.AISHA_API_KEY }, signal: AbortSignal.timeout(8000) });
       if (r.ok) add(OK, 'Aisha (o\'zbek ovozi)', 'kalit ishlayapti');
-      else add(BAD, 'Aisha (o\'zbek ovozi)', `kalit qabul qilinmadi (HTTP ${r.status})`, 'aisha.group → API key ni qayta nusxalab SOZLASH-AI.bat ga kiriting (yoki .env dan AISHA_API_KEY ni o\'chiring)');
+      else add(BAD, 'Aisha (o\'zbek ovozi)', `kalit qabul qilinmadi (HTTP ${r.status})`, 'aisha.group → API key ni qayta nusxalab Sozlamalar → AI va kalitlar ga qo\'ying');
     } catch (e) { add(WARN, 'Aisha (o\'zbek ovozi)', `tekshirib bo'lmadi (${e.cause?.code || e.message})`); }
   }
 
   // Qo'ng'iroq
-  if (!cfg.CALL_ENABLED) add(WARN, 'Qo\'ng\'iroq', 'o\'chiq', 'SOZLASH-QONGIROQ.bat');
+  if (!cfg.CALL_ENABLED) add(WARN, 'Qo\'ng\'iroq', 'o\'chiq', 'dasturda 🪄 Sozlash ustasi → Agent hisobi');
   else {
     const cs = call.status();
-    if (!cs.ok) add(BAD, 'Qo\'ng\'iroq', cs.reason, 'SOZLASH-QONGIROQ.bat');
+    if (!cs.ok) add(BAD, 'Qo\'ng\'iroq', cs.reason, 'dasturda 🪄 Sozlash ustasi → Agent hisobi');
     else {
       const p = await call.ping();
       add(p.ok ? OK : BAD, 'Qo\'ng\'iroq sidecar', p.ok ? `ishlayapti (${cs.live ? 'Gemini Live: jonli suhbat' : 'oddiy rejim, miya: ' + cs.brain})` : p.reason, p.ok ? 'Agar qo\'ng\'iroq «maxfiylik» xatosi bersa: Telegram → Privacy → Calls → qo\'ng\'iroq akkauntini «Always allow» ga qo\'shing' : 'QONGIROQ-ISHGA-TUSHIR.bat ni oching');

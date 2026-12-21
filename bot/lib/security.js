@@ -33,7 +33,8 @@ const BLOCKED_EXT = new Set(['.exe', '.bat', '.cmd', '.ps1', '.psm1', '.msi', '.
 const ALLOWED_EXT = new Set(['.txt', '.md', '.markdown', '.pdf', '.csv', '.tsv', '.json', '.zip', '.docx', '.xlsx', '.pptx', '.rtf',
   '.html', '.htm', '.css', '.xml', '.yaml', '.yml', '.ini', '.toml', '.log', '.sql',
   '.py', '.js', '.mjs', '.ts', '.tsx', '.jsx', '.java', '.c', '.cpp', '.h', '.cs', '.go', '.rs', '.php', '.rb', '.kt', '.swift', '.dart',
-  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg']);
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg', '.heic', '.avif',
+  '.mp4', '.mov', '.m4v', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.ogg', '.flac', '.srt', '.vtt']);
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 function sanitizeFilename(name, fallback = 'file') {

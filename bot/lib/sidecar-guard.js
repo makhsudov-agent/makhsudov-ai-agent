@@ -40,8 +40,8 @@ function createSidecarGuard({ callDir, logFile, ping, log = console, enabled = t
 
   /** O'rnatilganmi: Python muhiti va agent akkaunti sessiyasi bor-yo'qligi. */
   function installed() {
-    if (!fs.existsSync(python)) return { ok: false, reason: 'qo\'ng\'iroq muhiti o\'rnatilmagan: SOZLASH-QONGIROQ.bat ni ishga tushiring' };
-    if (!fs.existsSync(session)) return { ok: false, reason: 'agent Telegram akkaunti ulanmagan: AGENT-AKKAUNTNI-ULASH.bat bilan ulang' };
+    if (!fs.existsSync(python)) return { ok: false, reason: 'qo\'ng\'iroq qismi o\'rnatilmagan: Sozlash ustasi → Avtomatik sozlash' };
+    if (!fs.existsSync(session)) return { ok: false, reason: 'agent Telegram hisobi ulanmagan: Sozlash ustasi → Agent hisobi' };
     if (platform === 'win32' && !fs.existsSync(script)) return { ok: false, reason: 'call/run-sidecar.ps1 topilmadi' };
     return { ok: true };
   }
@@ -105,8 +105,8 @@ function createSidecarGuard({ callDir, logFile, ping, log = console, enabled = t
       try { const buf = Buffer.alloc(len); fs.readSync(fd, buf, 0, len, st.size - len); tail = buf.toString('utf8'); } finally { fs.closeSync(fd); }
     } catch { return ''; }
     const last = tail.split(/\r?\n/).filter((l) => l.trim()).slice(-15).join('\n');
-    if (/akkaunt\w* ulanmagan|sessiya chiqib ketgan|kod 4\)/i.test(last)) return 'agent Telegram akkaunti ulanmagan (sessiya chiqib ketgan): AGENT-AKKAUNTNI-ULASH.bat bilan qayta ulang';
-    if (/ModuleNotFoundError|ImportError|DLL load failed/i.test(last)) return 'qo\'ng\'iroq kutubxonalari buzilgan: SOZLASH-QONGIROQ.bat ni qayta ishga tushiring';
+    if (/akkaunt\w* ulanmagan|sessiya chiqib ketgan|kod 4\)/i.test(last)) return 'agent Telegram hisobidan chiqib ketilgan: Sozlash ustasi → Agent hisobi orqali qayta ulang';
+    if (/ModuleNotFoundError|ImportError|DLL load failed/i.test(last)) return 'qo\'ng\'iroq kutubxonalari buzilgan: Sozlash ustasi → Avtomatik sozlash ni qayta ishga tushiring';
     if (/database is locked/i.test(last)) return 'agent sessiyasi band (ikkinchi nusxa): 1 daqiqadan keyin qayta urining';
     if (/network location cannot be reached|connecting failed|TimeoutError|ConnectionAborted|ConnectionReset|getaddrinfo|Server closed the connection/i.test(last)) {
       return 'Telegram serverlariga ulanib bo\'lmayapti: internet (yoki VPN/proksi) ni tekshiring';

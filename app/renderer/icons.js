@@ -1,6 +1,5 @@
 'use strict';
-/* Yagona ikonka to'plami: qora squircle, oq belgi, moviy va qizil siljish.
-   Menyu, sarlavhalar va Virtual Ofisdagi agentlar shu bitta manbadan chiziladi. */
+/* Yagona ikonka to'plami: menyu va sarlavhalarda emoji kataklari, Virtual Ofisda canvas belgilari. */
 window.StudioIcons = (() => {
   const CYAN = '#25f4ee';
   const RED = '#fe2c55';
@@ -76,70 +75,32 @@ window.StudioIcons = (() => {
     return root;
   }
 
-  const VIEW_ICONS = { overview: 'home', chat: 'chat', ofis: 'office', voice: 'mic', call: 'phone', account: 'phone', agents: 'users', projects: 'folder', metrics: 'chart', terminal: 'terminal', settings: 'settings', updates: 'rocket' };
-  const EMOJI = /^[\s\p{Extended_Pictographic}\p{Emoji_Component}‍️◉]+/u;
+  /* Har bo'limning o'z emojisi va rangi (macOS uslubidagi yumaloq katak). Emoji matn bo'lib qoladi:
+     uni assets/fonts/mk-emoji.woff2 shrifti chizadi, shuning uchun DOM kuzatuvchisi va rasm kerak emas. */
+  const VIEWS = {
+    overview: ['🏠', '#3b8cff'], chat: ['💬', '#30d158'], ofis: ['🏢', '#5ac8fa'], voice: ['🎙️', '#ff9f0a'], call: ['📞', '#30d158'],
+    account: ['✈️', '#2aabee'], brain: ['🧠', '#ff6fae'], agents: ['🤖', '#7d7aff'], projects: ['📁', '#ffd60a'], metrics: ['📊', '#3b8cff'],
+    activity: ['📡', '#ff453a'], terminal: ['🖥️', '#8e8e93'], settings: ['⚙️', '#8e8e93'], updates: ['🚀', '#ff9f0a'],
+  };
+  const LEAD = /^[\s\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f◉]+/u;
 
-  // matn boshidagi emojini ikonka bilan almashtiradi
-  function swap(el, name) {
-    const first = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-    if (first) first.textContent = first.textContent.replace(EMOJI, '');
-    for (const old of el.querySelectorAll(':scope > .nav-icon, :scope > .si-box')) old.remove();
-    const box = document.createElement('span'); box.className = 'si-box'; box.appendChild(svg(name));
-    el.prepend(box);
+  function tileEl(view, cls = '') {
+    const [emoji, tint] = VIEWS[view] || ['✨', '#3b8cff'];
+    const box = document.createElement('span'); box.className = `mac-tile ${cls}`.trim(); box.style.setProperty('--tile', tint);
+    box.setAttribute('aria-hidden', 'true'); box.textContent = emoji;
+    return box;
   }
 
   function decorate() {
-    for (const b of document.querySelectorAll('.nav-item[data-view]')) swap(b, VIEW_ICONS[b.dataset.view] || 'spark');
-    for (const [view, name] of Object.entries(VIEW_ICONS)) {
-      const h = document.querySelector(`#view-${view} .view-header h2`);
-      if (h) swap(h, name);
-    }
-    const tools = { btnReceptionQuick: 'chat', btnGeminiQuick: 'bolt', btnThemeToggle: 'theme' };
-    for (const [id, name] of Object.entries(tools)) { const el = document.getElementById(id); if (el) swap(el, name); }
-    const restart = document.getElementById('btnRestartServer'); if (restart) restart.replaceChildren(svg('refresh'));
-    const call = document.querySelector('.call-avatar'); if (call) call.replaceChildren(svg('crown'));
-    const sidecar = document.querySelector('#sidecarStatusChip')?.previousElementSibling; if (sidecar) swap(sidecar, 'phone');
-    const avatar = document.querySelector('.team-avatar'); if (avatar) avatar.replaceChildren(svg('crown'));
-  }
-  const AGENTS = { jarvis: 'spark', kibriddin: 'crown', reception: 'chat', peter: 'doc', mark: 'pen', jackson: 'code', tester: 'shield', 'abbos-marketing': 'trend', gemini: 'bolt' };
-  // agent kartalari qayta chizilganda emojisi ikonkaga almashadi
-  function avatars() { for (const el of document.querySelectorAll('.adc-avatar[data-agent]:not(.si-done)')) { el.classList.add('si-done'); el.replaceChildren(svg(AGENTS[el.dataset.agent] || 'spark')); } }
-  const watch = () => { avatars(); new MutationObserver(avatars).observe(document.getElementById('view-agents'), { childList: true, subtree: true }); };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  // tugma va sarlavhalardagi emojilar ham shu ikonkalarga almashadi
-  const BY_EMOJI = { '📱': 'phone', '📞': 'phone', '📥': 'folder', '📎': 'doc', '🎙': 'mic', '🚀': 'rocket', '⚡': 'bolt', '🔄': 'refresh', '🧹': 'refresh', '📊': 'chart', '📝': 'doc', '📜': 'doc', '💬': 'chat', '👑': 'crown', '⚙': 'settings', '📁': 'folder', '📂': 'folder', '🔍': 'search', '🩺': 'shield', '🛡': 'shield', '💻': 'code', '🎨': 'pen', '🧪': 'shield', '👥': 'users', '🖥': 'terminal', '🆕': 'spark', '✨': 'spark', '🔔': 'spark', '🔕': 'spark', '🧠': 'spark', '📡': 'bolt', '▶': 'send' };
-  // [data-raw-emoji] ichidagi kontent (Telegram chat, reaksiyalar) o'z ikonkalariga ega: tegmaymiz
-  const RAW = '[data-raw-emoji]';
-  function emojis(root) {
-    if (!root || root.nodeType !== 1 || root.closest(RAW)) return;
-    for (const el of root.querySelectorAll('button:not(.nav-item), h3, h4')) {
-      if (el.closest(RAW)) continue;
-      const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-      if (!node || el.querySelector(':scope > .si-box')) continue;
-      const key = [...node.textContent.trim()][0];
-      const name = BY_EMOJI[key];
-      if (!name) continue;
-      node.textContent = node.textContent.replace(EMOJI, '');
-      const box = document.createElement('span'); box.className = 'si-box si-inline'; box.appendChild(svg(name)); el.prepend(box);
+    for (const b of document.querySelectorAll('.nav-item[data-view]')) { b.querySelector(':scope > .nav-icon')?.remove(); b.prepend(tileEl(b.dataset.view)); }
+    for (const view of Object.keys(VIEWS)) {
+      const h = document.querySelector(`#view-${view} .view-header h2`); if (!h) continue;
+      const first = [...h.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+      if (first && LEAD.test(first.textContent)) first.textContent = first.textContent.replace(LEAD, '');
+      h.prepend(tileEl(view, 'big'));
     }
   }
-  // O'zgarishlar bir kadrda yig'iladi: tez-tez qayta chizilganda ham bitta skan
-  const later = () => {
-    emojis(document.body);
-    const pending = new Set();
-    let frame = 0;
-    const flush = () => { frame = 0; for (const el of pending) if (el.isConnected) emojis(el); pending.clear(); };
-    new MutationObserver((list) => {
-      for (const m of list) {
-        if (m.type !== 'childList' || !m.addedNodes.length) continue;
-        const el = m.target.nodeType === 1 ? (m.target.parentElement || m.target) : null;
-        if (el && !el.closest(RAW)) pending.add(el);
-      }
-      if (pending.size && !frame) frame = requestAnimationFrame(flush);
-    }).observe(document.getElementById('mainViewport') || document.body, { childList: true, subtree: true });
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', later); else setTimeout(later, 0);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', decorate); else decorate();
 
-  return { tile, svg, glyphs: Object.keys(GLYPHS) };
+  return { tile, svg, views: VIEWS, tileEl, glyphs: Object.keys(GLYPHS) };
 })();

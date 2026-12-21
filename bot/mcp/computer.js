@@ -45,8 +45,9 @@ function audit(tool, args, ok, err = '') {
 /** Python yordamchisi (bot/tools/desktop.py, pyautogui): argumentlar stdin orqali, javob bitta JSON. */
 function pythonBin() {
   const win = process.platform === 'win32';
-  const p = path.join(BOT_DIR, 'tools', '.venv', win ? 'Scripts' : 'bin', win ? 'python.exe' : 'python');
-  if (!fs.existsSync(p)) throw new Error('bot/tools/.venv topilmadi: ORNATISH.bat ni qayta ishga tushiring (pyautogui o\'rnatiladi)');
+  const tail = [win ? 'Scripts' : 'bin', win ? 'python.exe' : 'python'];
+  const p = [path.join(BOT_DIR, 'tools', '.venv', ...tail), path.join(DATA_DIR, 'py', '.venv', ...tail)].find((f) => fs.existsSync(f));
+  if (!p) throw new Error('Kompyuter boshqaruvi hali o\'rnatilmagan: dasturda «Sozlash ustasi» → «Avtomatik sozlash» tugmasini bosing');
   return p;
 }
 

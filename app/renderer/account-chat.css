@@ -209,7 +209,7 @@
 .tg-messages > * { width: 100%; max-width: 880px; margin-left: auto; margin-right: auto; }
 .tg-older { padding: 8px; text-align: center; color: var(--ink-muted); font-size: 12px; }
 .tg-day { position: sticky; top: 4px; z-index: 3; display: flex; justify-content: center; margin: 10px auto 6px; pointer-events: none; }
-.tg-day span { padding: 4px 11px; border-radius: 999px; background: rgba(0, 0, 0, .38); color: #fff; font-size: 12.5px; font-weight: 600; backdrop-filter: blur(8px); }
+.tg-day span { padding: 4px 11px; border-radius: 999px; background: rgba(0, 0, 0, .38); color: #fff; font-size: 12.5px; font-weight: 600; }
 [data-theme="light"] .tg-day span { background: rgba(70, 100, 120, .32); }
 .tg-unread-divider { display: flex; justify-content: center; margin: 10px auto; padding: 5px 0; background: rgba(0, 0, 0, .18); }
 .tg-unread-divider span { color: var(--tg-link); font-size: 12.5px; font-weight: 650; }
@@ -447,7 +447,7 @@
 
 /* ---------- Modal oynalar (Live amallar, istoriyalar) ---------- */
 .account-modal[hidden] { display: none; }
-.account-modal { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(4px); }
+.account-modal { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .62); }
 .account-modal-card { width: min(520px, 100%); max-height: 90vh; overflow: auto; padding: 18px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg-surface); box-shadow: 0 24px 80px rgba(0, 0, 0, .45); }
 .account-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .account-modal-header h3 { margin: 0; color: var(--ink-primary); font-size: 16px; }

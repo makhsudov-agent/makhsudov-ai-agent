@@ -20,6 +20,8 @@ const { createBudget } = require('./lib/budget');
 const { Jobs, treeKill } = require('./lib/jobs');
 const { AGENTS, ORDER, getResolvedAgents } = require('./lib/agents');
 const { getSettings, updateSettings } = require('./lib/settings');
+const workflow = require('./lib/workflow');
+const { STYLES, STYLE_INFO } = workflow;
 const { LiveStatus, renderRunning, renderFinal, fmtClock, modeLabel } = require('./lib/status');
 const { listProjects, findProject, fileTree, zipDir } = require('./lib/projects');
 const { createPanel } = require('./lib/panel');
@@ -64,6 +66,7 @@ const tunnel = require('./lib/tunnel');
 const { getJarvis, TASK_STATES, SECURITY_LEVELS, KNOWLEDGE_CATEGORIES } = require('./lib/jarvis');
 const intent = require('./lib/intent');
 const { createChatbot } = require('./lib/chatbot');
+const { createUpgradeStudio } = require('./lib/upgrade-studio');
 const { createAccountAgent, resolveTarget } = require('./lib/account-agent');
 
 const log = createLogger({ dir: cfg.LOG_DIR, retentionDays: 7 });
@@ -90,6 +93,7 @@ const audit = createAudit({ file: path.join(cfg.DATA_DIR, 'audit.jsonl'), log })
 const activity = createActivity({ file: path.join(cfg.DATA_DIR, 'activity.json'), log });
 const startedAt = Date.now();
 const jarvis = getJarvis({ dataDir: cfg.DATA_DIR, projectsDir: cfg.PROJECTS_DIR, log });
+const upgradeStudio = createUpgradeStudio({ cfg, llm, log, getMcpTools: () => jarvis.mcp.getToolsList() });
 
 const PRESENTATION_RE = /prez\w*ntats\w*|prezent\w*|taqdimot|slayd|slide|pptx|presentation|powerpoint|pitch.?deck|презент\w*|слайд\w*/i;
 const OWNER = cfg.OWNER_ID;
@@ -151,6 +155,32 @@ function modeText() {
 
 const facts = createFacts({ file: path.join(cfg.DATA_DIR, 'memory.json'), log });
 const memory = createMemory({ cfg, log, facts });
+// 🧠 Ikkinchi miya: ChatGPT, Claude va Gemini biladigan narsalarni Obsidian va xotiraga ko'chirish (lib/brain-import.js)
+const brain2 = require('./lib/brain-import').createBrain({ cfg, log, memory, facts, llm });
+function brainDone(r) {
+  audit.add('memory', r.distill ? `Ikkinchi miya: AI xulosasi, ${r.facts} ta fakt` : `Ikkinchi miya: ${r.sources} manba, ${r.new} yangi suhbat, ${r.notes} yozuv, ${r.facts} fakt`);
+  if (panel) panel.notify();
+}
+function brainDoneText(r) {
+  const err = r.errors.length ? `\n⚠️ ${r.errors.slice(0, 3).map((e) => security.maskSecrets(e)).join('\n⚠️ ')}` : '';
+  if (r.stopped) return `🧠 To'xtatildi. Shu vaqtgacha o'qilganlari saqlandi.${err}`;
+  if (r.distill) return `🧠 AI xulosasi tayyor: ${r.facts} ta yangi fakt.${err}`;
+  if (!r.sources && !r.errors.length) return '🧠 Yangi manba topilmadi: hammasi allaqachon kiritilgan.';
+  return `🧠 Tayyor: ${r.new} ta yangi va ${r.updated} ta yangilangan suhbat, ${r.notes} ta yozuv, ${r.facts} ta fakt xotiraga qo'shildi.${err}`;
+}
+/** Telegram kartasi: holat va tugmalar. */
+async function brainCard() {
+  const st = brain2.status();
+  if (!st.vault.ok) return { text: `🧠 Ikkinchi miya\n\nObsidian papkasi ulanmagan (${st.vault.reason}). Kompyuterdagi ilovada «🧠 Ikkinchi miya» bo'limini ochib, papkani tanlang.`, markup: kb([[btn('⬅️ Xotira', 'go:xotira')]]) };
+  if (st.run.active) return { text: `🧠 ${st.run.step}${st.run.total ? ` (${st.run.done}/${st.run.total})` : st.run.done ? ` (${st.run.done})` : ''}...`, markup: kb([[btn('🔄 Yangilash', 'br:card'), btn('⏹ To\'xtatish', 'br:stop')]]) };
+  const src = await brain2.scan(); const fresh = src.filter((x) => x.fresh);
+  const names = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', 'claude-code': 'Claude Code' };
+  return {
+    text: [`🧠 Ikkinchi miya`, `📚 ${st.vault.name}: ${st.vault.notes} ta yozuv, ${st.facts} ta fakt`, ...Object.entries(st.chats).map(([k, n]) => `• ${names[k] || k}: ${n} ta suhbat`), '',
+      fresh.length ? `Kompyuterda yangi manba bor:\n${fresh.slice(0, 8).map((x) => `• ${x.label} (${x.name})`).join('\n')}` : 'Kompyuterda yangi manba yo\'q. ChatGPT, Claude yoki Google Takeout eksporti yuklanganda shu yerda ko\'rinadi.'].join('\n'),
+    markup: kb([...(fresh.length ? [[btn(`📥 Hammasini o'qish (${fresh.length})`, 'br:import')]] : []), ...(st.toDistill ? [[btn(`✨ AI xulosa chiqarsin (${st.toDistill} suhbat)`, 'br:distill')]] : []), [btn('🔎 Xotiradan qidirish', 'in:xotira'), btn('🔄 Yangilash', 'br:card')], [btn('⬅️ Xotira', 'go:xotira')]]),
+  };
+}
 let cloud = null; // bulut hisobi va Mini App aloqasi (main() ichida ishga tushadi)
 let liveApproval = null; // Telegram Live adminapproval ko'prigi
 const jobs = new Jobs({ cfg, state, budget, log, getMode, memory, gateway, usage, guide: (a) => guideFor(a) });
@@ -762,7 +792,7 @@ jobs.hooks.finished = async (job, o) => {
 };
 
 // ---------- 3 REJIM: chatbot / jamoa / hisob ----------
-const ROUTES = { auto: '🤖 Avto', chat: '💬 Chatbot', team: '👥 Jamoa', account: '📱 Hisob' };
+const ROUTES = { auto: '🤖 Avto', chat: '💬 Suhbat', team: '👥 Jamoa', account: '📱 Hisob' };
 const ROUTE_HINT = {
   auto: 'oddiy gap → chatbot; «bu senga vazifa» → jamoa; hisob buyruqlari → hisob',
   chat: 'hammasi chatbotga; jamoa faqat «bu senga vazifa» bilan',
@@ -1035,7 +1065,7 @@ async function submitTask({ text, attachments = [], source = 'text', project = n
   const r = jobs.enqueue({ chatId: OWNER, text, presentation, attachments: att, source, project: proj, memory: memory.contextBlock(text) });
   if (r.ok) return;
   if (r.reason === 'queue_full') await say(`Navbat to'la (${cfg.MAX_QUEUE}). Biroz kuting yoki navbatni tozalang.`, { markup: kb([[btn('🧹 Navbatni tozalash', 'go:toxtat:navbat')]]) });
-  else if (r.reason === 'budget') { audit.add('budget', r.detail); await say(`⛔ ${r.detail}\nLimitni bot/.env dagi DAILY_BUDGET_USD bilan o'zgartirishingiz mumkin.`); }
+  else if (r.reason === 'budget') { audit.add('budget', r.detail); await say(`⛔ ${r.detail}\nKunlik limitni kompyuterdagi dasturda o'zgartirasiz: Sozlamalar → Ish uslubi va token.`); }
 }
 
 // ---------- xabarlarni birlashtirish (2 soniya ichida kelgan bo'laklar bitta vazifa) ----------
@@ -1065,11 +1095,11 @@ function onAttachment(m) {
     const p = m.photo[m.photo.length - 1];
     fileId = p.file_id; size = p.file_size || 0; name = `photo-${Date.now()}.jpg`;
   } else {
-    const d = m.document;
-    fileId = d.file_id; size = d.file_size || 0; name = d.file_name || `file-${Date.now()}`;
+    const d = m.document || m.video || m.animation;
+    fileId = d.file_id; size = d.file_size || 0; name = d.file_name || (m.document ? `file-${Date.now()}` : `video-${Date.now()}.mp4`);
     const cls = security.classifyExt(name);
     if (cls === 'blocked') { say(`⛔ Bu turdagi fayl (${path.extname(name) || name}) xavfsizlik uchun qabul qilinmaydi.`); return; }
-    if (cls === 'unsupported') { say('Bu fayl turi qo\'llab-quvvatlanmaydi. Mumkin: txt, md, pdf, csv, json, zip, rasm va kod fayllari.'); return; }
+    if (cls === 'unsupported') { say('Bu fayl turi qo\'llab-quvvatlanmaydi. Mumkin: rasm, video, audio, pdf, Word, Excel, taqdimot, matn, csv, json, zip va kod fayllari.'); return; }
   }
   if (size > cfg.MAX_UPLOAD_BYTES) { say(`Fayl juda katta (${Math.round(size / 1048576)} MB). Chegara: ${Math.round(cfg.MAX_UPLOAD_BYTES / 1048576)} MB.`); return; }
   const dest = path.join(cfg.INBOX_DIR, `${Date.now()}-${security.sanitizeFilename(name)}`);
@@ -1214,6 +1244,7 @@ function settingsText() {
   return ['⚙️ Sozlamalar', '',
     `👑 Siz: ${ownerName()} (${ownerTitle()}) · 🏢 ${getSettings().team_name || 'Makhsudov agents'}`,
     `👥 Boshqaruvchi: ${agentOf('kibriddin').name}`,
+    `🎯 Ish uslubi: ${STYLE_INFO[getSettings().work?.style || 'auto'].name}`,
     `🖱 Kompyuter boshqaruvi: ${getSettings().automation?.computer_control ? 'yoqiq' : 'o\'chiq'}`,
     `📡 Statistika: ${cfg.TELEMETRY === '1' ? (cfg.TELEMETRY_SHARE_TASKS === '1' ? 'yoqiq (sonlar, ism va vazifa nomlari)' : cfg.TELEMETRY_SHARE_NAME === '1' ? 'yoqiq (sonlar va ism)' : 'yoqiq (faqat sonlar)') : 'o\'chiq'}`,
     `🔐 Ruxsat rejimi: ${modeText()}`,
@@ -1278,6 +1309,28 @@ function computerCard() {
       full ? '✅ Ruxsat rejimi to\'liq: asboblar ishlaydi.' : '⚠️ Asboblar faqat to\'liq ruxsat rejimida ishlaydi (⚙️ Sozlamalar → 🔐 Ruxsat rejimi).',
       '', 'Har bir amal logga yoziladi. Parol, to\'lov va bank oynalariga agent tegmaydi.'].join('\n'),
     markup: kb([[on ? btn('⏸ O\'chirish', 'cu:off') : btn('▶️ Yoqish', 'cu:on')], ...(full ? [] : [[btn('⚡ To\'liq rejim...', 'mode:ask')]])]),
+  };
+}
+
+const WORK_MODEL = { '': 'Avto', haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
+/** 🎯 Ish uslubi: vazifa qanday bajariladi va qancha token ketadi (lib/workflow.js). */
+function workCard() {
+  const w = getSettings().work || {}; const cur = w.style || 'auto';
+  const recent = jobs.history.filter((h) => h.kind !== 'chat' && h.tokens).slice(0, 10);
+  const avg = recent.length ? Math.round(recent.reduce((a, h) => a + h.tokens, 0) / recent.length / 1000) : 0;
+  return {
+    text: ['🎯 Ish uslubi: ' + STYLE_INFO[cur].name, '',
+      ...STYLES.map((s) => `${STYLE_INFO[s].icon} ${STYLE_INFO[s].name}${s === cur ? ' ✅' : ''}: ${STYLE_INFO[s].text}`), '',
+      `🍃 Toza ishga tushirish: ${w.clean !== false ? 'yoqiq (shaxsiy Claude plaginlari yuklanmaydi, token ancha kam)' : 'o\'chiq'}`,
+      ...(w.clean !== false ? [`🧩 Shaxsiy ko'nikmalarim: ${w.skills ? 'yuklanadi (token ko\'proq)' : 'yuklanmaydi'}`] : []),
+      `🧠 Boshqaruvchi modeli: ${WORK_MODEL[w.model || '']}`,
+      ...(avg ? ['', `📈 Oxirgi ${recent.length} ta ish: o'rtacha ${avg} ming token`] : [])].join('\n'),
+    markup: kb([
+      STYLES.map((s) => btn(`${s === cur ? '✅ ' : ''}${STYLE_INFO[s].icon} ${STYLE_INFO[s].name}`, `ws:${s}`)),
+      Object.entries(WORK_MODEL).map(([k, n]) => btn(`${(w.model || '') === k ? '✅ ' : ''}${n}`, `ws:m-${k || 'auto'}`)),
+      [btn(w.clean !== false ? '🍃 Toza ishga tushirish: yoqiq' : '🍃 Toza ishga tushirish: o\'chiq', 'ws:clean')],
+      ...(w.clean !== false ? [[btn(w.skills ? '🧩 Shaxsiy ko\'nikmalar: yoqiq' : '🧩 Shaxsiy ko\'nikmalar: o\'chiq', 'ws:skills')]] : []),
+    ]),
   };
 }
 
@@ -1406,7 +1459,7 @@ async function modelText() {
   lines.push(`🧠 Claude Code: ${A.claudeReady(cfg) ? 'kirilgan' : 'kirilmagan (obuna yoki kalit kerak)'} · 🛰 Antigravity: ${A.findAgyBin(cfg) ? 'o\'rnatilgan' : 'o\'rnatilmagan'}`);
   if (extraEngines.length) lines.push(`🤖 Qo'shimcha AI CLI: ${extraEngines.map((d) => `${d.name} (${d.ready ? 'tayyor' : 'kirish kerak'})`).join(' · ')}`);
   lines.push(`🤝 OpenBot: ${openbotLine()}`);
-  if (!s.enabled) lines.push('🔀 Zaxira agent: sozlanmagan (SOZLASH-AI.bat: OmniRoute yoki OpenRouter/GLM/DeepSeek kaliti)');
+  if (!s.enabled) lines.push('🔀 Zaxira agent: sozlanmagan (dasturda Sozlamalar → AI va kalitlar: OpenRouter, GLM yoki DeepSeek kaliti)');
   else {
     lines.push(`🔀 Zaxira agentlar (ketma-ket): ${s.backends.map((b) => `${b.name} · ${b.model}`).join(' → ')}`);
     if (cfg.GATEWAY_API_KEY) { const c = await gateway.check(); lines.push(`   OmniRoute (${cfg.GATEWAY_URL}) ${c.ok ? '✅ ishlayapti' : '❌ ' + c.reason}`); }
@@ -1535,7 +1588,7 @@ function applyEngine(a) {
   if (a === 'openbot' && !openbot.isConnected(cfg)) return `🤝 OpenBot ulanmagan.\n\n${OPENBOT_STEPS.join('\n')}`;
   const extraDef = require('./lib/engines').getEngine(a, cfg);
   if (extraDef && !require('./lib/engines').findEngineBin(extraDef, cfg)) return `${extraDef.name} o\'rnatilmagan yoki yo\'li sozlanmagan.`;
-  if (a === 'zaxira' && !gateway.enabled()) return '🔀 Zaxira agent sozlanmagan. SOZLASH-AI.bat ni ishga tushiring (OmniRoute kaliti va modeli, yoki OpenRouter/GLM/DeepSeek kaliti).';
+  if (a === 'zaxira' && !gateway.enabled()) return '🔀 Zaxira agent sozlanmagan. Dasturda Sozlamalar → AI va kalitlar: OpenRouter, GLM yoki DeepSeek kalitini qo\'ying.';
   gateway.setEngine(a === 'zaxira' ? 'gateway' : a);
   if (['auto', 'claude', 'antigravity', 'openbot', ...require('./lib/engines').listEngineIds(cfg)].includes(a)) gateway.clearLimit();
   audit.add('settings', `AI dvigateli: ${a} (Telegram)`);
@@ -1644,6 +1697,7 @@ async function onCommand(cmd, arg, m) {
     case '/help': case '/yordam': return say(helpText(), { markup: kb([[btn('🧰 Asboblar', 'go:asboblar'), btn('🩺 Tizimni tekshirish', 'go:tekshir')]]) });
     case '/ismlar': case '/jamoa_ismlari': case '/names': return say(namesText(), { markup: namesMarkup() });
     case '/kompyuter': case '/computer': return computerCommand(arg);
+    case '/uslub': { const c = workCard(); return say(c.text, { markup: c.markup }); }
     case '/bekor': case '/cancel_input': awaiting = null; return say('↩️ Bekor qilindi.', { markup: menu.mainKeyboard({ webAppUrl: miniAppUrl() }) });
     case '/sozlamalar': case '/settings': return say(settingsText(), { markup: menu.settingsKeyboard({ webAppUrl: miniAppUrl() }) });
     case '/yangilanish': case '/update': { const c = await updatesCard(); return say(c.text, { markup: c.markup }); }
@@ -1749,7 +1803,7 @@ async function onCommand(cmd, arg, m) {
       const hours = Math.max(1, Math.min(24 * 30, Number(arg.split(/\s+/)[1]) || 24));
       const accKb = kb([[btn('📥 Yangi xabarlar', 'go:hisob:tekshir'), btn('💬 Suhbatlar', 'go:hisob:suhbatlar')], [btn('✍️ Xabar yozish', 'go:hisob:yoz'), btn('👻 Kuzatuv', 'go:kuzatuv')]]);
       if (sub === 'menyu') {
-        return say('📱 Agent Telegram hisobi: ulangan ✅\n\nTugmani tanlang yoki shunchaki yozing: «hisobni tekshir», «Dilnoza nima yozdi?», «Dilnozaga ertaga keling deb yoz». Yuborishdan oldin doim ✅ tasdiq so\'raladi.\n\nKelgan xabarga javob: bildirishnomaga Reply qiling.', { markup: accKb });
+        return say('📱 Agent hisobi: ulangan ✅\n\nTugmani tanlang yoki shunchaki yozing: «hisobni tekshir», «Dilnoza nima yozdi?», «Dilnozaga ertaga keling deb yoz». Yuborishdan oldin doim ✅ tasdiq so\'raladi.\n\nKelgan xabarga javob: bildirishnomaga Reply qiling.', { markup: accKb });
       }
       if (sub === 'yoz' && !peerArg) { // kimga yozish: so'nggi suhbatlar tugma bo'lib chiqadi
         const ds = (await accountDialogs()).filter((d) => !d.is_channel).slice(0, 8);
@@ -1800,11 +1854,11 @@ async function onCommand(cmd, arg, m) {
     case '/qongiroq': {
       if (arg === '?') { // klaviaturadan: tasodifiy bosish telefonni jiringlatmasin
         const st0 = call.status();
-        if (!st0.ok) return say(`📞 Qo'ng'iroq hozir ishlamaydi: ${st0.reason}\n\nSozlash: SOZLASH-QONGIROQ.bat`);
+        if (!st0.ok) return say(`📞 Qo'ng'iroq hozir ishlamaydi: ${st0.reason}\n\nSozlash: dasturda 🪄 Sozlash ustasi → Agent hisobi`);
         return say('📞 Agent hozir sizga Telegramda qo\'ng\'iroq qilsinmi?', { markup: kb([[btn('📞 Ha, qo\'ng\'iroq qil', 'call:go'), btn('Bekor', 'call:no')]]) });
       }
       const st = call.status();
-      if (!st.ok) return say(`📞 Qo'ng'iroq hozir ishlamaydi: ${st.reason}\n\nSozlash: SOZLASH-QONGIROQ.bat`);
+      if (!st.ok) return say(`📞 Qo'ng'iroq hozir ishlamaydi: ${st.reason}\n\nSozlash: dasturda 🪄 Sozlash ustasi → Agent hisobi`);
       if (call.active()) return say('📞 Qo\'ng\'iroq allaqachon davom etmoqda.', { markup: kb([[btn('📵 Uzish', 'go:uzish')]]) });
       const retryKb = kb([[btn('🔄 Qayta urinish', 'go:qongiroq')]]);
       const rd = await sidecarReady();
@@ -1851,7 +1905,7 @@ async function onCommand(cmd, arg, m) {
         const head = `🧠 Agent xotirasi: ${list.length} ta yozuv${cloud && cloud.linked() ? ' (hisobingizda saqlanadi)' : ''}${st.ok ? `\n📚 Obsidian xotirasi: ${path.basename(st.vault)}\nYozuvlar: ${st.notes} ta (yozish faqat «Kibriddin» papkasiga)` : ''}`;
         const rows = list.slice(0, 20).map((f) => `${f.kind === 'rule' ? '📌' : '•'} ${f.text}`);
         return say(`${head}\n\n${rows.length ? rows.join('\n') : 'Hali bo\'sh. Agent siz bilan ishlagan sari o\'rganadi.'}${list.length > 20 ? `\n… yana ${list.length - 20} ta` : ''}`, { markup: (() => {
-          const rows = [[btn('➕ Fakt qo\'shish', 'in:eslab'), btn('📌 Qoida qo\'shish', 'in:qoida')], [btn('🔎 Qidirish', 'in:xotira'), btn('🗑 O\'chirish', 'go:unut')]];
+          const rows = [[btn('➕ Fakt qo\'shish', 'in:eslab'), btn('📌 Qoida qo\'shish', 'in:qoida')], [btn('🔎 Qidirish', 'in:xotira'), btn('🗑 O\'chirish', 'go:unut')], [btn('🧠 Ikkinchi miya: ChatGPT, Claude, Gemini', 'br:card')]];
           const url = miniAppUrl();
           if (url) rows.push([{ text: '🖥 Xotirani tahrirlash (Mini App)', web_app: { url } }]);
           return kb(rows);
@@ -1955,6 +2009,18 @@ async function onCallback(cq) {
       if (!slot) return;
       awaiting = { kind: 'rename', key: a, ts: Date.now() };
       return void say(`✏️ ${slot.label}: yangi nomni yozing (hozir «${slot.get()}»).`, { markup: kb([CANCEL_ROW]) });
+    }
+    if (kind === 'ws') { // 🎯 ish uslubi
+      const w = getSettings().work || {};
+      const patch = STYLES.includes(a) ? { style: a } : a === 'clean' ? { clean: w.clean === false } : a === 'skills' ? { skills: !w.skills }
+        : /^m-/.test(a || '') && (a === 'm-auto' || WORK_MODEL[a.slice(2)]) ? { model: a === 'm-auto' ? '' : a.slice(2) } : null;
+      if (!patch) return void tg.answerCallback(cq.id);
+      updateSettings({ work: patch });
+      audit.add('settings', `ish uslubi (Telegram): ${JSON.stringify(patch)}`);
+      if (panel) panel.notify();
+      const c = workCard();
+      await tg.editText(cq.message.chat.id, cq.message.message_id, c.text, c.markup).catch(() => {});
+      return void tg.answerCallback(cq.id, 'Saqlandi');
     }
     if (kind === 'cu') { // kompyuter boshqaruvi: yoqish/o'chirish
       const on = a === 'on';
@@ -2131,6 +2197,17 @@ async function onCallback(cq) {
       tg.answerCallback(cq.id, 'Yangilandi');
       return void await refresh();
     }
+    if (kind === 'br') { // 🧠 ikkinchi miya: import va AI xulosasi
+      const a = parts[1]; const chat = cq.message.chat.id;
+      const done = (r) => { brainDone(r); say(brainDoneText(r), { markup: kb([[btn('🧠 Ikkinchi miya', 'br:card')]]) }).catch(() => {}); };
+      let r = { ok: true };
+      if (a === 'import') r = brain2.start({ onDone: done }); else if (a === 'distill') r = brain2.distill({ onDone: done }); else if (a === 'stop') brain2.stop();
+      tg.answerCallback(cq.id, r.ok ? (a === 'card' ? 'Yangilandi' : a === 'stop' ? 'To\'xtatilmoqda' : 'Boshlandi') : r.error);
+      const c = await brainCard();
+      const edited = await tg.editText(chat, cq.message.message_id, c.text, c.markup).catch(() => null);
+      if (!edited && a === 'card') await say(c.text, { markup: c.markup });
+      return undefined;
+    }
     if (kind === 'fx') { // 🗑 xotiradan bitta yozuvni o'chirish
       const ok = facts.remove(parts.slice(1).join(':'));
       if (ok) audit.add('memory', 'yozuv o\'chirildi (Telegram tugmasi)');
@@ -2191,11 +2268,11 @@ async function onMessage(m) {
   const arg = text.replace(/^\/\S+\s*/, '').trim();
 
   if (cmd === '/myid' || cmd === '/id') { // hammaga ochiq: faqat o'z ID'sini ko'rsatadi
-    await tg.sendMessage(m.chat.id, `Sizning Telegram ID: ${m.from.id}\n\nBuni bot/.env faylidagi OWNER_ID ga yozing (yoki SOZLASH.bat ni ishga tushiring).`);
+    await tg.sendMessage(m.chat.id, `Sizning Telegram ID: ${m.from.id}\n\nDasturda 🪄 Sozlash ustasi → Telegram bot: «ID raqamini qo'lda kiritish» ga shu raqamni qo'ying.`);
     return;
   }
   if (!OWNER) { // sozlanmagan bot hech kimning buyrug'ini bajarmaydi
-    if (cmd === '/start') await tg.sendMessage(m.chat.id, `Bot hali sozlanmagan.\n\nSizning Telegram ID: ${m.from.id}\nUni bot/.env dagi OWNER_ID ga yozing (yoki SOZLASH.bat ni ishga tushiring).`);
+    if (cmd === '/start') await tg.sendMessage(m.chat.id, `Bot hali sozlanmagan.\n\nSizning Telegram ID: ${m.from.id}\nDasturda 🪄 Sozlash ustasi → Telegram bot: «ID raqamini qo'lda kiritish» ga shu raqamni qo'ying.`);
     return;
   }
   if (m.from.id !== OWNER || m.chat.type !== 'private') {
@@ -2223,9 +2300,9 @@ async function onMessage(m) {
   const menuCmd = !m.reply_to_message && menu.labelToCommand(text); // pastdagi klaviatura tugmasi
   if (menuCmd) { awaiting = null; return onCommand(menuCmd.cmd, menuCmd.arg, m); }
   if (m.voice || m.audio || m.video_note) { awaiting = awaiting && ['continue', 'acc-text', 'acc-edit', 'team-next', 'input'].includes(awaiting.kind) ? awaiting : null; return onVoice(m); }
-  if (m.photo || m.document) return onAttachment(m);
+  if (m.photo || m.document || m.video || m.animation) return onAttachment(m);
   if (text) { aggPush({ text }); return undefined; }
-  return say('Bu turdagi xabarni hozircha qabul qilmayman. Matn, ovoz, rasm yoki fayl yuboring.');
+  return say('Bu turdagi xabarni hozircha qabul qilmayman. Matn, ovoz, rasm, video yoki fayl yuboring.');
 }
 
 async function handleUpdate(u) {
@@ -2280,7 +2357,65 @@ function getSnapshot() {
   };
 }
 const accountPingCache = { ok: false, at: 0 };
+/**
+ * Dasturda biriktirilgan fayllar: egasi tanlagan fayl ish papkasiga nusxalanadi (asl fayl joyida qoladi).
+ * Telegramdagi bilan bir xil qoida: turi va hajmi tekshiriladi.
+ */
+function importPanelFiles(list) {
+  const saved = [];
+  for (const raw of (Array.isArray(list) ? list : []).slice(0, 10)) {
+    const src = String(raw || '');
+    const name = path.basename(src);
+    try {
+      if (!path.isAbsolute(src)) return { error: `Fayl yo'li noto'g'ri: ${name}` };
+      const st = fs.statSync(src);
+      if (!st.isFile()) return { error: `Bu fayl emas: ${name}` };
+      const cls = security.classifyExt(name);
+      if (cls !== 'ok') return { error: `${path.extname(name) || name} turidagi fayl qabul qilinmaydi` };
+      if (st.size > 500 * 1024 * 1024) return { error: `${name} juda katta (500 MB gacha)` };
+      fs.mkdirSync(cfg.INBOX_DIR, { recursive: true });
+      const dest = path.join(cfg.INBOX_DIR, `${Date.now()}-${saved.length}-${security.sanitizeFilename(name)}`);
+      fs.copyFileSync(src, dest);
+      saved.push(dest);
+    } catch (e) { return { error: `${name} o'qilmadi: ${e.message}` }; }
+  }
+  return { saved };
+}
+
+/** Dasturdagi suhbat uchun ko'rsatma: qisqa, xotira bilan, soxta va'dalarsiz. */
+function deskPersona(agent, memoryBlock) {
+  return `Sen ${agent.name}, ${getSettings().team_name || 'Makhsudov Agents'} jamoasida: ${agent.role}. Egang: ${ownerName()}. Hozir u bilan kompyuterdagi dasturda suhbatlashyapsan.
+Qoidalar:
+- Egasi qaysi tilda yozsa, o'sha tilda; odatda sof adabiy o'zbek tilida, "siz" deb.
+- Javobni birinchi gapdayoq ber. Oddiy savolga 1-4 jumla, murakkabiga qisqa bandlar. Kod so'ralsa to'liq ishlaydigan kod blokini ber.
+- Fakt, raqam yoki havolani o'ylab topma. Bilmasang ochiq ayt.
+- Bu suhbatda fayl yaratib yoki dasturni ishga tushirib bo'lmaydi: bajarilmagan ishni «qildim» dema. Katta ish so'ralsa, xabar ostidagi «Vazifa qilib ber» tugmasini eslat.${memoryBlock ? `\n\n${memoryBlock}` : ''}`;
+}
+
+/** Claude suhbat agenti orqali javob (tezkor AI kaliti yo'q yoki javob bermaganda). */
+function chatViaJobs(text) {
+  return new Promise((resolve) => {
+    const r = jobs.enqueue({
+      chatId: OWNER || 1, text, kind: 'chat', source: 'panel', memory: memory.contextBlock(text),
+      onDone: (o) => resolve(o.status === 'done' && o.text ? { ok: true, text: o.text } : { ok: false, error: security.maskSecrets(String(o.text || o.spawnError || 'javob kelmadi')).slice(0, 300) }),
+    });
+    if (!r.ok) resolve({ ok: false, error: r.reason === 'budget' ? r.detail : 'Suhbat navbati band, biroz kuting' });
+  });
+}
+
 const panelActions = {
+  // 🧠 Ikkinchi miya (ilova bo'limi). Fayl yo'li faqat ilovaning fayl tanlash oynasidan keladi.
+  brainStatus: async ({ force = false } = {}) => ({ ok: true, ...brain2.status(), sources: await brain2.scan({ force }), recent: facts.list().sort((a, b) => b.updated - a.updated).slice(0, 60) }),
+  brainAction: async (b = {}) => {
+    if (b.action === 'import') return brain2.start({ ids: Array.isArray(b.ids) ? b.ids.map(String) : null, file: typeof b.file === 'string' ? b.file : '', onDone: brainDone });
+    if (b.action === 'distill') return brain2.distill({ onDone: brainDone });
+    if (b.action === 'stop') return brain2.stop();
+    if (b.action === 'search') return { ok: true, hits: memory.search(String(b.query || '').slice(0, 200), { limit: 12, snippetChars: 260 }), facts: facts.list().filter((f) => { const w = String(b.query || '').toLowerCase().trim(); return w.length > 1 && f.text.toLowerCase().includes(w); }).slice(0, 12) };
+    if (b.action === 'add') { const f = facts.add(String(b.text || ''), { kind: b.kind === 'rule' ? 'rule' : 'fact', source: 'owner' }); if (f) audit.add('memory', 'Xotiraga yozildi (ilova)'); return f ? { ok: true, item: f } : { ok: false, error: 'Bu allaqachon xotirada yoki juda qisqa' }; }
+    if (b.action === 'edit') { const f = facts.update(String(b.id || ''), { text: b.text, kind: b.kind }); return f ? { ok: true, item: f } : { ok: false, error: 'Topilmadi' }; }
+    if (b.action === 'remove') { const ok = facts.remove(String(b.id || '')); if (ok) audit.add('memory', 'Xotiradan o\'chirildi (ilova)'); return { ok }; }
+    return { ok: false, error: 'Noma\'lum amal' };
+  },
   getInbox: () => readInbox().slice(0, 100),
   keysStatus: async (force) => {
     if (!force && keysCache.rows && Date.now() - keysCache.at < 10 * 60000) return { at: keysCache.at, rows: keysCache.rows };
@@ -2300,6 +2435,12 @@ const panelActions = {
   jarvisMcpTools: () => {
     return jarvis.mcp.getToolsList();
   },
+  // 🔐 Upgrade Studio: alohida owner gate va intentsiz chat; umumiy /api/chat-message yo'nalishga qo'shilmaydi.
+  upgradeStudioStatus: async ({ deep = false } = {}) => upgradeStudio.status({ deep: !!deep }),
+  upgradeStudioOwner: async (body = {}) => upgradeStudio.ownerAction(body),
+  upgradeStudioChat: async (body = {}) => upgradeStudio.chat(body),
+  upgradeStudioRun: async (body = {}) => upgradeStudio.run(body),
+  upgradeStudioReset: async () => upgradeStudio.reset(),
   cancel: () => { audit.add('panel', 'Panel: joriy ish to\'xtatildi'); return jobs.cancel({}); },
   cancelJob: (id) => { audit.add('panel', `Panel: #${id} ish to'xtatildi`); return jobs.cancelJob(id); },
   clearQueue: () => { audit.add('panel', 'Panel: navbat tozalandi'); return jobs.cancel({ all: true, keepCurrent: true }); },
@@ -2332,6 +2473,9 @@ const panelActions = {
     // Yo'nalish (/yonalish bilan bir xil holat): sozlamalarga emas, bot holatiga yoziladi
     const route = patch.route; delete patch.route;
     if (route && ROUTES[route]) { state.data.route = route; state.save(); audit.add('route', `Rahbar (panel): yo'nalish ${ROUTES[route]}`); }
+    // Ovozli javob: Telegramdagi tugma bilan bir xil holat, bot qayta yoqilmasdan ishlaydi
+    const voiceReply = patch.voice_reply; delete patch.voice_reply;
+    if (['auto', 'on', 'off'].includes(voiceReply)) { state.data.voiceReply = voiceReply; state.save(); audit.add('settings', `Rahbar (panel): ovozli javob ${voiceReply}`); }
     const updated = updateSettings(patch);
     const after = updated.automation || {};
     // /rejim xavfsiz bilan to'xtatilgan doimiy bypass qayta tanlansa (qiymat o'zgarmasa ham) davom ettiriladi
@@ -2354,12 +2498,13 @@ const panelActions = {
         ? '📱 Agent hisobidan avto-yuborish yoqildi (dashboard): sizning buyruqlaringiz ✅ tasdiqsiz yuboriladi. Agent/MCP so\'rovlari baribir tasdiq so\'raydi.'
         : '📱 Agent hisobidan avto-yuborish o\'chirildi: har bir xabar oldidan ✅ tasdiq so\'raladi.').catch(() => {});
     }
+    if (newSettings.work) audit.add('settings', `Rahbar (panel): ish uslubi ${JSON.stringify(updated.work)}`);
     if (before.computer_control !== after.computer_control) {
       audit.add('settings', `Rahbar (panel): kompyuter boshqaruvi ${after.computer_control ? 'YOQILDI' : 'o\'chirildi'}`);
       say(after.computer_control ? '🖱 Kompyuter boshqaruvi yoqildi (dashboard). To\'liq rejimdagi jamoa ishlari ekran, sichqoncha va klaviaturadan foydalanadi.' : '🖱 Kompyuter boshqaruvi o\'chirildi.',
         after.computer_control ? { markup: kb([[btn('⏸ O\'chirish', 'cu:off')]]) } : undefined).catch(() => {});
     }
-    if (!('automation' in newSettings) || Object.keys(newSettings).some((k) => k !== 'automation' && k !== 'route')) {
+    if (!('automation' in newSettings) || Object.keys(newSettings).some((k) => !['automation', 'route', 'work', 'voice_reply'].includes(k))) {
       audit.add('settings', `Rahbar (panel): Sozlamalar yangilandi (${updated.team_name}, ${updated.manager_name})`);
     }
     if (panel) panel.notify();
@@ -2392,32 +2537,37 @@ Qisqa, lo'nda va samimiy javob ber.`;
       return { ok: true, reply: fallback, agent: recName, fallback: true };
     }
   },
-  submitTask: async ({ text, target, project, presentation, mode }) => {
+  submitTask: async ({ text, target, project, presentation, mode, style, attachments }) => {
     if (!text || !text.trim()) return { ok: false, error: 'Vazifa matni kiritilmadi' };
     if (mode && ['safe', 'full'].includes(mode) && state.data.mode !== mode) {
       state.data.mode = mode;
       state.data.fullUntil = mode === 'full' ? Date.now() + cfg.FULL_MODE_MINUTES * 60000 : 0;
       state.save();
     }
+    const files = importPanelFiles(attachments);
+    if (files.error) return { ok: false, error: files.error };
     let taskText = text.trim();
     if (target && target !== 'all' && AGENTS[target]) {
-      taskText = `[TOPDIRIQ: ${agentOf(target).name} (${agentOf(target).role}) uchun]: ${taskText}`;
+      taskText = `[TOPSHIRIQ: ${agentOf(target).name} (${agentOf(target).role}) uchun]: ${taskText}`;
     }
     const r = jobs.enqueue({
       chatId: OWNER || 1,
       text: taskText,
-      presentation: !!presentation,
+      presentation: !!presentation || target === 'abbos-marketing' || PRESENTATION_RE.test(text),
+      attachments: files.saved,
       source: 'panel',
       project: project || null,
       memory: memory.contextBlock(taskText),
+      style: STYLES.includes(style) ? style : null,
     });
     if (r.ok) {
       audit.add('task', `Rahbar (panel): yangi vazifa #${r.job.id} (${target || 'barcha'}): ${security.maskSecrets(taskText.slice(0, 60))}`);
       if (panel) panel.notify();
       return { ok: true, job: jobs.serialize(r.job) };
     }
-    return { ok: false, reason: r.reason, detail: r.detail };
+    return { ok: false, reason: r.reason, detail: r.detail, error: r.reason === 'queue_full' ? `Navbat to'la (${cfg.MAX_QUEUE}). Biroz kuting yoki navbatni tozalang.` : r.detail || r.reason };
   },
+  jobResult: ({ id }) => ({ ok: true, ...jobs.resultOf(id) }),
   askGemini: async ({ prompt, model = '' }) => {
     if (!prompt || !prompt.trim()) return { ok: false, error: 'Savol kiritilmadi' };
     try {
@@ -2729,13 +2879,17 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
     await say(`🔌 MCP: ${t}`);
     return { ok: true };
   },
-  chatMessage: async ({ message, target = 'kibriddin', history = [] }) => {
+  chatMessage: async ({ message, target = 'kibriddin', history = [], intent: want = 'auto', mode, style, project, attachments }) => {
     if (!message || !message.trim()) return { ok: false, error: 'Xabar matni bo\'sh' };
     // Yagona yo'naltirgich: «bu senga vazifa» -> jamoa; hisob buyrug'i -> hisob agenti; qolgani -> chat
     const pr = intent.route(message, { sticky: 'auto', contacts: knownContacts() });
-    if (pr.mode === 'team' && pr.text) {
-      await submitTask({ text: pr.text, source: 'panel' });
-      return { ok: true, agent: 'kibriddin', agentName: agentOf('kibriddin').name, role: agentOf('kibriddin').role, icon: agentOf('kibriddin').icon, reply: `👥 Jamoaga topshirildi: «${shortTitle(pr.text, 120)}». Jarayonni «Vazifalar» bo'limida va Telegramda kuzating.` };
+    // «Vazifa» tanlangan, fayl biriktirilgan yoki matnning o'zi aniq topshiriq bo'lsa: bitta ish ochiladi (alohida AI javobi so'ralmaydi)
+    const asTask = want === 'task' || (want !== 'chat' && ((pr.mode === 'team' && pr.text) || (Array.isArray(attachments) && attachments.length) || (pr.mode !== 'account' && workflow.wants(message) === 'task')));
+    if (asTask) {
+      const taskText = pr.mode === 'team' && pr.text ? pr.text : message.trim();
+      const r = await panelActions.submitTask({ text: taskText, target, mode, style, project, attachments });
+      if (!r.ok) return { ok: false, error: r.error || r.detail || 'Vazifa qabul qilinmadi' };
+      return { ok: true, kind: 'task', job: r.job, agent: 'kibriddin', agentName: agentOf('kibriddin').name, role: agentOf('kibriddin').role, icon: agentOf('kibriddin').icon, reply: `👥 Jamoaga topshirildi: «${shortTitle(taskText, 120)}»` };
     }
     let acc = null;
     if (pr.mode === 'account') {
@@ -2761,49 +2915,20 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
     }
     const agentKey = target || 'kibriddin';
     const agentInfo = AGENTS[agentKey] ? agentOf(agentKey) : agentOf('kibriddin');
-    const settings = getSettings();
-
-    const systemPrompt = `Sen ${settings.team_name || 'Makhsudov Agents'} jamoasining a'zosisan.
-Sening isming: ${agentInfo.name}.
-Sening roling: ${agentInfo.role}.
-Foydalanuvchi: ${ownerName()}.
-Vazifang: Foydalanuvchiga professional, samimiy, aniq va amaliy o'zbek tilida javob berish.
-Agar kod, arxitektura yoki yechim so'ralsa, eng mukammal va zamonaviy kod/ko'rsatma taqdim et.`;
-
-    try {
-      const msgs = history.map((h) => ({ role: h.role === 'model' || h.role === 'ai' ? 'model' : 'user', text: h.text }));
-      msgs.push({ role: 'user', text: message });
-      const r = await llm.chat({
-        system: systemPrompt,
-        history: msgs,
-        maxTokens: 2500,
-        timeoutMs: 30000,
-      });
-      audit.add('chat', `[${agentInfo.name}]: "${shortTitle(message, 40)}" ga javob berdi`);
-      return { ok: true, agent: agentKey, agentName: agentInfo.name, role: agentInfo.role, icon: agentInfo.icon, reply: r.text, model: r.model || r.provider };
-    } catch (e) {
+    const done = (reply, model) => ({ ok: true, kind: 'chat', agent: agentKey, agentName: agentInfo.name, role: agentInfo.role, icon: agentInfo.icon, reply, model, suggestTask: want !== 'chat' && message.trim().length >= 12 });
+    let why = '';
+    if (llm.available().length) {
       try {
-        const body = {
-          contents: [{ parts: [{ text: `${systemPrompt}\n\nFoydalanuvchi: ${message}` }] }],
-          generationConfig: { maxOutputTokens: 2048, temperature: 0.7 }
-        };
-        const { json, model: usedModel } = await gemini.generate(cfg, { body, timeoutMs: 25000 });
-        const rep = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rep) {
-          return { ok: true, agent: agentKey, agentName: agentInfo.name, role: agentInfo.role, icon: agentInfo.icon, reply: rep, model: usedModel };
-        }
-      } catch (e2) {}
-
-      return {
-        ok: true,
-        agent: agentKey,
-        agentName: agentInfo.name,
-        role: agentInfo.role,
-        icon: agentInfo.icon,
-        reply: `Assalomu alaykum ${ownerName()}! Men ${agentInfo.name} (${agentInfo.role}). Sizning topshirig'ingiz qabul qilindi: "${message.slice(0, 100)}". Barcha tizimlar to'liq ishga shay!`,
-        model: 'makhsudov-agent-core'
-      };
+        const msgs = history.slice(-12).map((h) => ({ role: h.role === 'model' || h.role === 'ai' ? 'model' : 'user', text: String(h.text || '').slice(0, 4000) }));
+        msgs.push({ role: 'user', text: message });
+        const r = await llm.chat({ system: deskPersona(agentInfo, memory.contextBlock(message)), history: msgs, maxTokens: 1800, timeoutMs: 30000 });
+        audit.add('chat', `[${agentInfo.name}]: "${shortTitle(message, 40)}" ga javob berdi`);
+        return done(r.text, r.model || r.provider);
+      } catch (e) { why = security.maskSecrets(e.message); log.warn('panel suhbati, tezkor AI javob bermadi:', why); }
     }
+    const c = await chatViaJobs(message);
+    if (c.ok) return done(security.maskSecrets(c.text), 'claude');
+    return { ok: false, error: `AI javob bermadi: ${c.error || why || 'ulangan AI yo\'q'}. Tekshirish: Sozlamalar → AI va kalitlar.` };
   },
   testKey: async ({ provider, key }) => {
     if (!key || !key.trim()) return { ok: false, error: 'Kalit kiritilmadi' };
@@ -2929,6 +3054,7 @@ function shutdown(code = 0) {
   try { jobs.cancel({ all: true }); } catch { /* e'tiborsiz */ }
   try { tts.close(); } catch { /* e'tiborsiz */ }
   try { miniTunnel?.stop(); } catch { /* e'tiborsiz */ }
+  try { memory.close(); } catch { /* e'tiborsiz */ }
   try { usage.flush(); } catch { /* e'tiborsiz */ }
   releaseLock();
   setTimeout(() => process.exit(code), 600);

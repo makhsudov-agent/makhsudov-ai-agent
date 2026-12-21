@@ -107,7 +107,7 @@ function createGateway({ cfg, state, log = console }) {
   let cache = { at: 0, v: null };
   /** OmniRoute ishlayaptimi va modellar ro'yxati. { ok, reason, models:[...], modelOk } */
   async function check({ force = false } = {}) {
-    if (!cfg.GATEWAY_API_KEY) return { ok: false, reason: 'GATEWAY_API_KEY yo\'q (SOZLASH-AI.bat)', models: [] };
+    if (!cfg.GATEWAY_API_KEY) return { ok: false, reason: 'kalit yo\'q (Sozlamalar → AI va kalitlar)', models: [] };
     if (!force && cache.v && Date.now() - cache.at < 30000) return cache.v;
     let v;
     try {

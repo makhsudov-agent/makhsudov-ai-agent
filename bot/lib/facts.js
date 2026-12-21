@@ -7,18 +7,19 @@
  * Yozuv: { id, text, kind: 'fact'|'rule', source, created, updated, deleted? }.
  *   rule  — egasining o'zi yozgan doimiy ko'rsatma ("doim PDF qilib ber"): har bir ishda bajariladi.
  *   fact  — egasi haqida ma'lumot (o'zi yozgan yoki agent suhbatdan o'rgangan).
+ * local: true — boshqa AI'lardan import qilingan (lib/brain-import.js): faqat shu kompyuterda, bulutga yuborilmaydi.
  * O'chirilgan yozuv 90 kun "o'chirildi" belgisi bilan qoladi: boshqa kompyuter uni qayta tiklab qo'ymasin.
  */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { maskSecrets } = require('./security');
+const { terms, norm } = require('./brain-index');
 
 const MAX_LIVE = 300;
+const MAX_LOCAL = 500;
 const MAX_LEN = 400;
 const TOMBSTONE_MS = 90 * 86400000;
-const STOP = new Set(['va', 'bilan', 'uchun', 'bu', 'shu', 'men', 'sen', 'siz', 'bor', 'nima', 'qanday', 'the', 'and', 'for', 'that', 'with', 'this', 'qil', 'kerak', 'haqida', 'ham', 'yoki', 'lekin', 'endi', 'bir', 'mening', 'menga']);
-const tokens = (q) => [...new Set(String(q || '').toLowerCase().split(/[^\p{L}\p{N}']+/u).filter((t) => t.length > 2 && !STOP.has(t)))];
 
 function createFacts({ file, log = console, now = () => Date.now() } = {}) {
   let items = [];
@@ -40,19 +41,21 @@ function createFacts({ file, log = console, now = () => Date.now() } = {}) {
   const live = () => items.filter((f) => !f.deleted);
   function trim() {
     const t = now();
-    const alive = live().sort((a, b) => b.updated - a.updated).slice(0, MAX_LIVE);
+    // Import qilinganlar alohida hisoblanadi: ular egasining o'zi yozgan qoida va faktlarini siqib chiqarmaydi
+    const byNew = (l, max) => l.sort((a, b) => (b.kind === 'rule') - (a.kind === 'rule') || b.updated - a.updated).slice(0, max);
+    const alive = [...byNew(live().filter((f) => !f.local), MAX_LIVE), ...byNew(live().filter((f) => f.local), MAX_LOCAL)];
     const dead = items.filter((f) => f.deleted && t - f.updated < TOMBSTONE_MS);
     items = [...alive, ...dead];
   }
 
   /** Yangi yozuv. Takror (yoki mavjudining bir qismi) bo'lsa null. */
-  function add(text, { kind = 'fact', source = '' } = {}) {
+  function add(text, { kind = 'fact', source = '', local = false } = {}) {
     const t = clean(text);
     if (t.length < 4) return null;
     const low = t.toLowerCase();
     if (live().some((f) => { const x = f.text.toLowerCase(); return x === low || x.includes(low); })) return null;
     const ts = now();
-    const f = { id: 'l' + ts.toString(36) + crypto.randomBytes(3).toString('hex'), text: t, kind: kind === 'rule' ? 'rule' : 'fact', source: String(source || '').slice(0, 20), created: ts, updated: ts, _d: 1 };
+    const f = { id: 'l' + ts.toString(36) + crypto.randomBytes(3).toString('hex'), text: t, kind: kind === 'rule' ? 'rule' : 'fact', source: String(source || '').slice(0, 20), created: ts, updated: ts, ...(local ? { local: true } : { _d: 1 }) };
     items.push(f); trim(); save();
     return publicOf(f);
   }
@@ -61,14 +64,14 @@ function createFacts({ file, log = console, now = () => Date.now() } = {}) {
     if (!f) return null;
     if (text != null) { const t = clean(text); if (t.length < 2) return null; f.text = t; }
     if (kind === 'rule' || kind === 'fact') f.kind = kind;
-    f.updated = Math.max(now(), f.updated + 1); f._d = 1;
+    f.updated = Math.max(now(), f.updated + 1); if (!f.local) f._d = 1;
     save();
     return publicOf(f);
   }
   function remove(id) {
     const f = items.find((x) => x.id === id && !x.deleted);
     if (!f) return false;
-    f.deleted = true; f.updated = Math.max(now(), f.updated + 1); f._d = 1;
+    f.deleted = true; f.updated = Math.max(now(), f.updated + 1); if (!f.local) f._d = 1;
     save();
     return true;
   }
@@ -98,7 +101,7 @@ function createFacts({ file, log = console, now = () => Date.now() } = {}) {
     return changed;
   }
   /** Bulutga hali yuborilmagan o'zgarishlar. */
-  function pending() { return items.filter((f) => f._d).map(publicOf); }
+  function pending() { return items.filter((f) => f._d && !f.local).map(publicOf); }
   /** Yuborildi: shu orada yana o'zgarmagan bo'lsa belgisi olinadi. */
   function markSent(sent) {
     let n = 0;
@@ -108,25 +111,29 @@ function createFacts({ file, log = console, now = () => Date.now() } = {}) {
   function publicOf(f) { const { _d, ...rest } = f; return rest; }
 
   /**
-   * Miyaga beriladigan blok: hamma qoidalar + savolga mos va eng yangi faktlar.
+   * Miyaga beriladigan blok: hamma qoidalar + faqat savolga aloqador faktlar (token tejaladi).
+   * Aloqadori kam bo'lsa, egasining o'zi yozgan eng yangi faktlardan bir nechtasi qo'shiladi.
    * Qoidalarni egasining o'zi yozgan: ular ko'rsatma. Faktlar ma'lumot.
    */
   function block(query = '', maxChars = 1800) {
     const all = live();
     if (!all.length) return '';
     const rules = all.filter((f) => f.kind === 'rule').sort((a, b) => a.created - b.created);
-    const toks = tokens(query);
-    const facts = all.filter((f) => f.kind !== 'rule').map((f) => {
-      const low = f.text.toLowerCase();
-      return { f, s: toks.reduce((a, t) => a + (low.includes(t) ? 1 : 0), 0) };
-    }).sort((a, b) => b.s - a.s || b.f.updated - a.f.updated).slice(0, 14).map((x) => x.f);
+    const ts = terms(query);
+    const rest = all.filter((f) => f.kind !== 'rule').map((f) => {
+      const low = norm(f.text).toLowerCase();
+      return { f, s: ts.reduce((a, t) => a + (t.alts.some((w) => low.includes(w)) ? 1 : 0), 0) };
+    });
+    const hit = rest.filter((x) => x.s > 0).sort((a, b) => b.s - a.s || !!a.f.local - !!b.f.local || b.f.updated - a.f.updated).slice(0, 8);
+    const own = rest.filter((x) => !x.s && !x.f.local).sort((a, b) => b.f.updated - a.f.updated).slice(0, ts.length ? Math.max(0, 6 - hit.length) : 3);
+    const facts = [...hit, ...own].map((x) => x.f);
     let out = '';
     if (rules.length) out += `EGASINING DOIMIY QOIDALARI (o'zi yozgan, har bir ishda bajaring):\n${rules.map((r) => `- ${r.text}`).join('\n')}\n`;
-    if (facts.length) out += `EGASI HAQIDA MA'LUM FAKTLAR (ma'lumot):\n${facts.map((r) => `- ${r.text}`).join('\n')}\n`;
-    return out.slice(0, maxChars);
+    for (const [i, r] of facts.entries()) { const l = `${i ? '' : 'EGASI HAQIDA MA\'LUM FAKTLAR (ma\'lumot):\n'}- ${r.text}\n`; if (out.length + l.length > maxChars) break; out += l; }
+    return out.slice(0, Math.max(maxChars, 1200));
   }
 
-  return { add, update, remove, forget, merge, pending, markSent, block, list: () => live().map(publicOf), count: () => live().length, all: () => items.map(publicOf) };
+  return { add, update, remove, forget, merge, pending, markSent, block, list: () => live().map(publicOf), count: () => live().length, localCount: () => live().filter((f) => f.local).length, all: () => items.map(publicOf) };
 }
 
 module.exports = { createFacts };

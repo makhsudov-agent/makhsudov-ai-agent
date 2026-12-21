@@ -58,6 +58,7 @@ function findAgyBin(cfg = {}) {
     path.join(local, 'Programs', 'Antigravity', exe),
     path.join(local, 'Microsoft', 'WinGet', 'Links', exe),
     path.join(appData, 'Antigravity', 'bin', exe),
+    path.join(os.homedir(), '.gemini', 'bin', exe), // Antigravity ilovasi o'zi qo'yadigan nusxa
     path.join(os.homedir(), '.local', 'bin', exe),
   );
   if (!isWin) cands.push('/usr/local/bin/agy', '/opt/homebrew/bin/agy');
@@ -141,7 +142,8 @@ async function checkAgyReady(cfg = {}) {
   if (cfg.AGY_READY === '0') return false;
   const bin = findAgyBin(cfg);
   if (!bin) return false;
-  const status = await runEngineStatus(bin, ['login', '--status', '--no-browser']);
+  // `--no-browser` bilan birga berib bo'lmaydi: agy 1.6+ buni xato (kod 2) deb qaytaradi.
+  const status = await runEngineStatus(bin, ['login', '--status']);
   return status === null ? agyReady(cfg) : status;
 }
 

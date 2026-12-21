@@ -17,11 +17,15 @@ const agy = require('./antigravity');
 const cliEngines = require('./engines');
 const openbot = require('./openbot');
 const { LIMIT_RE } = require('./gateway');
+const workflow = require('./workflow');
+const { createClaudeFlags } = require('./claude-flags');
 
 // Claude Code'ga kirilmagan yoki obuna yo'q (tekin tarif): ish boshqa dvigatelga o'tadi
 const LOGIN_RE = /(please run \/login|not logged in|invalid api key|oauth token (has )?expired|authentication[_ ]error|credit balance is too low|does not have access to claude code)/i;
 
 const HISTORY_LIMIT = 50;
+const CHAT_TURNS = 25;
+const CHAT_IDLE_MS = 6 * 3600000;
 
 function detectGitBash() {
   if (process.platform !== 'win32' || process.env.CLAUDE_CODE_GIT_BASH_PATH) return null;
@@ -110,17 +114,34 @@ function toolsLine() {
 }
 
 // Har qanday vazifa: egasi skill o'rnatmagan bo'lsa ham agent bor vositalar bilan natija yasaydi
-const ANY_TASK_NOTE = [
-  'ANY TASK: egasi istalgan ishni so\'rashi mumkin: video, ovoz, rasm, hujjat (Word, PDF, Excel, taqdimot), sayt, dastur, ma\'lumot tahlili, matn, kompyuterdagi amal. Alohida skill yoki plagin shart emas: o\'zing bor vositalar bilan bajar.',
+const ANY_TASK = 'ANY TASK: egasi istalgan ishni so\'rashi mumkin: video, ovoz, rasm, hujjat (Word, PDF, Excel, taqdimot), sayt, dastur, ma\'lumot tahlili, matn, kompyuterdagi amal. Alohida skill yoki plagin shart emas: o\'zing bor vositalar bilan bajar.';
+const METHODS = [
   'Usullar: video = rasm/klip/matn/ovozdan ffmpeg bilan MP4 (H.264 + AAC, 30 fps; ijtimoiy tarmoq uchun 1080x1920, aks holda 1920x1080), sarlavha va subtitrlar bilan; ovoz = Python TTS kutubxonasi (masalan edge-tts, o\'zbekcha uz-UZ-MadinaNeural / uz-UZ-SardorNeural); rasm va grafik = Python (Pillow, matplotlib) yoki HTML/SVG; hujjat = python-docx, openpyxl, python-pptx, reportlab yoki HTML dan PDF.',
   'Kutubxona yo\'q bo\'lsa pip yoki npm bilan o\'rnat. Egasi fayl yuborgan bo\'lsa (yuqoridagi fayllar ro\'yxati), avval ularni ko\'rib chiq va ishni shu materialga asosla. Tayyor natijani tekshir (fayl ochiladi, video ijro etiladi) va har bir faylni FILE: qatori bilan qaytar: egasi uni Telegramda oladi.',
 ].join('\n');
 
+/** Usullar ro'yxati (video, hujjat...) sof kod ishida va davom etayotgan suhbatda takrorlanmaydi. */
+function taskNotes(p, resumed) {
+  if (resumed) return ['Yakuniy fayllarni FILE: qatori bilan qaytar.'];
+  return p.kind === 'kod' ? [ANY_TASK, 'Tayyor fayl bo\'lsa, FILE: qatori bilan qaytar: egasi uni Telegramda oladi.', toolsLine()] : [ANY_TASK, METHODS, toolsLine()];
+}
+
+const workOf = () => ({ style: 'auto', clean: true, skills: false, ...(getSettings().work || {}) });
+/** Ish rejasi: bir marta hisoblanadi (uslub ish navbatga tushgan paytdagi sozlamadan yoki shu ish uchun tanlanganidan). */
+function planOf(job) {
+  if (!job.plan) {
+    const w = workOf(); const a = getSettings().agents || {};
+    const off = Object.keys(a).filter((k) => a[k] && a[k].active === false);
+    job.plan = workflow.plan({ ...job, off, models: w.models }, job.style || w.style);
+  }
+  return job.plan;
+}
+
 function guideOf(guide, audience) { try { return guide ? guide(audience) : ''; } catch { return ''; } }
 
-function buildPrompt(job, resumed, mode, guide = null) {
+function buildPrompt(job, resumed, mode, guide = null, { solo = false } = {}) {
   if (job.kind === 'chat') {
-    const g = guideOf(guide, job.source === 'call' ? 'call' : 'chat');
+    const g = resumed ? '' : guideOf(guide, job.source === 'call' ? 'call' : 'chat'); // davom etayotgan suhbatda qo'llanma bor
     return [
       'CHAT: tezkor suhbat (javobing ko\'pincha ovozda aytiladi: qisqa, sof o\'zbekcha, markdown va emojisiz).',
       job.source === 'call' ? 'KANAL: jonli Telegram qo\'ng\'irog\'i (1-2 jumla, juda qisqa).' : `KANAL: ${job.source === 'voice' ? 'ovozli xabar' : 'matn'}`,
@@ -131,15 +152,17 @@ function buildPrompt(job, resumed, mode, guide = null) {
       job.text,
     ].join('\n');
   }
+  const p = planOf(job);
   const lines = [
     `PRESENTATION: ${job.presentation ? 'yes' : 'no'}`,
     resumed ? 'RESUME: bu oldingi ishning davomi (avval projects/ papkasidagi mavjud loyihani ko\'r).' : 'RESUME: no',
     `MODE: ${mode === 'full' ? 'toliq' : 'xavfsiz'}`,
   ];
-  lines.push(teamLine());
-  const g = guideOf(guide, 'team');
+  lines.push(workflow.flowBlock(p, { resumed, solo }), teamLine());
+  // davom etayotgan suhbatda qo'llanma allaqachon kontekstda: qayta yuborilmaydi
+  const g = resumed ? '' : guideOf(guide, 'team');
   if (g) lines.push(g);
-  lines.push(ANY_TASK_NOTE, toolsLine());
+  lines.push(...taskNotes(p, resumed));
   if (mode === 'full' && getSettings().automation?.computer_control) lines.push(COMPUTER_NOTE);
   if (job.project) lines.push(`PROJECT: projects/${job.project}/ (aynan shu loyiha ustida ishla)`);
   if (job.attachments && job.attachments.length) {
@@ -150,6 +173,17 @@ function buildPrompt(job, resumed, mode, guide = null) {
   if (job.source === 'voice') lines.push('NOTE: vazifa matni ovozli xabardan matnga aylantirilgan, imlo xatolari bo\'lishi mumkin.');
   lines.push('', 'Foydalanuvchi vazifasi (Telegram orqali, o\'zbek tilida javob ber):', job.text);
   return lines.join('\n');
+}
+
+/** Ishga ketgan jami token (hamma agent va model). Dvigatel bermasa null. */
+function tokensOf(result) {
+  if (!result) return null;
+  const n = (v) => Number(v) || 0;
+  const models = Object.values(result.modelUsage || {});
+  const sum = models.length
+    ? models.reduce((a, m) => a + n(m.inputTokens) + n(m.outputTokens) + n(m.cacheReadInputTokens) + n(m.cacheCreationInputTokens), 0)
+    : ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((a, k) => a + n(result.usage && result.usage[k]), 0);
+  return sum || null;
 }
 
 class Jobs extends EventEmitter {
@@ -164,10 +198,15 @@ class Jobs extends EventEmitter {
     this.current = null;
     this.chatQueue = []; this.chatBusy = false; this.chatJob = null;
     this.history = readJson(cfg.HISTORY_FILE, []);
+    // Natija matnlari tarixdan ALOHIDA: tarix bulutga (Mini App) boradi, natija matni esa faqat shu kompyuterda qoladi
+    this.resultsFile = cfg.HISTORY_FILE ? path.join(path.dirname(cfg.HISTORY_FILE), 'job-results.json') : '';
+    this.results = this.resultsFile ? readJson(this.resultsFile, {}) : {};
     this.seq = this.history.reduce((m, h) => Math.max(m, h.id || 0), 0);
     this.hooks = { finished: null, retry: null };
     this.gitBash = detectGitBash();
     this.interrupted = this._recoverInterrupted();
+    this.claudeFlags = createClaudeFlags({ cfg, log });
+    this._flags = null;
   }
 
   /**
@@ -218,7 +257,9 @@ class Jobs extends EventEmitter {
       attachments: spec.attachments || [], source: spec.source || 'text', project: spec.project || null,
       createdAt: Date.now(), status: 'queued', steps: [], agents: initAgents(!!spec.presentation),
       costUsd: null, cancelled: false, denied: [], onDone: spec.onDone || null, memory: spec.memory || '', cloudCmd: spec.cloudCmd || null,
+      style: workflow.STYLES.includes(spec.style) ? spec.style : null, plan: null, tokens: null,
     };
+    if (!chat) planOf(job);
     const lane = chat ? this.chatQueue : this.queue;
     lane.push(job);
     const position = busy ? lane.length : 0;
@@ -235,7 +276,7 @@ class Jobs extends EventEmitter {
     const job = this.chatQueue.shift();
     this.chatJob = job;
     this.emit('change');
-    try { await this._run(job); }
+    try { await this._prepare(); await this._run(job); }
     catch (e) {
       this.log.error?.('suhbat xatosi:', e);
       job.status = 'failed';
@@ -278,7 +319,7 @@ class Jobs extends EventEmitter {
     this.current = job;
     this._markRunning(job);
     this.emit('change');
-    try { await this._run(job); }
+    try { await this._prepare(); await this._run(job); }
     catch (e) {
       this.log.error?.('ish xatosi:', e);
       job.status = 'failed';
@@ -291,10 +332,19 @@ class Jobs extends EventEmitter {
     }
   }
 
+  /** O'rnatilgan claude imkoniyatlari (birinchi ishda ~1 soniya, keyin xotiradan). */
+  async _prepare() {
+    try { this._flags = await this.claudeFlags.load(); } catch { this._flags = null; }
+  }
+
   _resumeId(job) {
     if (job.fresh) return null;
     const d = this.state.data;
-    if (job.kind === 'chat') return d.chatSessionId || null;
+    if (job.kind === 'chat') {
+      // har bir savolda butun oldingi suhbat qayta o'qiladi: uzaygan yoki sovigan suhbat yangidan boshlanadi (faktlar xotirada qoladi)
+      if (d.chatSessionId && ((d.chatTurns || 0) >= CHAT_TURNS || (d.chatLast && Date.now() - d.chatLast > CHAT_IDLE_MS))) this._clearSession(job);
+      return d.chatSessionId || null;
+    }
     const id = job.project ? (d.sessions[job.project] || null) : (d.sessionId || null);
     // Narx nazorati: uzun suhbat kontekstini Claude keshdan (5 daqiqa) chiqqach har ishda QAYTA yozadi (bitta ish $4-6 bo'lib qolgan edi).
     // Suhbat jami SESSION_RESET_USD dan oshgan va kesh sovigan bo'lsa, yangi suhbat boshlanadi: natijalar loyiha fayllarida va Obsidian xotirasida.
@@ -312,7 +362,7 @@ class Jobs extends EventEmitter {
 
   _clearSession(job) {
     const d = this.state.data;
-    if (job.kind === 'chat') d.chatSessionId = null;
+    if (job.kind === 'chat') { d.chatSessionId = null; d.chatTurns = 0; }
     else if (job.project) delete d.sessions[job.project]; else d.sessionId = null;
     this.state.save();
   }
@@ -384,6 +434,8 @@ class Jobs extends EventEmitter {
   _run(job) {
     return new Promise((resolve) => {
       const { cfg } = this;
+      // tayyorgarlik paytida bekor qilingan ish dvigatelga yuborilmaydi
+      if (job.cancelled) { this._finish(job, { result: null, code: null, stderr: '', spawnError: null, resumeId: null }).then(resolve); return; }
       const resumeId = this._resumeId(job);
       if (job.contextReset) { Promise.resolve(this.hooks.contextReset?.(job, job.contextReset.spent)).catch(() => {}); }
       const mode = this.getMode();
@@ -414,8 +466,9 @@ class Jobs extends EventEmitter {
       if (mode === 'full' && job.kind !== 'chat' && getSettings().automation?.computer_control) {
         try { mcpConfig = require('../mcp/computer').writeMcpConfig(cfg.DATA_DIR); } catch (e) { this.log.warn?.('kompyuter MCP sozlanmadi:', e.message); }
       }
-      const args = buildClaudeArgs({ cfg: runCfg, job, mode, resumeId, maxBudgetUsd: job.kind === 'chat' ? cfg.CHAT_MAX_BUDGET_USD : this.budget.maxPerJob, vaultDir, mcpConfig });
-      const env = { ...process.env, NO_COLOR: '1', ...(viaGw ? this.gateway.env(job.gwIdx) : {}) };
+      const args = buildClaudeArgs({ cfg: runCfg, job, mode, resumeId, maxBudgetUsd: job.kind === 'chat' ? cfg.CHAT_MAX_BUDGET_USD : this.budget.maxPerJob, vaultDir, mcpConfig,
+        flags: this._flags, work: workOf(), effort: viaGw ? '' : (job.kind === 'chat' ? 'low' : planOf(job).effort) });
+      const env = { ...process.env, NO_COLOR: '1', MK_ENGINE_JOB: '1', ...(viaGw ? this.gateway.env(job.gwIdx) : {}) };
       if (this.gitBash) env.CLAUDE_CODE_GIT_BASH_PATH = this.gitBash;
 
       let child;
@@ -533,7 +586,7 @@ class Jobs extends EventEmitter {
     this._line(job, 'kibriddin', '🤝 Vazifa OpenBot agentiga topshirilmoqda');
     let prompt;
     try {
-      prompt = openbot.buildOpenBotPrompt({ cfg, job, mode, base: buildPrompt(job, false, mode, this.guide) });
+      prompt = openbot.buildOpenBotPrompt({ cfg, job, mode, base: buildPrompt(job, false, mode, this.guide, { solo: true }) });
     } catch (e) {
       this._finish(job, { result: null, code: null, stderr: e.message, spawnError: e, resumeId: null }).then(resolve);
       return;
@@ -604,7 +657,7 @@ class Jobs extends EventEmitter {
     if (!job.additionalFailed.includes(def.id)) job.additionalFailed.push(def.id);
     let prompt = ''; let args = [];
     try {
-      prompt = cliEngines.buildPrompt(def, { root: cfg.ROOT, job, base: buildPrompt(job, false, mode, this.guide) });
+      prompt = cliEngines.buildPrompt(def, { root: cfg.ROOT, job, base: buildPrompt(job, false, mode, this.guide, { solo: true }) });
       args = cliEngines.buildArgs(def, { cfg, job, mode, prompt });
     } catch (e) {
       this._finish(job, { result: null, code: null, stderr: e.message, spawnError: e, resumeId: null }).then(resolve);
@@ -614,7 +667,7 @@ class Jobs extends EventEmitter {
     this._line(job, 'kibriddin', `🤖 ${def.name} dvigatelida ishlamoqda`);
     let child;
     try {
-      child = agy.spawnEngine(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = agy.spawnEngine(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1', MK_ENGINE_JOB: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       this._finish(job, { result: null, code: null, stderr: '', spawnError: e, resumeId: null }).then(resolve);
       return;
@@ -645,13 +698,13 @@ class Jobs extends EventEmitter {
   _runAgy(job, mode, limitMs, resolve) {
     const { cfg } = this;
     const bin = agy.findAgyBin(cfg);
-    const prompt = agy.buildAgyPrompt({ root: cfg.ROOT, job, base: buildPrompt(job, false, mode, this.guide) });
+    const prompt = agy.buildAgyPrompt({ root: cfg.ROOT, job, base: buildPrompt(job, false, mode, this.guide, { solo: true }) });
     const args = agy.buildAgyArgs({ cfg, job, mode, prompt });
     job.agents.kibriddin.task = 'Antigravity (Google) dvigatelida ishlamoqda';
     this._line(job, 'kibriddin', '🛰 Antigravity (Google) dvigatelida ishlamoqda');
     let child;
     try {
-      child = agy.spawnEngine(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = agy.spawnEngine(bin, args, { cwd: cfg.ROOT, env: { ...process.env, NO_COLOR: '1', MK_ENGINE_JOB: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       this._finish(job, { result: null, code: null, stderr: '', spawnError: e, resumeId: null }).then(resolve);
       return;
@@ -808,11 +861,14 @@ class Jobs extends EventEmitter {
     const { text, files, spoken, tasks, memories, calls, learns, lessons, verdict } = extractFiles(raw);
     const cost = Number(result?.total_cost_usd);
     job.costUsd = Number.isFinite(cost) ? cost : null;
+    job.tokens = tokensOf(result);
     if (result) this.budget.record(job.costUsd || 0);
     try { this.usage?.recordJob({ status, costUsd: job.costUsd, usage: result?.usage }); } catch { /* statistika ishni to'xtatmaydi */ }
 
     if (result?.session_id && job.kind === 'chat') {
-      this.state.data.chatSessionId = result.session_id;
+      const d = this.state.data;
+      d.chatSessionId = result.session_id;
+      d.chatTurns = (d.chatTurns || 0) + 1; d.chatLast = Date.now();
       this.state.save();
     } else if (result?.session_id) {
       const d = this.state.data;
@@ -833,10 +889,11 @@ class Jobs extends EventEmitter {
     if (gw && status === 'done' && !job.viaGateway && !job.viaOpenBot && !job.viaAgy && !job.viaAdditional && gw.isLimited()) gw.clearLimit();
     const outcome = {
       viaAgy: !!job.viaAgy, viaOpenBot: !!job.viaOpenBot, openbotAgent: job.viaOpenBot ? (job.openbotAgent || '') : '', viaGateway: !!job.viaGateway, gwName: job.viaGateway && gw ? gw.nameOf(job.gwIdx || 0) : '', gwModel: job.viaGateway && gw ? gw.model(job.gwIdx || 0) : '', status, text, files, spoken, memories, calls: status === 'done' ? calls : [], tasks: job.kind === 'chat' ? tasks : [], learns: learns || [], lessons: lessons || [], verdict: verdict || null, denied: job.denied, isError: !!result?.is_error, subtype: result?.subtype || null,
-      costUsd: job.costUsd, durationMs, code, spawnError: spawnError ? spawnError.message : null,
+      costUsd: job.costUsd, tokens: job.tokens, durationMs, code, spawnError: spawnError ? spawnError.message : null,
       stderrTail: maskSecrets(String(stderr || '').trim().slice(-1200)),
     };
     this._remember(job, outcome);
+    this._saveResult(job, outcome);
     try { await this.hooks.finished?.(job, outcome); }
     catch (e) { this.log.error?.('finished hook xatosi:', e); }
   }
@@ -846,7 +903,8 @@ class Jobs extends EventEmitter {
       id: job.id, text: maskSecrets(oneLine(job.text, 300)), source: job.source, project: job.project, status: job.status,
       mode: job.mode || null, presentation: job.presentation, createdAt: job.createdAt, startedAt: job.startedAt || null,
       endedAt: job.endedAt || null, timeoutAt: job.timeoutAt || null, costUsd: job.costUsd, attachments: (job.attachments || []).length,
-      denied: (job.denied || []).length,
+      denied: (job.denied || []).length, tokens: job.tokens || null,
+      ...(job.plan ? { plan: { size: job.plan.size, kind: job.plan.kind, style: job.plan.style, team: job.plan.team, effort: job.plan.effort, why: job.plan.why } } : {}),
     };
     if (full) {
       o.agents = job.agents;
@@ -870,6 +928,28 @@ class Jobs extends EventEmitter {
     try { writeJsonAtomic(this.cfg.HISTORY_FILE, this.history); } catch (e) { this.log.warn?.('tarix yozilmadi:', e.message); }
   }
 
+  /** Ish natijasini saqlaydi (oxirgi 40 tasi): dasturdagi suhbat tugagan ishning javobini shu yerdan oladi. */
+  _saveResult(job, outcome) {
+    if (!this.resultsFile) return;
+    this.results[job.id] = {
+      at: Date.now(), status: outcome.status, kind: job.kind || 'task', project: job.project || null, durationMs: outcome.durationMs || 0, tokens: outcome.tokens || null, costUsd: outcome.costUsd ?? null,
+      text: maskSecrets(String(outcome.text || outcome.spawnError || '')).slice(0, 6000), files: (outcome.files || []).slice(0, 20).map((f) => String(f).replace(/\\/g, '/')), denied: (outcome.denied || []).length,
+    };
+    const ids = Object.keys(this.results).sort((a, b) => this.results[b].at - this.results[a].at);
+    for (const id of ids.slice(40)) delete this.results[id];
+    try { writeJsonAtomic(this.resultsFile, this.results); } catch (e) { this.log.warn?.('natija yozilmadi:', e.message); }
+  }
+
+  /** Bitta ish: hali ishlayaptimi yoki natijasi bormi? */
+  resultOf(id) {
+    const n = Number(id);
+    if (this.results[n]) return { found: true, done: true, id: n, ...this.results[n] };
+    const live = [this.current, this.chatJob, ...this.queue, ...this.chatQueue].find((j) => j && j.id === n);
+    if (live) return { found: true, done: false, id: n, status: live.status };
+    const h = this.history.find((x) => x.id === n);
+    return h ? { found: true, done: true, id: n, status: h.status, text: '', files: [], project: h.project || null, durationMs: h.durationMs || 0, tokens: h.tokens || null, costUsd: h.costUsd ?? null } : { found: false };
+  }
+
   snapshot() {
     return {
       current: this.current ? this.serialize(this.current, true) : null,
@@ -879,4 +959,4 @@ class Jobs extends EventEmitter {
   }
 }
 
-module.exports = { Jobs, extractFiles, buildPrompt, treeKill, oneLine };
+module.exports = { Jobs, extractFiles, buildPrompt, tokensOf, planOf, treeKill, oneLine };

@@ -109,6 +109,11 @@ function createLlm({ cfg, log = console }) {
         return text;
       },
     });
+    // OpenAI/ChatGPT qo'shildi: avvalgi tartibda (soat 120 FPS va tezkor javob)
+    list.push({
+      name: 'openai', ok: () => !!cfg.OPENAI_API_KEY,
+      chat: (o) => openaiChat({ ...o, base: `${cfg.OPENAI_API_BASE || 'https://api.openai.com/v1'}/chat/completions`, key: cfg.OPENAI_API_KEY, model: cfg.CHAT_MODEL || 'gpt-4o-mini' }),
+    });
     list.push({
       name: 'gateway', ok: () => !!(cfg.GATEWAY_API_KEY && (cfg.GATEWAY_CHAT_MODEL || cfg.GATEWAY_MODEL)),
       chat: (o) => openaiChat({ ...o, base: `${cfg.GATEWAY_URL}/v1`, key: cfg.GATEWAY_API_KEY, model: cfg.GATEWAY_CHAT_MODEL || cfg.GATEWAY_MODEL }),

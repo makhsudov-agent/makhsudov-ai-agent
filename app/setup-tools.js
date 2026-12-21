@@ -6,7 +6,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFile } = require('child_process');
 
 const TOOL_DEFS = {
   node: {
@@ -108,11 +108,35 @@ function toolStatus(defs = TOOL_DEFS, env = process.env, home = os.homedir()) {
   return out;
 }
 
+/** Dasturni qotirmaydigan tekshiruv: natijada versiya va (py uchun) oldingi argumentlar ham bor. */
+function runCommandAsync(command, args, env = process.env) {
+  return new Promise((resolve) => {
+    execFile(command, args, { encoding: 'utf8', timeout: 8000, windowsHide: true, env }, (err, so, se) => {
+      const out = `${so || ''}${se || ''}`;
+      const storeAlias = /Microsoft Store|was not found|appears to be part of the Windows Store/i.test(out);
+      resolve({ ok: !err && !storeAlias, output: out, version: (out.match(/\d+\.\d+(?:\.\d+)?/) || [''])[0] });
+    });
+  });
+}
+async function checkToolAsync(def, env = process.env, home = os.homedir()) {
+  for (const candidate of candidatePaths(def, env, home).filter(isFile)) {
+    const r = await runCommandAsync(candidate, def.commands[0].args, env);
+    if (r.ok) return { ok: true, path: candidate, prefix: [], version: r.version };
+  }
+  for (const command of def.commands || []) {
+    const r = await runCommandAsync(command.bin, command.args, env);
+    if (r.ok) return { ok: true, path: command.bin, prefix: command.args.filter((a) => !/^-?-version$/.test(a)), version: r.version };
+  }
+  return { ok: false, path: '', prefix: [], version: '', error: 'dastur topilmadi' };
+}
+
 /** Winget'ni System32'dan absolu yo'l bilan ochish: packaged Electron PATH'ga bog'liq bo'lmasin. */
 function wingetPath(env = process.env) {
   const vars = pathVars(env);
   const system = path.join(vars.systemRoot, 'System32', 'winget.exe');
   if (isFile(system)) return system;
+  const alias = path.join(vars.local, 'Microsoft', 'WindowsApps', 'winget.exe'); // Windows 10/11 dagi odatiy joyi
+  try { if (fs.lstatSync(alias)) return alias; } catch { /* yo'q */ }
   return which('winget', env);
 }
 
@@ -157,6 +181,6 @@ async function waitForTool(def, { timeoutMs = 30000, intervalMs = 1000, env = pr
 }
 
 module.exports = {
-  TOOL_DEFS, candidatePaths, checkTool, toolStatus, wingetPath, wingetInstallArgs,
+  TOOL_DEFS, candidatePaths, checkTool, checkToolAsync, toolStatus, wingetPath, wingetInstallArgs,
   refreshWindowsPath, waitForTool, runCommand, which,
 };

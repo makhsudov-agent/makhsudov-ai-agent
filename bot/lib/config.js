@@ -35,6 +35,17 @@ const num = (k, d) => {
 
 const PROJECTS_DIR = path.resolve(str('BOT_PROJECTS_DIR') || path.join(ROOT, 'projects'));
 const DATA_DIR = path.resolve(str('BOT_DATA_DIR') || path.join(BOT_DIR, 'data'));
+/**
+ * Python muhiti: avval repo ichidagi (install.ps1 yaratadi), bo'lmasa dastur sozlashi yaratgan umumiy muhit.
+ * O'rnatilgan dasturda papka faqat o'qish uchun, shuning uchun muhit foydalanuvchi ma'lumotlari yonida turadi.
+ */
+function venvPython(part) {
+  const tail = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
+  const own = path.join(BOT_DIR, part, '.venv', ...tail);
+  const shared = path.join(DATA_DIR, 'py', '.venv', ...tail);
+  try { if (!fs.existsSync(own) && fs.existsSync(shared)) return shared; } catch { /* standart yo'l */ }
+  return own;
+}
 const DESKTOP_CONFIRM_FILE = path.resolve(str('DESKTOP_CONFIRM_FILE') || path.join(DATA_DIR, 'desktop-confirm.token'));
 
 function desktopConfirmToken() {
@@ -134,7 +145,7 @@ const cfg = {
   TTS_VOICE: str('TTS_VOICE') || 'uz-UZ-MadinaNeural',
   TTS_RATE: str('TTS_RATE') || '+0%',
   TTS_MAX_CHARS: num('TTS_MAX_CHARS', 700),
-  TTS_PYTHON: str('TTS_PYTHON') || path.join(BOT_DIR, 'tts', '.venv', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python'),
+  TTS_PYTHON: str('TTS_PYTHON') || venvPython('tts'),
   TTS_CMD: parseJsonArray(str('TTS_CMD')),
   // auto = ovozli vazifaga ovozli javob ham; on = doim; off = hech qachon
   VOICE_REPLY: ['on', 'off'].includes(str('VOICE_REPLY').toLowerCase()) ? str('VOICE_REPLY').toLowerCase() : 'auto',
@@ -165,7 +176,7 @@ const cfg = {
   // Obsidian xotirasi: agentlar vault'ni o'qiydi, bot faqat <vault>/Kibriddin/ ga yozadi
   OBSIDIAN_VAULT: str('OBSIDIAN_VAULT'),
   MEMORY_ENABLED: str('MEMORY_ENABLED') !== '0',
-  MEMORY_CONTEXT_CHARS: num('MEMORY_CONTEXT_CHARS', 3000),
+  MEMORY_CONTEXT_CHARS: num('MEMORY_CONTEXT_CHARS', 2400),
 
   // Qo'ng'iroq (eksperimental): Python sidecar (bot/call) <-> shu bot (lokal ko'prik)
   CALL_ENABLED: str('CALL_ENABLED') === '1',

@@ -464,7 +464,7 @@ async function sidecarGuardTests() {
   await check('sidecar qo\'riqchisi: o\'rnatilmagan bo\'lsa aniq sabab, ishga tushirmaydi', async () => {
     const { g, spawned } = mk(async () => ({ ok: false, listening: false, reason: 'yo\'q' }));
     const r = await g.ensure({ wait: 50, step: 10 });
-    assert(!r.ok && /SOZLASH-QONGIROQ/.test(r.reason), r.reason);
+    assert(!r.ok && /Avtomatik sozlash/.test(r.reason), r.reason);
     assert.strictEqual(spawned.length, 0);
   });
   fs.mkdirSync(path.join(dir, '.venv', 'Scripts'), { recursive: true });
@@ -484,7 +484,7 @@ async function sidecarGuardTests() {
     assert(!r.ok && /internet/.test(r.reason), r.reason);
     assert.strictEqual(spawned.length, 0);
     fs.writeFileSync(logFile, 'Agent Telegram akkaunti ulanmagan (sessiya chiqib ketgan).\n2026-12-18T10:00:00 sidecar to\'xtadi (kod 4)\n');
-    assert(/AGENT-AKKAUNTNI-ULASH/.test(g.lastProblem()));
+    assert(/Sozlash ustasi.*Agent hisobi/.test(g.lastProblem()), g.lastProblem());
   });
   await check('sidecar qo\'riqchisi: sinovda (enabled=false) hech narsa ishga tushmaydi', async () => {
     const { g, spawned } = mk(async () => ({ ok: false, listening: false }), { enabled: false });
@@ -550,7 +550,9 @@ async function mainScenario() {
     assert(a.includes('Bash(node *)') && a.includes('PowerShell') && a.includes('Agent(abbos-marketing)') && a.includes('Edit(/bot/**)'));
     assert(run.prompt.startsWith('PRESENTATION: no') && run.prompt.includes('MODE: xavfsiz') && run.prompt.includes('Kalkulyator veb-sayt yarat'));
     // har qanday vazifa (video, hujjat) skill'siz: ko'rsatma va kompyuterdagi vositalar ro'yxati prompt'da, ffmpeg xavfsiz rejimda ruxsat
-    assert(run.prompt.includes('ANY TASK:') && /video = .*ffmpeg/.test(run.prompt) && /^TOOLS: bor: /m.test(run.prompt), 'har qanday vazifa ko\'rsatmasi prompt\'da yo\'q');
+    assert(run.prompt.includes('ANY TASK:') && /^TOOLS: bor: /m.test(run.prompt), 'har qanday vazifa ko\'rsatmasi prompt\'da yo\'q');
+    // tejash: bu sof kod ishi, video/hujjat usullari yuborilmaydi (ularni media ishi oladi: workflow-test.js)
+    assert(!/Usullar: video/.test(run.prompt) && /^OQIM \(/m.test(run.prompt), 'kod ishida oqim bo\'lsin, video usullari bo\'lmasin');
     assert(a.includes('Bash(ffmpeg *)') && a.includes('Bash(ffprobe *)'));
 
     const rep = S.lastMsg((m) => m.text.startsWith('✅ Tayyor!'));
@@ -1975,7 +1977,7 @@ async function routeScenario() {
     assert.strictEqual(b.peer, 999); assert(b.text.includes('dumaloq videoyingiz juda zo\'r ekan'));
   });
 
-  await c('MCP server: initialize, tools/list (13 asbob), hisob o\'qish lokal; yuborish faqat ✅ tasdiq so\'rovi; ish holati/to\'xtatish/loyihalar/dvigatel; audit yoziladi', async () => {
+  await c('MCP server: initialize, tools/list (asosiy 13 asbob), hisob o\'qish lokal; yuborish faqat ✅ tasdiq so\'rovi; ish holati/to\'xtatish/loyihalar/dvigatel; audit yoziladi', async () => {
     const { spawn } = require('child_process');
     await S.owner('/panel');
     const pm = await S.waitText((t) => t.includes('http://127.0.0.1:') && t.includes('?t='), '/panel havolasi');
@@ -1995,7 +1997,7 @@ async function routeScenario() {
       rpc(2, 'tools/list', {});
       const names = (await res(2)).result.tools.map((t) => t.name);
       for (const n of ['hisob_yangi_xabarlar', 'hisob_suhbatlar', 'hisob_chatni_oqi', 'hisob_xabar_yubor', 'jamoaga_vazifa', 'ish_holati', 'ishni_toxtat', 'jamoa_holati', 'loyihalar', 'dvigatel_holati', 'xotira_qidir', 'egasiga_xabar', 'tizim_holati']) assert(names.includes(n), n);
-      assert.strictEqual(names.length, 13);
+      assert(names.length >= 13 && new Set(names).size === names.length, 'asboblar takrorlanmasligi kerak');
       rpc(3, 'tools/call', { name: 'hisob_yangi_xabarlar', arguments: { soat: 2 } });
       assert((await res(3)).result.content[0].text.includes(SECRET_TEXT), 'lokal inbox');
       sidecarReqs.length = 0;
@@ -2705,28 +2707,7 @@ async function cloudScenario() {
   link.stop();
 }
 
-// ====================================================================================
-(async () => {
-  if (process.env.TEST_ONLY === 'antigravity') { await antigravityScenario(); const bad = results.filter((r) => !r[1]); console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`); process.exit(bad.length ? 1 : 0); }
-  if (process.env.TEST_ONLY === 'bulut' || process.env.TEST_ONLY === 'xotira') {
-    if (process.env.TEST_ONLY === 'bulut') await cloudScenario(); else await memoryScenario();
-    const bad = results.filter((r) => !r[1]);
-    console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`);
-    process.exit(bad.length ? 1 : 0);
-  }
-  if (process.env.TEST_ONLY === 'qongiroq') {
-    await callScenario();
-    const bad = results.filter((r) => !r[1]);
-    console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`);
-    process.exit(bad.length ? 1 : 0);
-  }
-  if (process.env.TEST_ONLY === 'rejimlar') { // tezkor: faqat 3 rejim sinovi (node test/run-test.js, TEST_ONLY=rejimlar)
-    await routeScenario();
-    const bad = results.filter((r) => !r[1]);
-    console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`);
-    process.exit(bad.length ? 1 : 0);
-  }
-  console.log('--- birlik sinovlar ---');
+async function runWerCheck() {
   await check('birlik: WER hisobi (o\'zbekcha tutuq belgilari normallashadi)', () => {
     const { wer } = require('./stt-bench');
     assert.strictEqual(wer('Salom, dunyo!', 'salom dunyo'), 0);
@@ -2735,13 +2716,39 @@ async function cloudScenario() {
     assert.strictEqual(wer('bir', ''), 1);
     assert.strictEqual(wer('', ''), 0);
   });
-  await unitTests();
-  await sidecarGuardTests();
-  await guideTests();
+}
+
+async function runIntentCheck() {
   await check('yo\'naltirgich: chatbot / jamoa triggeri / hisob niyati (test/intent-test.js)', () => {
     const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'intent-test.js')], { encoding: 'utf8' });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
   });
+}
+
+// ====================================================================================
+(async () => {
+  // Qismlarga bo'lib ishga tushirish (parallel uchun): TEST_ONLY=qongiroq,rejimlar node bot/test/run-test.js
+  const PARTS = {
+    asosiy: mainScenario, byudjet: async () => { await budgetVoiceScenario(); await noSttScenario(); await sttChainScenario(); }, qongiroq: callScenario, rejimlar: routeScenario,
+    ai: aiScenario, wizard: async () => { await wizardTests(); await aiWizardTests(); }, xotira: memoryScenario, bulut: cloudScenario, antigravity: antigravityScenario,
+    birlik: async () => { await runWerCheck(); await unitTests(); await sidecarGuardTests(); await guideTests(); await runIntentCheck(); await require('./upgrade-test').run(check); },
+  };
+  if (process.env.TEST_ONLY) {
+    for (const name of process.env.TEST_ONLY.split(',').map((x) => x.trim()).filter(Boolean)) {
+      if (!PARTS[name]) { console.error(`TEST_ONLY: «${name}» yo'q. Bor: ${Object.keys(PARTS).join(', ')}`); process.exit(2); }
+      console.log(`--- ${name} ---`);
+      await PARTS[name]();
+    }
+    const bad = results.filter((r) => !r[1]);
+    console.log(`\nNATIJA: ${results.length - bad.length} ta o'tdi, ${bad.length} ta yiqildi (jami ${results.length})`);
+    process.exit(bad.length ? 1 : 0);
+  }
+  console.log('--- birlik sinovlar ---');
+  await runWerCheck();
+  await unitTests();
+  await sidecarGuardTests();
+  await guideTests();
+  await runIntentCheck();
   console.log('\n--- 1-bosqich: tezlik va uzluksizlik (STT breaker, miya hedging, Live resumption, PCM, metrika) ---');
   await require('./upgrade-test').run(check);
   console.log('\n--- asosiy stsenariy (xavfsiz rejim) ---');

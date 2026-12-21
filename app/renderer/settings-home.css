@@ -1,0 +1,110 @@
+/* Sozlamalar: guruhlangan menyu, boshqaruv paneli, ish uslubi kartalari (settings-home.js) */
+
+/* ---------- Chap menyu ---------- */
+.cc { grid-template-columns: 262px minmax(0, 1fr); }
+.cc-rail { padding: 22px 12px 14px; overflow-y: auto; scrollbar-width: thin; gap: 4px; }
+.cc-rail-head { padding: 0 8px 6px; }
+.cc-rail-head h2 { display: flex; align-items: center; gap: 12px; font-size: 21px; font-weight: 650; letter-spacing: -.015em; }
+.cc-rail-head .mac-tile.big { width: 38px; height: 38px; font-size: 23px; border-radius: 11px; }
+.cc-rail-head p { margin-top: 10px; }
+.cc-nav { gap: 1px; }
+.cc-nav-title { padding: 12px 10px 4px; font-size: 11.5px; font-weight: 600; color: var(--cc-ink-3); }
+.cc-nav-title:first-child { padding-top: 4px; }
+.cc-nav-item { gap: 10px; padding: 4px 10px 4px 7px; min-height: 34px; border-radius: 9px; }
+.cc-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-nav-item .pip { width: 7px; height: 7px; }
+.cc-nav-item .pip:not([data-s]), .cc-nav-item .pip[data-s=""], .cc-nav-item .pip[data-s="ok"] { opacity: 0; }
+.cc-rail-foot { padding-top: 12px; gap: 8px; }
+
+.cc-main { max-width: 1060px; padding: 28px 34px 120px; }
+.cc-sec-head h3 { font-size: 24px; font-weight: 650; letter-spacing: -.018em; }
+.cc-note { margin: -4px 0 10px; font-size: 13px; line-height: 1.5; color: var(--cc-ink-2); max-width: 74ch; }
+
+/* ---------- Segment (keng) ---------- */
+.cc-seg.wide { display: flex; }
+.cc-seg.wide button { flex: 1; padding: 8px 6px; white-space: nowrap; }
+.cc-seg button { transition: background-color .14s ease, color .14s ease; }
+.cc-seg button:hover { color: var(--cc-ink); }
+.cc-seg button[aria-checked="true"] { background: var(--cc-accent); color: #fff; box-shadow: none; }
+#shPermSeg [data-perm="safe"][aria-checked="true"] { background: color-mix(in srgb, var(--perm-safe) 24%, var(--cc-surface)); color: var(--perm-safe); }
+#shPermSeg [data-perm="full"][aria-checked="true"] { background: color-mix(in srgb, var(--perm-full) 24%, var(--cc-surface)); color: var(--perm-full); }
+#shPermSeg [data-perm="bypass"][aria-checked="true"] { background: color-mix(in srgb, var(--perm-bypass) 24%, var(--cc-surface)); color: var(--perm-bypass); }
+
+/* ---------- Boshqaruv paneli: bosh qism ---------- */
+.sh-hero { display: flex; align-items: center; gap: 22px; padding: 4px 0 6px; margin-bottom: 18px; }
+.sh-ring { --ring: var(--perm-safe); position: relative; flex: none; width: 92px; height: 92px; }
+.sh-ring[data-s="warn"] { --ring: var(--perm-full); }
+.sh-ring[data-s="bad"] { --ring: var(--perm-bypass); }
+.sh-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.sh-ring circle { fill: none; stroke-width: 10; }
+.sh-ring-bg { stroke: var(--cc-line-strong); }
+.sh-ring-fg { stroke: var(--ring); stroke-linecap: round; }
+.sh-ring b { position: absolute; inset: 0; display: grid; place-items: center; font: 650 23px/1 var(--font-display); color: var(--cc-ink); font-variant-numeric: tabular-nums; }
+.sh-hero-text { flex: 1; min-width: 0; }
+.sh-hero-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* ---------- Kartalar ---------- */
+.sh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.sh-card { display: flex; flex-direction: column; gap: 12px; padding: 15px 16px 16px; background: var(--cc-surface); border: 1px solid var(--cc-line); border-radius: 14px; min-width: 0; }
+.sh-card.wide { grid-column: 1 / -1; }
+.sh-card header { display: flex; align-items: center; gap: 10px; }
+.sh-card h4 { flex: 1; min-width: 0; margin: 0; font: 600 14.5px/1.25 var(--font-display); color: var(--cc-ink); }
+.sh-card p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--cc-ink-2); }
+.sh-more { border: 0; background: transparent; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: 600 12.5px/1 var(--ui); color: var(--accent-text); cursor: pointer; }
+.sh-more:hover { background: var(--accent-soft); }
+.sh-range { font-size: 12px; color: var(--cc-ink-3); }
+.sh-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sh-pair label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--cc-ink-2); }
+.sh-pair .cc-select { width: 100%; min-width: 0; }
+.sh-switches { display: grid; gap: 2px; }
+.sh-switches label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; font-size: 13.5px; color: var(--cc-ink); cursor: pointer; }
+
+/* ---------- Token ---------- */
+.sh-usage { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 26px; align-items: stretch; }
+.sh-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; margin: 0; align-content: center; }
+.sh-nums dt { font-size: 12px; color: var(--cc-ink-3); }
+.sh-nums dd { margin: 3px 0 0; font: 650 19px/1.1 var(--font-display); color: var(--cc-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sh-bars { display: flex; align-items: stretch; gap: 6px; height: 118px; }
+.sh-bar { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sh-bar i { flex: 1; border-radius: 4px 4px 2px 2px; background: color-mix(in srgb, var(--bar) 55%, var(--cc-surface)); transform-origin: bottom; transition: background-color .14s ease; }
+.sh-bar.now i, .sh-bar:hover i { background: var(--bar); }
+.sh-bar small { height: 13px; font-size: 11px; line-height: 13px; color: var(--cc-ink-3); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-empty { margin: auto !important; }
+
+/* ---------- Tizim tekshiruvi ---------- */
+.sh-checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sh-checks .cc-check { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--cc-line); border-radius: 12px; background: var(--cc-surface); cursor: pointer; }
+.sh-checks .cc-check:hover { border-color: var(--cc-line-strong); }
+.sh-checks .cc-check[data-s="bad"] { border-color: color-mix(in srgb, var(--perm-bypass) 45%, transparent); }
+.sh-checks .cc-check-text { flex: 1; min-width: 0; }
+.sh-checks .cc-check-text span { display: block; line-height: 1.4; }
+.sh-checks .mac-tile { width: 32px; height: 32px; border-radius: 10px; font-size: 19px; }
+.sh-dot { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 700 11.5px/1 var(--font-display); }
+.cc-check[data-s="ok"] .sh-dot { background: color-mix(in srgb, var(--perm-safe) 20%, transparent); color: var(--perm-safe); }
+.cc-check[data-s="warn"] .sh-dot { background: color-mix(in srgb, var(--perm-full) 20%, transparent); color: var(--perm-full); }
+.cc-check[data-s="bad"] .sh-dot { background: color-mix(in srgb, var(--perm-bypass) 20%, transparent); color: var(--perm-bypass); }
+
+/* ---------- Ish uslubi kartalari ---------- */
+.sw-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.sw-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; text-align: left; cursor: pointer; background: var(--cc-surface); border: 1.5px solid var(--cc-line); border-radius: 14px; font-family: inherit; color: var(--cc-ink-2); transition: border-color .14s ease, background-color .14s ease; }
+.sw-card:hover { border-color: var(--cc-line-strong); }
+.sw-card b { font: 650 16px/1.2 var(--font-display); color: var(--cc-ink); }
+.sw-card > span:last-child { font-size: 12.5px; line-height: 1.5; }
+.sw-card[aria-checked="true"] { border-color: var(--cc-accent); background: color-mix(in srgb, var(--cc-accent) 10%, var(--cc-surface)); }
+
+/* ---------- Jamoa ---------- */
+.cc-agent { grid-template-columns: 36px minmax(0, 1.2fr) minmax(0, 1fr) 42px; }
+.cc-agent .cc-select { width: 100%; min-width: 0; }
+.cc-agent-model { font-size: 12.5px; color: var(--cc-ink-2); }
+
+@media (max-width: 1240px) {
+  .cc { grid-template-columns: 232px minmax(0, 1fr); }
+  .cc-main { padding: 24px 22px 110px; }
+  .sh-hero { flex-wrap: wrap; }
+  .sh-usage { grid-template-columns: 1fr; gap: 16px; }
+  .sh-nums { grid-template-columns: repeat(4, auto); }
+}
+@media (max-width: 1080px) {
+  .sh-grid, .sh-checks { grid-template-columns: 1fr; }
+  .sw-cards { grid-template-columns: 1fr; }
+}

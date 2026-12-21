@@ -78,8 +78,8 @@ function showSection(sec) {
   if (sec === 'team') loadTeam();
   if (sec === 'system') loadAudit();
   if (sec === 'security') loadSecurityAudit();
-  if (sec === 'health') loadCallStatus().then(renderHealth);
-  if (sec === 'automation') loadOpenBot(true);
+  if (sec === 'health') { loadGhost(); loadCallStatus().then(renderHealth); }
+  if (sec === 'openbot') loadOpenBot(true);
 }
 
 // ---------- 🤝 OpenBot integratsiyasi (holat, agent tanlash, sinov, MCP sozlamasi) ----------
@@ -334,17 +334,12 @@ function renderAutomation(s) {
   $$('#ccModeDial .cc-dial-stop').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m.key)));
   const now = $('#ccModeNow');
   if (now && m.key) {
-    if (m.key === 'bypass') now.innerHTML = '<b>Doimiy bypass yoqilgan.</b> Jamoa agentlari har qanday buyruqni so\'ramasdan bajaradi. Telegramda <code>/rejim xavfsiz</code> darhol to\'xtatadi.';
+    if (m.key === 'bypass') now.innerHTML = '<b>Doimiy to\'liq ruxsat yoqilgan.</b> Jamoa agentlari har qanday buyruqni so\'ramasdan bajaradi. Darhol to\'xtatish: Telegramda ⚙️ Sozlamalar → 🔐 Ruxsat rejimi → 🛡 Xavfsiz.';
     else if (m.key === 'full') now.innerHTML = `<b>To'liq rejim, vaqtincha.</b> ${m.left > 0 ? `Yana ${fmtDur(m.left)} dan keyin xavfsizga qaytadi.` : 'Tez orada xavfsizga qaytadi.'}`;
-    else if (m.suspended) now.innerHTML = '<b>Xavfsiz.</b> Doimiy bypass sozlamasi yoqiq, lekin <code>/rejim xavfsiz</code> bilan to\'xtatilgan. Davom ettirish uchun «Bypass, doimiy» ni bosing.';
+    else if (m.suspended) now.innerHTML = '<b>Xavfsiz.</b> Doimiy to\'liq ruxsat yoqiq, lekin Telegramdan to\'xtatib qo\'yilgan. Davom ettirish uchun «To\'liq, doimiy» ni bosing.';
     else now.innerHTML = '<b>Xavfsiz.</b> Agentlar faqat ruxsat berilgan buyruqlarni ishlatadi.';
   }
-  $$('#ccRouteSeg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.route === s?.route)));
-  const eng = $('#ccEngineSelect');
-  if (eng && s?.engine && document.activeElement !== eng) {
-    if (![...eng.options].some((o) => o.value === s.engine)) eng.add(new Option(s.engine, s.engine));
-    eng.value = s.engine;
-  }
+  if (window.SettingsHome) window.SettingsHome.sync(s); // yo'nalish, dvigatel, ish uslubi, ovozli javob, token
   $$('[data-auto]').forEach((el) => { if (!el.dataset.busy) el.checked = !!m.auto?.[el.dataset.auto]; });
 }
 
@@ -377,7 +372,7 @@ async function setPermission(target) {
       r = await apiCall('/api/mode', 'POST', { mode: target === 'full' ? 'full' : 'safe' });
     }
     if (r && r.ok === false) throw new Error(r.error || 'so\'rov bajarilmadi');
-    showToast(target === 'bypass' ? 'Doimiy bypass yoqildi. Telegramga xabar yuborildi.' : target === 'full' ? 'To\'liq rejim vaqtincha yoqildi.' : 'Xavfsiz rejim yoqildi.', target === 'safe' ? 'success' : 'warn');
+    showToast(target === 'bypass' ? 'Doimiy to\'liq ruxsat yoqildi. Telegramga xabar yuborildi.' : target === 'full' ? 'To\'liq rejim vaqtincha yoqildi.' : 'Xavfsiz rejim yoqildi.', target === 'safe' ? 'success' : 'warn');
   } catch (e) {
     showToast(`Rejim o'zgarmadi: ${e.message}`, 'error');
   } finally {
@@ -459,7 +454,7 @@ function acctState() {
   const enabled = c?.config?.enabled ?? s?.call?.enabled;
   if (enabled === false) return { s: 'warn', short: 'o\'chiq', text: 'Agent hisobi xizmati o\'chiq. Pastdagi «Agent hisobi va qo\'ng\'iroqlar» ni yoqing va botni qayta ishga tushiring.' };
   if (c?.sidecar === true) return { s: 'ok', short: 'onlayn', text: 'Agent hisobi onlayn: xabar yuborish, o\'qish va qo\'ng\'iroqqa tayyor.' };
-  if (c?.sidecar === false) return { s: 'bad', short: 'ulanmagan', text: `Agent hisobi ulanmagan: ${c.sidecarReason || 'sidecar javob bermayapti'}. AGENT-AKKAUNTNI-ULASH.bat bilan qayta ulang.` };
+  if (c?.sidecar === false) return { s: 'bad', short: 'ulanmagan', text: `Agent hisobi ulanmagan: ${c.sidecarReason || 'sidecar javob bermayapti'}. Sozlash ustasi → Agent hisobi orqali qayta ulang.` };
   return { s: '', short: 'tekshirilmoqda', text: 'Hisob holati tekshirilmoqda' };
 }
 
@@ -487,12 +482,14 @@ async function loadTeam(force = false) {
   $$('[data-team]').forEach((el) => { el.value = s[el.dataset.team] || ''; });
   const box = $('#ccAgents');
   if (box) {
+    const H = window.SettingsHome || { SUB_AGENTS: [], MODELS: [] }; const w = s.work || {};
+    const options = (cur) => H.MODELS.map(([v, t]) => `<option value="${v}"${v === (cur || '') ? ' selected' : ''}>${escapeHtml(v ? t : 'Avto')}</option>`).join('');
     box.innerHTML = Object.entries(s.agents || {}).map(([key, a]) => `
       <div class="cc-agent${a.active === false ? ' off' : ''}" data-agent="${escapeHtml(key)}" style="--agent-c:${/^#[0-9a-f]{3,8}$/i.test(a.color || '') ? a.color : 'var(--cc-accent)'}">
         <span class="cc-agent-icon">${escapeHtml(a.icon || '•')}</span>
         <span class="cc-agent-id"><input class="cc-input" data-f="name" value="${escapeHtml(a.name || '')}" maxlength="40" aria-label="Ism"><small>${escapeHtml(a.title || a.role || key)}</small></span>
-        <input class="cc-input model" data-f="model" value="${escapeHtml(a.model || '')}" maxlength="80" aria-label="Model" placeholder="Model">
-        <span class="cc-switch" title="Faol"><input type="checkbox" data-f="active" ${a.active === false ? '' : 'checked'} aria-label="Faol"><i></i></span>
+        ${key === 'reception' ? '<span class="cc-agent-model">Tezkor suhbat AI (kalitlar bo\'limida)</span>' : `<select class="cc-select" data-f="model" aria-label="${escapeHtml(a.name || key)} modeli">${options(key === 'kibriddin' ? w.model : (w.models || {})[key])}</select>`}
+        ${H.SUB_AGENTS.includes(key) ? `<span class="cc-switch" title="Ishlaydi yoki dam oladi"><input type="checkbox" data-f="active" ${a.active === false ? '' : 'checked'} aria-label="${escapeHtml(a.name || key)} ishlasin"><i></i></span>` : '<span></span>'}
       </div>`).join('');
   }
   setTeamDirty(false);
@@ -506,14 +503,18 @@ async function saveTeam() {
   const cur = CC.settings || {};
   const patch = {};
   $$('[data-team]').forEach((el) => { const v = el.value.trim(); if (v) patch[el.dataset.team] = v; });
-  const agents = {};
+  const agents = {}; const was = cur.work || {}; const work = {}; const models = {};
   $$('#ccAgents [data-agent]').forEach((row) => {
     const key = row.dataset.agent; const base = cur.agents?.[key] || {};
     const name = row.querySelector('[data-f="name"]').value.trim() || base.name;
-    const model = row.querySelector('[data-f="model"]').value.trim();
-    const active = row.querySelector('[data-f="active"]').checked;
-    if (name !== base.name || model !== (base.model || '') || active !== (base.active !== false)) agents[key] = { ...base, name, model, active };
+    const sel = row.querySelector('[data-f="model"]'); const sw = row.querySelector('[data-f="active"]');
+    const active = sw ? sw.checked : true;
+    if (sel && key === 'kibriddin') { if (sel.value !== (was.model || '')) work.model = sel.value; }
+    else if (sel && sel.value !== ((was.models || {})[key] || '')) models[key] = sel.value;
+    if (name !== base.name || active !== (base.active !== false)) agents[key] = { ...base, name, active };
   });
+  if (Object.keys(models).length) work.models = models;
+  if (Object.keys(work).length) patch.work = work;
   if (Object.keys(agents).length) patch.agents = agents;
   const r = await apiCall('/api/settings', 'POST', patch);
   if (!r || r.ok === false) return showToast(`Saqlanmadi: ${r?.error || ''}`, 'error');
@@ -537,39 +538,46 @@ function healthItems() {
   const s = CC.snap; const v = CC.env;
   const items = [];
   const running = !!state.server?.running;
-  items.push({ s: running ? 'ok' : 'bad', t: 'Bot ishlayapti', d: running ? (state.server.external ? `Fon rejimida, PID ${state.server.pid}` : `PID ${state.server.pid}`) : 'Bot to\'xtagan. Ichki terminaldan ishga tushiring.', go: null, view: 'terminal' });
-  items.push({ s: hasVal(v.TELEGRAM_BOT_TOKEN) && hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Telegram bot ulangan', d: hasVal(v.TELEGRAM_BOT_TOKEN) ? (hasVal(v.OWNER_ID) ? 'Token va egasi ID saqlangan.' : 'Egasi ID kiritilmagan.') : 'Bot tokeni kiritilmagan.', go: 'telegram' });
+  items.push({ e: '⚡', c: '#ffd60a', s: running ? 'ok' : 'bad', t: running ? 'Bot ishlayapti' : 'Bot to\'xtagan', d: running ? (state.server.external ? `Fon rejimida, PID ${state.server.pid}` : `PID ${state.server.pid}`) : 'Bot to\'xtagan. Ichki terminaldan ishga tushiring.', go: null, view: 'terminal' });
+  items.push({ e: '🤖', c: '#2aabee', s: hasVal(v.TELEGRAM_BOT_TOKEN) && hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Telegram bot ulangan', d: hasVal(v.TELEGRAM_BOT_TOKEN) ? (hasVal(v.OWNER_ID) ? 'Token va egasi ID saqlangan.' : 'Egasi ID kiritilmagan.') : 'Bot tokeni kiritilmagan.', go: 'telegram' });
   const a = acctState();
-  items.push({ s: a.s || 'warn', t: 'Agent hisobi', d: a.text, go: 'account' });
+  items.push({ e: '✈️', c: '#2aabee', s: a.s || 'warn', t: 'Agent hisobi', d: a.text, go: 'account' });
   const keys = AI_KEYS.filter((k) => hasVal(v[k.env]));
   const bad = AI_KEYS.filter((k) => CC.keyTest[k.env] === 'bad');
-  items.push({ s: !keys.length ? 'bad' : bad.length ? 'warn' : 'ok', t: 'AI kalitlari', d: keys.length ? `${keys.length} ta provayder kaliti saqlangan${bad.length ? `, ${bad.length} tasi tekshiruvdan o'tmadi` : ''}.` : 'Hech qanday AI kaliti yo\'q: chatbot va ovoz ishlamaydi.', go: 'models' });
+  items.push({ e: '🔑', c: '#ffd60a', s: !keys.length ? 'bad' : bad.length ? 'warn' : 'ok', t: 'AI kalitlari', d: keys.length ? `${keys.length} ta provayder kaliti saqlangan${bad.length ? `, ${bad.length} tasi tekshiruvdan o'tmadi` : ''}.` : 'Hech qanday AI kaliti yo\'q: chatbot va ovoz ishlamaydi.', go: 'models' });
   const m = modeState(s);
-  if (m.key) items.push({ s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy bypass: agentlar hamma narsani so\'ramasdan bajaradi. Bu sizning tanlovingiz.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim.' : 'Xavfsiz rejim.', go: 'automation' });
+  if (m.key) items.push({ e: '🔐', c: '#ff9f0a', s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy to\'liq ruxsat: agentlar so\'ramasdan bajaradi. Bu sizning tanlovingiz.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim.' : 'Xavfsiz rejim.', go: 'automation' });
   const mem = s?.memory;
-  items.push({ s: mem?.ok ? 'ok' : hasVal(v.OBSIDIAN_VAULT) ? 'warn' : 'warn', t: 'Obsidian xotirasi', d: mem?.ok ? `${mem.vault}: ${mem.notes} ta qayd.` : hasVal(v.OBSIDIAN_VAULT) ? (mem?.reason || 'Vault topilmadi.') : 'Ulanmagan. Agentlar o\'tgan ishlarni eslab qolmaydi.', go: 'system' });
-  items.push({ s: s?.voice?.ok ? 'ok' : 'warn', t: 'Ovozni tanish', d: s?.voice?.ok ? `${s.voice.provider} orqali.` : 'Ovozli xabarlar matnga aylanmaydi. Gemini yoki Groq kalitini kiriting.', go: 'voice' });
+  items.push({ e: '🧠', c: '#ff6fae', s: mem?.ok ? 'ok' : 'warn', t: 'Obsidian xotirasi', d: mem?.ok ? `${mem.vault}: ${mem.notes} ta qayd.` : hasVal(v.OBSIDIAN_VAULT) ? (mem?.reason || 'Vault topilmadi.') : 'Ulanmagan. Agentlar o\'tgan ishlarni eslab qolmaydi.', go: 'system' });
+  items.push({ e: '🎙️', c: '#ff9f0a', s: s?.voice?.ok ? 'ok' : 'warn', t: 'Ovozni tanish', d: s?.voice?.ok ? `${s.voice.provider} orqali.` : 'Ovozli xabarlar matnga aylanmaydi. Gemini yoki Groq kalitini kiriting.', go: 'voice' });
   return items;
 }
 function renderHealth() {
   const items = healthItems();
   const list = $('#ccHealthList');
-  if (list) {
-    list.innerHTML = items.map((i, idx) => `
-      <li class="cc-check" data-s="${i.s}">
-        <span class="cc-check-icon" aria-hidden="true">${i.s === 'ok' ? '✓' : i.s === 'bad' ? '×' : '!'}</span>
+  const rank = { bad: 0, warn: 1, ok: 2 };
+  const shown = items.slice().sort((x, y) => (rank[x.s] ?? 1) - (rank[y.s] ?? 1)); // muammolar tepada
+  const key = JSON.stringify(shown);
+  if (list && list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.innerHTML = shown.map((i, idx) => `
+      <li class="cc-check" data-s="${i.s}" data-health="${idx}" tabindex="0" role="button">
+        <span class="mac-tile" data-tile="${i.c}" aria-hidden="true">${i.e}</span>
         <span class="cc-check-text"><b>${escapeHtml(i.t)}</b><span>${escapeHtml(i.d)}</span></span>
-        ${i.s !== 'ok' || i.go === 'automation' ? `<button class="cc-btn small ghost" type="button" data-health="${idx}">${i.go ? 'Sozlash' : 'Ochish'}</button>` : '<span></span>'}
+        <span class="sh-dot" aria-label="${i.s === 'ok' ? 'joyida' : i.s === 'bad' ? 'muammo' : 'e\'tibor kerak'}">${i.s === 'ok' ? '✓' : i.s === 'bad' ? '×' : '!'}</span>
       </li>`).join('');
-    list.querySelectorAll('[data-health]').forEach((b) => b.addEventListener('click', () => {
-      const it = items[Number(b.dataset.health)];
-      if (it.go) showSection(it.go); else if (it.view) switchView(it.view);
-    }));
+    list.querySelectorAll('[data-health]').forEach((b) => {
+      b.querySelector('.mac-tile')?.style.setProperty('--tile', shown[Number(b.dataset.health)].c);
+      const open = () => { const it = shown[Number(b.dataset.health)]; if (it.go) showSection(it.go); else if (it.view) switchView(it.view); };
+      b.addEventListener('click', open);
+      b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
   }
   const okN = items.filter((i) => i.s === 'ok').length; const badN = items.filter((i) => i.s === 'bad').length;
   const num = $('#ccScoreNum'); if (num) num.textContent = `${okN}/${items.length}`;
   const title = $('#ccScoreTitle'); if (title) title.textContent = badN ? `${badN} ta muammo bor` : okN === items.length ? 'Hammasi tayyor' : 'Ishlaydi, lekin e\'tibor kerak';
-  const sub = $('#ccScoreSub'); if (sub) sub.textContent = badN ? 'Qizil qatorlardagi sozlamalarsiz bot to\'liq ishlamaydi.' : 'Sariq qatorlar ixtiyoriy, lekin tavsiya etiladi.';
+  if (window.SettingsHome) window.SettingsHome.ring(okN, items.length, badN ? 'bad' : okN === items.length ? 'ok' : 'warn');
+  const sub = $('#ccScoreSub'); if (sub) sub.textContent = badN ? 'Pastdagi qizil qatorni bosing: shu joy sozlanmaguncha bot to\'liq ishlamaydi.' : okN === items.length ? 'Bot, Telegram, AI kalitlari va xotira joyida. Quyida hamma asosiy boshqaruv.' : 'Sariq belgilar ixtiyoriy, lekin sozlash tavsiya etiladi.';
   const rail = $('#ccRailSummary'); if (rail) rail.textContent = badN ? `${badN} ta muammo, ${okN} tasi joyida` : `${okN} tadan ${items.length} tasi joyida`;
   // bo'lim nuqtalari
   const pip = (sec, s) => { const p = $(`.cc-nav [data-pip="${sec}"]`); if (p) p.dataset.s = s; };
@@ -581,7 +589,8 @@ function renderHealth() {
   const m = modeState(CC.snap); pip('automation', m.key === 'bypass' ? 'bypass' : m.key === 'full' ? 'warn' : 'ok');
   pip('system', items.find((i) => i.go === 'system')?.s || '');
   pip('voice', items.find((i) => i.go === 'voice')?.s || '');
-  pip('team', 'ok');
+  pip('team', 'ok'); pip('work', 'ok');
+  pip('openbot', CC.snap?.openbot ? (CC.snap.openbot.connected || !CC.snap.openbot.installed ? 'ok' : 'warn') : '');
   const secItems = securityItems();
   const secBad = secItems.filter((i) => i.s === 'bad').length;
   pip('security', secBad ? 'bad' : secItems.some((i) => i.s === 'warn') ? 'warn' : 'ok');
@@ -607,7 +616,7 @@ function renderOverview(s) {
     const who = step ? (s.agents?.find?.((a) => a.key === step.agent)?.name || step.agent) : team;
     setText('#ovHeadline', `${who} ishlayapti: «${String(cur.text || '').replace(/^\[[^\]]*\]:\s*/, '').slice(0, 70)}${String(cur.text || '').length > 70 ? '…' : ''}»`);
   } else setText('#ovHeadline', queue.length ? `${team}: navbatda ${queue.length} ta ish` : `${team} bo'sh, yangi vazifa kutmoqda`);
-  const modeWord = m.key === 'bypass' ? 'doimiy bypass rejimida (so\'rovsiz)' : m.key === 'full' ? `vaqtincha to'liq rejimda${m.left > 0 ? `, yana ${fmtDur(m.left)}` : ''}` : 'xavfsiz rejimda';
+  const modeWord = m.key === 'bypass' ? 'doimiy to\'liq ruxsat bilan (so\'rovsiz)' : m.key === 'full' ? `vaqtincha to'liq rejimda${m.left > 0 ? `, yana ${fmtDur(m.left)}` : ''}` : 'xavfsiz rejimda';
   const up = s.startedAt ? fmtDur(Date.now() - s.startedAt) : '';
   setText('#ovSub', running ? `Agentlar ${modeWord} ishlaydi. Suhbat AI: ${s.engine || 'avto'}.${up ? ` Bot ${up} dan beri ishlayapti.` : ''}` : 'Ichki terminal bo\'limidan botni ishga tushiring.');
 
@@ -619,7 +628,7 @@ function renderOverview(s) {
   const ai = s.ai || {};
   setPip('#ovPipAi', ai.limited || ai.limitUntil ? 'warn' : 'ok'); setText('#ovValAi', s.engine || 'avto');
   setPip('#ovPipMode', m.key === 'bypass' ? 'bypass' : m.key === 'full' ? 'warn' : 'ok');
-  setText('#ovValMode', m.key === 'bypass' ? 'bypass, doimiy' : m.key === 'full' ? 'to\'liq, vaqtincha' : 'xavfsiz');
+  setText('#ovValMode', m.key === 'bypass' ? 'doimiy to\'liq' : m.key === 'full' ? 'to\'liq, vaqtincha' : 'xavfsiz');
   const mc = $('#ovCellMode'); if (mc) mc.dataset.s = m.key || '';
 
   // KPI
@@ -775,7 +784,7 @@ function onControlSnapshot(s) {
   renderOverview(s);
   // OpenBot ulanishi o'zgarsa (ilova ochildi/yopildi, «Local scripts» yoqildi) karta o'zi yangilanadi
   const obConn = s && s.openbot ? !!s.openbot.connected : null;
-  if (obConn !== OB.connected) { OB.connected = obConn; if (state.activeView === 'settings' && CC.sec === 'automation') loadOpenBot(true); }
+  if (obConn !== OB.connected) { OB.connected = obConn; if (state.activeView === 'settings' && CC.sec === 'openbot') loadOpenBot(true); }
   if (state.activeView === 'settings' && CC.sec === 'health') renderHealth();
   if (state.activeView === 'settings' && CC.sec === 'security') renderSecurity();
   else renderHealthPipsOnly();
@@ -841,7 +850,7 @@ function securityItems() {
   const v = CC.env; const s = CC.snap;
   const m = modeState(s);
   const items = [];
-  items.push({ s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy bypass: agentlar hamma narsani so\'ramasdan bajaradi.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim: vaqt tugagach xavfsizga qaytadi.' : 'Xavfsiz rejim: faqat ruxsat berilgan buyruqlar bajariladi.', go: 'automation' });
+  items.push({ s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy to\'liq ruxsat: agentlar hamma narsani so\'ramasdan bajaradi.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim: vaqt tugagach xavfsizga qaytadi.' : 'Xavfsiz rejim: faqat ruxsat berilgan buyruqlar bajariladi.', go: 'automation' });
   items.push({ s: hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Ega himoyasi', d: hasVal(v.OWNER_ID) ? 'Faqat sizning Telegram ID\'ingiz botga buyruq beradi.' : 'Egasi Telegram ID kiritilmagan: hozircha himoya yo\'q.', go: 'telegram' });
   items.push({ s: hasVal(v.PANEL_TOKEN) ? 'ok' : 'warn', t: 'Panel himoya kaliti', d: hasVal(v.PANEL_TOKEN) ? 'Lokal panel kalit bilan himoyalangan.' : 'Panel kaliti yo\'q: «Xotira va tizim» bo\'limida yangisini yarating.', go: 'system' });
   const keys = AI_KEYS.filter((k) => hasVal(v[k.env]));
@@ -896,7 +905,7 @@ function initSettingsController() {
     if (t.matches('[data-env]')) markDirty();
     else if (t.matches('[data-auto]')) setAutoSend(t);
     else if (t.matches('[data-ghost]')) setGhost(t);
-    else if (t.id === 'ccEngineSelect') setEngine(t.value);
+    else if (t.matches('[data-engine]')) setEngine(t.value);
     else if (t.id === 'ccObAgent') setOpenBotAgent(t.value);
     else if (t.closest('#ccAgents')) { setTeamDirty(true); const row = t.closest('.cc-agent'); if (row && t.dataset.f === 'active') row.classList.toggle('off', !t.checked); }
   });
@@ -939,7 +948,7 @@ function initSettingsController() {
   $('#ccAcctInbox')?.addEventListener('click', () => accountAction('tekshir'));
   $('#ccAcctDialogs')?.addEventListener('click', () => accountAction('suhbatlar'));
   $('#ccAcctLink')?.addEventListener('click', () => {
-    if (typeof window.openSetupWizard === 'function') window.openSetupWizard(8);
+    if (typeof window.openSetupWizard === 'function') window.openSetupWizard('account');
     else showToast('Sozlash ustasi hali yuklanmadi.', 'warn');
   });
   $('#ccAcctChat')?.addEventListener('click', () => switchView('account'));

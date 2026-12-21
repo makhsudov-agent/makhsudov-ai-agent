@@ -94,7 +94,7 @@ function createTts(cfg, log = console) {
 
   function status() {
     if (!enabled) return { ok: false, reason: 'TTS o\'chiq (TTS_PROVIDER=off)' };
-    if (!command() && !cfg.GEMINI_API_KEY && !cfg.AISHA_API_KEY) return { ok: false, reason: 'edge-tts topilmadi (bot/tts/.venv yo\'q) va Gemini/Aisha kaliti yo\'q' };
+    if (!command() && !cfg.GEMINI_API_KEY && !cfg.AISHA_API_KEY) return { ok: false, reason: 'ovoz kutubxonasi o\'rnatilmagan va Gemini kaliti yo\'q' };
     return { ok: true, provider: cfg.TTS_PROVIDER, voice: cfg.TTS_VOICE, engine: cfg.TTS_ENGINE };
   }
 

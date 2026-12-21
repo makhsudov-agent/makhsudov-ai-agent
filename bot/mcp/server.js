@@ -15,7 +15,7 @@
  *   O'rnatilgan dastur (Node shart emas):  "<...>\Makhsudov AI Agent.exe" --mcp-server
  *   Manba koddan:                          node bot/mcp/server.js   (loyiha ildizida .mcp.json bor)
  *   Claude Desktop / Cursor:  { "mcpServers": { "makhsudov-agent": { "command": "...", "args": [...] } } }
- *   Botda /mcp yoki ilovada Sozlamalar → Avtomatika → OpenBot integratsiyasi tayyor sozlamani ko'rsatadi.
+ *   Botda /mcp yoki ilovada Sozlamalar → OpenBot tayyor sozlamani ko'rsatadi.
  *
  * Sozlamalar qayerdan: --env-file/--data-dir > BOT_ENV_FILE > bot/.env (manba kod) > o'rnatilgan dastur papkasi
  * (Windows: %APPDATA%\Makhsudov AI Agent, macOS: ~/Library/Application Support/..., Linux: ~/.config/...).
@@ -94,7 +94,7 @@ function candidates(key) {
 const working = {}; // key -> ishlagan qiymat (faqat xotirada)
 
 class HttpError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, code = '') { super(message); this.status = status; this.code = code; }
 }
 
 async function http(url, { method = 'GET', headers = {}, body, timeout = 20000 } = {}) {
@@ -109,7 +109,7 @@ async function http(url, { method = 'GET', headers = {}, body, timeout = 20000 }
   }
   const txt = await res.text();
   let j; try { j = JSON.parse(txt); } catch { j = { raw: txt.slice(0, 300) }; }
-  if (!res.ok || (j && j.ok === false)) throw new HttpError(maskSecrets((j && (j.error || j.raw)) || `HTTP ${res.status}`), res.status);
+  if (!res.ok || (j && j.ok === false)) throw new HttpError(maskSecrets((j && (j.error || j.raw)) || `HTTP ${res.status}`), res.status, j && j.code);
   return j;
 }
 
@@ -126,10 +126,10 @@ async function withKey(key, call) {
       return r;
     } catch (e) {
       lastErr = e;
-      if (!(e instanceof HttpError) || (e.status !== 401 && e.status !== 403)) throw e;
+      if (!(e instanceof HttpError) || (e.status !== 401 && e.status !== 403) || e.code === 'owner_required') throw e;
     }
   }
-  if (lastErr && (lastErr.status === 401 || lastErr.status === 403)) {
+  if (lastErr && (lastErr.status === 401 || lastErr.status === 403) && lastErr.code !== 'owner_required') {
     throw new HttpError(key === 'PANEL_TOKEN'
       ? 'Bot paneli kalitni qabul qilmadi: MCP server boshqa sozlamalarni o\'qiyapti. Ilovadagi tayyor sozlamadan (/mcp) foydalaning yoki --env-file bilan .env ni ko\'rsating.'
       : 'Agent hisobi sidecar\'i kalitni qabul qilmadi: --env-file bilan ilovaning .env faylini ko\'rsating.', lastErr.status);
@@ -165,6 +165,7 @@ const ENGINES = { auto: 'Avto', claude: 'Claude Code', openbot: 'OpenBot agenti'
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 
 // ---------- asboblar ----------
+let sharedMemory = null;
 const TOOLS = [
   {
     name: 'hisob_yangi_xabarlar',
@@ -351,8 +352,8 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { soz: { type: 'string', description: 'Qidiruv so\'zlari' } }, required: ['soz'] },
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async ({ soz }) => {
-      const { createMemory } = require('../lib/memory');
-      const mem = createMemory({ cfg, log: { info() {}, warn() {}, error() {} } });
+      if (!sharedMemory) sharedMemory = require('../lib/memory').createMemory({ cfg, log: { info() {}, warn() {}, error() {} } });
+      const mem = sharedMemory;   // indeks bir marta ochiladi
       const ms = mem.status();
       if (!ms.ok) return `Xotira o'chiq: ${ms.reason}`;
       const hits = mem.search(String(soz), { limit: 6, snippetChars: 400 });
@@ -366,6 +367,62 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { matn: { type: 'string' } }, required: ['matn'] },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     run: async ({ matn }) => { await panel('/api/notify-owner', { text: String(matn) }); return 'Yuborildi.'; },
+  },
+  {
+    name: 'studio_holatin',
+    title: 'Upgrade Studio holati',
+    description: 'Faqat lokal egasiga mo\'ljallangan Upgrade Studio: owner gate, engine holati va MCP/plugin/skill katalogi. Chat tarixi qaytarmaydi.',
+    inputSchema: { type: 'object', properties: { deep: { type: 'boolean', description: 'Rasmiy engine status komandalarini sinash' } } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async ({ deep = false } = {}) => {
+      const r = await panel(`/api/upgrade-studio${deep ? '?deep=1' : ''}`);
+      if (!r.ok) throw new Error(r.error || 'Upgrade Studio holati olinmadi');
+      const o = r.owner || {};
+      const lines = [`Upgrade Studio: ${o.verified ? 'ega tasdiqlangan' : 'qulf'}, Telegram: ${o.configured ? 'sozlangan' : 'sozlanmagan'}`];
+      if (o.verified) {
+        lines.push(`Engine: ${(r.engines || []).filter((e) => e.installed).map((e) => `${e.name}${e.ready ? ' ✅' : ' ⚠️'}`).join(', ') || 'topilmadi'}`);
+        const c = r.capabilities || {};
+        lines.push(`MCP/plugin/skill: ${(c.plugins || []).length} plugin, ${(c.skills || []).length} skill`);
+      }
+      return lines.join('\n');
+    },
+  },
+  {
+    name: 'studio_egani_boshqarish',
+    title: 'Upgrade Studio egasi tasdig\'i',
+    description: 'start: egasining Telegramiga 6 xonali bir marta kod yuboradi; verify: kodni tekshiradi; lock: sessiyani qulflash. Kod logga yozilmaydi.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['start', 'verify', 'lock'] }, code: { type: 'string' } }, required: ['action'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async ({ action, code } = {}) => {
+      const r = await panel('/api/upgrade-studio/owner', { action: String(action || ''), code: String(code || '') });
+      if (!r.ok) throw new Error(r.error || 'Owner tasdig\'i bajarilmadi');
+      return action === 'start' ? 'Kod egasining Telegramiga yuborildi (5 minut).' : action === 'lock' ? 'Upgrade Studio sessiyasi qulflandi.' : 'Ega tasdiqlandi.';
+    },
+  },
+  {
+    name: 'studio_chat',
+    title: 'Upgrade Studio chat',
+    description: 'Faqat tasdiqlangan egasiga mo\'ljallangan ayrı chat. Jamoa vazifasi, Telegram account amali yoki kompyuter boshqaruvi yo\'q. engine: llm (standart) yoki explicit CLI engine.',
+    inputSchema: { type: 'object', properties: { message: { type: 'string' }, engine: { type: 'string' }, provider: { type: 'string' } }, required: ['message'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    run: async ({ message, engine = 'llm', provider = '' } = {}) => {
+      const r = await panel('/api/upgrade-studio/chat', { message: String(message || ''), engine, provider });
+      if (!r.ok) throw new Error(r.error || 'Studio chat xatosi');
+      return String(r.reply || '');
+    },
+  },
+  {
+    name: 'studio_upgrade',
+    title: 'Upgrade Studio upgrade so\'rovi',
+    description: 'Faqat confirm: true bilan explicit CLI engine orqali upgrade topshirihi. allowEdits=true full permission mode ochadi; safe mode ham sandbox emas.',
+    inputSchema: { type: 'object', properties: { message: { type: 'string' }, engine: { type: 'string' }, confirm: { type: 'boolean' }, allowEdits: { type: 'boolean' } }, required: ['message', 'engine', 'confirm'] },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    run: async ({ message, engine, confirm, allowEdits = false } = {}) => {
+      if (confirm !== true) return 'Upgrade uchun confirm: true yuborilishi shart.';
+      const r = await panel('/api/upgrade-studio/run', { message: String(message || ''), engine: String(engine || ''), confirm: 'upgrade', allowEdits: allowEdits === true });
+      if (!r.ok) throw new Error(r.error || 'Upgrade so\'rovi bajarilmadi');
+      return String(r.reply || '');
+    },
   },
   {
     name: 'tizim_holati',
@@ -392,7 +449,10 @@ const TOOLS = [
 function audit(tool, args, ok, ms, err = '') {
   try {
     const a = {};
-    for (const [k, v] of Object.entries(args || {})) a[k] = maskSecrets(String(v)).slice(0, 120);
+    for (const [k, v] of Object.entries(args || {})) {
+      const sensitive = String(tool).startsWith('studio_') && /message|code|text|token|password|secret|confirm/i.test(k);
+      a[k] = sensitive ? '***' : maskSecrets(String(v)).slice(0, 120);
+    }
     fs.mkdirSync(path.dirname(AUDIT), { recursive: true });
     fs.appendFileSync(AUDIT, JSON.stringify({ t: Date.now(), tool, args: a, ok, ms, err: maskSecrets(String(err)).slice(0, 200) }) + '\n');
   } catch { /* audit yozilmasa ham ish to'xtamaydi */ }
@@ -409,6 +469,7 @@ const INSTRUCTIONS = [
   '• hisob_xabar_yubor darhol yubormaydi: egasi Telegramda ✅ bosgandagina ketadi.',
   '• Kod/sayt/loyiha ishi: jamoaga_vazifa → ish_holati (id) bilan kuzating; loyihalar fayllarni ko\'rsatadi.',
   '• ishni_toxtat egasining ishini to\'xtatadi: faqat foydalanuvchi so\'rasa.',
+  '• Upgrade Studio: studio_holatin → studio_egani_boshqarish (start/verify) → studio_chat; studio_upgrade faqat confirm: true bilan.',
   '• Xato bo\'lsa avval tizim_holati va dvigatel_holati ni chaqiring.',
 ].join('\n');
 
@@ -427,7 +488,8 @@ async function handle(msg) {
     }
     if (typeof method === 'string' && method.startsWith('notifications/')) return undefined;
     if (method === 'ping') return reply(id, {});
-    if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ run, ...t }) => t) });
+    // Botning o'zi boshlagan ish ichida asboblar berilmaydi: agent o'ziga qayta vazifa bermasin va token behuda ketmasin.
+    if (method === 'tools/list') return reply(id, { tools: process.env.MK_ENGINE_JOB === '1' ? [] : TOOLS.map(({ run, ...t }) => t) });
     if (method === 'tools/call') {
       const tool = TOOLS.find((t) => t.name === params.name);
       if (!tool) return fail(id, -32602, `Noma'lum asbob: ${params.name}`);

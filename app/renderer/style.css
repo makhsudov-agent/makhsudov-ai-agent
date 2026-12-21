@@ -206,7 +206,7 @@ code, pre, kbd, samp, .font-mono {
 .badge-pro {
   font-size: 9.5px;
   font-weight: 700;
-  background: linear-gradient(135deg, #4f46e5, #6366f1);
+  background: var(--accent);
   color: #fff;
   padding: 2px 7px;
   border-radius: var(--radius-full);
@@ -232,7 +232,7 @@ code, pre, kbd, samp, .font-mono {
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border);
   color: var(--ink-secondary);
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .top-chip:hover {
   border-color: var(--border-hover);
@@ -272,7 +272,7 @@ code, pre, kbd, samp, .font-mono {
   background: transparent;
   color: var(--ink-secondary);
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: 0.12s ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   font-size: 13px;
 }
 .tb-btn:hover {
@@ -322,7 +322,7 @@ code, pre, kbd, samp, .font-mono {
   border: 1px solid var(--border);
   padding: 10px 12px;
   border-radius: var(--radius-lg);
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .team-card:hover {
   border-color: var(--border-hover);
@@ -332,13 +332,13 @@ code, pre, kbd, samp, .font-mono {
   width: 38px;
   height: 38px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, #312e81, #4f46e5);
+  background: var(--accent-soft);
   border: 1px solid rgba(255, 255, 255, 0.12);
   display: grid;
   place-items: center;
   font-size: 19px;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .team-meta h2 {
   font-size: 13.5px;
@@ -388,7 +388,7 @@ code, pre, kbd, samp, .font-mono {
   background: transparent;
   width: 100%;
   text-align: left;
-  transition: all var(--duration-fast) var(--ease-snappy);
+  transition: var(--duration-fast) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   position: relative;
 }
 .nav-item:hover {
@@ -399,7 +399,7 @@ code, pre, kbd, samp, .font-mono {
 .nav-item.active {
   background: var(--accent-soft);
   color: #fff;
-  border-color: rgba(79, 70, 229, 0.3);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   font-weight: 600;
 }
 .nav-item.active::before {
@@ -484,7 +484,7 @@ code, pre, kbd, samp, .font-mono {
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   font-size: 12px;
 }
 .btn-icon:hover {
@@ -514,7 +514,7 @@ code, pre, kbd, samp, .font-mono {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   white-space: nowrap;
 }
 .footer-tool-btn:hover {
@@ -597,7 +597,7 @@ code, pre, kbd, samp, .font-mono {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-snappy);
+  transition: var(--duration-fast) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--ink-primary);
@@ -617,12 +617,12 @@ code, pre, kbd, samp, .font-mono {
   background: var(--accent);
   color: #ffffff;
   border-color: var(--accent);
-  box-shadow: 0 2px 10px rgba(79, 70, 229, 0.35);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .btn.primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.45);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .btn.gold {
@@ -714,7 +714,7 @@ code, pre, kbd, samp, .font-mono {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: all var(--duration-fast) var(--ease-snappy);
+  transition: var(--duration-fast) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -722,9 +722,9 @@ code, pre, kbd, samp, .font-mono {
 .chip-btn:hover {
   background: var(--accent-soft);
   color: #fff;
-  border-color: rgba(79, 70, 229, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   transform: translateY(-1px);
-  box-shadow: 0 3px 10px rgba(79, 70, 229, 0.18);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .chip-btn:active {
   transform: scale(0.96);
@@ -771,11 +771,11 @@ code, pre, kbd, samp, .font-mono {
   box-shadow: var(--shadow-xs);
 }
 .chat-message-row.ai .cm-avatar {
-  border-color: rgba(79, 70, 229, 0.3);
-  box-shadow: 0 0 12px rgba(79, 70, 229, 0.2);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .chat-message-row.user .cm-avatar {
-  background: linear-gradient(135deg, #312e81, #4f46e5);
+  background: var(--accent-soft);
   border-color: rgba(255, 255, 255, 0.2);
 }
 
@@ -916,7 +916,7 @@ code, pre, kbd, samp, .font-mono {
   color: var(--ink-primary);
   font-family: inherit;
   outline: none;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .form-input:focus, .form-select:focus {
   border-color: var(--accent);
@@ -978,7 +978,6 @@ canvas#pix {
 .pix-hud-badge {
   pointer-events: auto;
   background: rgba(11, 16, 26, 0.85);
-  backdrop-filter: blur(10px);
   color: #fff;
   font-size: 12px;
   font-weight: 600;
@@ -1017,7 +1016,7 @@ canvas#pix {
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-snappy);
+  transition: var(--duration-fast) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   box-shadow: 0 8px 24px rgba(244, 63, 94, 0.35);
 }
 .voice-record-btn:hover {
@@ -1110,8 +1109,8 @@ canvas#pix {
   gap: 20px;
 }
 .active-call-hero {
-  background: linear-gradient(135deg, #0d1322, #1e1b4b);
-  border: 1px solid rgba(139, 92, 246, 0.35);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   padding: 38px 24px;
   display: flex;
@@ -1138,7 +1137,7 @@ canvas#pix {
   font-size: 48px;
   position: relative;
   z-index: 2;
-  box-shadow: 0 8px 24px rgba(79, 70, 229, 0.4);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .call-pulse-ring {
   position: absolute;
@@ -1158,16 +1157,14 @@ canvas#pix {
 .call-status-label {
   font-size: 13px;
   font-weight: 700;
-  color: #c084fc;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  color: var(--purple);
   margin-bottom: 6px;
 }
 .call-contact-name {
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: #fff;
+  color: var(--ink-primary);
   margin-bottom: 4px;
 }
 .call-subtext {
@@ -1180,7 +1177,7 @@ canvas#pix {
   font-size: 26px;
   font-family: "Cascadia Code", Consolas, monospace;
   font-weight: 700;
-  color: #fff;
+  color: var(--ink-primary);
   margin: 16px 0;
 }
 .call-controls {
@@ -1197,7 +1194,7 @@ canvas#pix {
   place-items: center;
   font-size: 22px;
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-snappy);
+  transition: var(--duration-fast) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
 .call-action-btn.start { background: var(--emerald); color: #fff; }
@@ -1252,12 +1249,12 @@ canvas#pix {
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
-  transition: all var(--duration-normal) var(--ease-snappy);
+  transition: var(--duration-normal) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   box-shadow: var(--shadow-xs);
 }
 .agent-dossier-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(79, 70, 229, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   box-shadow: var(--shadow-md);
 }
 .adc-head, .adc-header {
@@ -1317,10 +1314,10 @@ canvas#pix {
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .proj-card:hover {
-  border-color: rgba(79, 70, 229, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
@@ -1380,7 +1377,7 @@ canvas#pix {
   border-radius: var(--radius-lg);
   padding: 18px;
   box-shadow: var(--shadow-xs);
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .kpi-card:hover {
   border-color: var(--border-hover);
@@ -1458,7 +1455,7 @@ canvas#pix {
   outline: none;
   font-family: inherit;
   width: 180px;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .terminal-search:focus {
   border-color: var(--accent);
@@ -1524,7 +1521,7 @@ canvas#pix {
   color: var(--ink-secondary);
   border-bottom: 2px solid transparent;
   cursor: pointer;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 .settings-tab-btn:hover {
@@ -1568,11 +1565,11 @@ canvas#pix {
   border-radius: var(--radius-lg);
   padding: 16px 18px;
   margin-bottom: 14px;
-  transition: all var(--duration-fast) var(--ease-snappy);
+  transition: var(--duration-fast) var(--ease-snappy); transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   box-shadow: var(--shadow-xs);
 }
 .key-card:hover {
-  border-color: rgba(79, 70, 229, 0.4);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 .key-card-header {
@@ -1598,7 +1595,7 @@ canvas#pix {
   align-items: center;
   gap: 4px;
   border: 1px solid transparent;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .key-status-badge.untested {
   background: var(--bg-input);
@@ -1637,7 +1634,7 @@ canvas#pix {
   border-radius: var(--radius-md);
   color: var(--ink-primary);
   outline: none;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .key-input-field:focus {
   border-color: var(--accent);
@@ -1658,7 +1655,7 @@ canvas#pix {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   user-select: none;
 }
 .key-action-btn:hover {
@@ -1703,9 +1700,9 @@ canvas#pix {
 }
 .key-test-feedback.testing {
   display: block;
-  background: rgba(79, 70, 229, 0.12);
-  color: #818cf8;
-  border: 1px solid rgba(79, 70, 229, 0.25);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .key-hint {
@@ -1742,7 +1739,6 @@ canvas#pix {
   inset: 0;
   z-index: 2000;
   background: rgba(4, 7, 13, 0.75);
-  backdrop-filter: blur(8px);
   display: none;
   place-items: center;
   padding: 16px;
@@ -1776,7 +1772,7 @@ canvas#pix {
   place-items: center;
   font-size: 16px;
   color: var(--ink-muted);
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .modal-close:hover {
   background: var(--bg-surface-elevated);
@@ -1832,7 +1828,7 @@ canvas#pix {
   border-radius: var(--radius-full);
   font-size: 11.5px;
   font-family: inherit;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .search-chip:hover {
   border-color: var(--accent);
@@ -1868,12 +1864,12 @@ canvas#pix {
   width: 52px;
   height: 52px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, #1e1b4b, #312e81);
+  background: var(--accent-soft);
   border: 1px solid rgba(129, 140, 248, 0.3);
   display: grid;
   place-items: center;
   font-size: 26px;
-  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.3);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent);
   flex-shrink: 0;
 }
 .progress-bar-track {
@@ -1887,10 +1883,10 @@ canvas#pix {
 }
 .progress-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), #6366f1, #a855f7);
+  background: var(--accent);
   border-radius: var(--radius-full);
   transition: width 0.25s ease;
-  box-shadow: 0 0 10px rgba(99, 102, 241, 0.5);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 .updates-bento-grid {
   display: grid;
@@ -1951,7 +1947,7 @@ canvas#pix {
   background: var(--bg-surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
 }
 .diag-item:hover {
   border-color: var(--border-hover);
@@ -2004,7 +2000,6 @@ canvas#pix {
   inset: 0;
   z-index: 4000;
   background: rgba(4, 7, 13, 0.78);
-  backdrop-filter: blur(10px);
   display: none;
   place-items: center;
   padding: 16px;
@@ -2019,7 +2014,7 @@ canvas#pix {
   border-radius: var(--radius-xl);
   width: min(620px, 100%);
   max-height: 85vh;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7), 0 0 24px rgba(79, 70, 229, 0.25);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7), 0 0 24px color-mix(in srgb, var(--accent) 25%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2087,13 +2082,13 @@ canvas#pix {
   padding: 10px 14px;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all var(--duration-fast) ease;
+  transition: var(--duration-fast) ease; transition-property: background-color, border-color, color, opacity, transform, box-shadow;
   user-select: none;
   border: 1px solid transparent;
 }
 .cp-item:hover, .cp-item.selected {
   background: var(--accent-soft);
-  border-color: rgba(79, 70, 229, 0.35);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   color: #fff;
 }
 .cp-item-icon {

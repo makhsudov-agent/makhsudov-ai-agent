@@ -1,0 +1,79 @@
+/* 🧠 Ikkinchi miya bo'limi */
+#brainRoot { max-width: 1180px; }
+.br-emoji { font-family: "MK Emoji", "Segoe UI Emoji", sans-serif; font-size: 19px; line-height: 1; flex: none; }
+.br-pad { padding: 14px 2px; }
+.br-row { display: flex; flex-wrap: wrap; gap: 9px; }
+
+.br-connect, .br-distill { display: flex; gap: 16px; padding: 20px; margin-bottom: 18px; border-radius: 14px; border: 1px solid var(--cc-line-strong); background: var(--cc-surface); }
+.br-connect > .mac-tile, .br-distill > .mac-tile { width: 44px; height: 44px; border-radius: 13px; font-size: 26px; }
+.br-connect-body { flex: 1; min-width: 0; }
+.br-connect h3 { font: 600 17px/1.25 var(--font-display); color: var(--cc-ink); }
+.br-connect p { margin: 6px 0 14px; max-width: 66ch; color: var(--cc-ink-2); line-height: 1.5; }
+.br-vaults { display: grid; gap: 8px; margin-bottom: 14px; }
+.br-vault { position: relative; display: grid; gap: 3px; padding: 11px 14px; border: 1px solid var(--cc-line-strong); border-radius: 11px; background: var(--cc-raised); color: var(--cc-ink); text-align: left; cursor: pointer; }
+.br-vault:hover { border-color: var(--accent); }
+.br-vault b { font-size: 14px; }
+.br-vault small { color: var(--cc-ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.br-vault i { position: absolute; top: 11px; right: 14px; font-style: normal; font-size: 12px; font-weight: 600; color: var(--perm-safe); }
+
+.br-progress { padding: 14px 16px; margin-bottom: 18px; border-radius: 14px; background: var(--accent-soft); }
+.br-progress-top { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; color: var(--cc-ink); }
+.br-progress-top b { flex: 1; min-width: 0; font-weight: 600; }
+.br-progress-top span { color: var(--cc-ink-2); font-variant-numeric: tabular-nums; }
+.br-bar { height: 6px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.br-bar i { display: block; height: 100%; border-radius: 6px; background: var(--accent); transform-origin: left; transition: transform .35s var(--ease-out); }
+.br-bar.wait i { animation: brWait 1.3s ease-in-out infinite; }
+@keyframes brWait { 0% { transform: translateX(-30%) scaleX(.3); } 100% { transform: translateX(100%) scaleX(.3); } }
+.br-error { padding: 12px 16px; margin-bottom: 18px; border-radius: 12px; background: var(--rose-soft); color: var(--cc-ink); }
+
+.br-stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 18px; border: 1px solid var(--cc-line); border-radius: 14px; background: var(--cc-surface); }
+.br-stat { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1px 11px; padding: 15px 18px; border-left: 1px solid var(--cc-line); }
+.br-stat:first-child { border-left: 0; }
+.br-stat .br-emoji { grid-row: span 2; font-size: 25px; }
+.br-stat b { font: 650 21px/1.1 var(--font-display); color: var(--cc-ink); font-variant-numeric: tabular-nums; }
+.br-stat span:last-child { font-size: 12.5px; color: var(--cc-ink-2); }
+
+.br-search { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px; border: 1px solid var(--cc-line-strong); border-radius: 12px; background: var(--bg-input); }
+.br-search:focus-within { border-color: var(--accent); }
+.br-search > span { font-family: "MK Emoji", "Segoe UI Emoji"; font-size: 17px; }
+.br-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--cc-ink); font-size: 14px; padding: 6px 0; user-select: text; }
+.br-search input::-webkit-search-cancel-button { display: none; }
+.br-hits { list-style: none; margin-top: 10px; border: 1px solid var(--cc-line); border-radius: 14px; background: var(--cc-surface); }
+.br-hits li { display: flex; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--cc-line); }
+.br-hits li:first-child { border-top: 0; }
+.br-hits li[data-open] { cursor: pointer; }
+.br-hits li[data-open]:hover { background: var(--cc-raised); }
+.br-hits div { display: grid; gap: 3px; min-width: 0; }
+.br-hits b { color: var(--cc-ink); font-weight: 600; }
+.br-hits small { color: var(--cc-ink-2); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+
+.br-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 36px; margin: 28px 0 12px; }
+.br-sec-head h3 { font: 650 17px/1.2 var(--font-display); color: var(--cc-ink); }
+.br-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
+.br-card { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--cc-line); border-radius: 14px; background: var(--cc-surface); }
+.br-card[data-s="ready"] { border-color: color-mix(in srgb, var(--perm-safe) 50%, transparent); }
+.br-card header { display: flex; align-items: center; gap: 12px; }
+.br-card .mac-tile { width: 40px; height: 40px; border-radius: 12px; font-size: 23px; }
+.br-card h4 { font: 600 15.5px/1.2 var(--font-display); color: var(--cc-ink); }
+.br-state { font-size: 12.5px; color: var(--cc-ink-3); }
+.br-card[data-s="ok"] .br-state, .br-card[data-s="ready"] .br-state { color: var(--perm-safe); }
+.br-card ol { margin: 0; padding-left: 19px; display: grid; gap: 5px; color: var(--cc-ink-2); font-size: 13px; line-height: 1.45; }
+.br-card ol li::marker { color: var(--cc-ink-3); font-variant-numeric: tabular-nums; }
+.br-file { padding: 10px 12px; border-radius: 10px; background: var(--cc-raised); color: var(--cc-ink); font-size: 12.5px; overflow-wrap: anywhere; user-select: text; }
+.br-card footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 2px; }
+.br-src { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.br-src small { overflow-wrap: anywhere; }
+.br-done { flex: none; font-size: 12.5px; color: var(--cc-ink-2); }
+
+.br-distill { align-items: center; margin: 22px 0 0; }
+.br-distill > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.br-distill b { color: var(--cc-ink); font-size: 14.5px; }
+.br-distill small { color: var(--cc-ink-2); font-size: 12.5px; line-height: 1.45; max-width: 74ch; }
+.br-topics { display: flex; flex-wrap: wrap; gap: 8px; }
+.br-topic { padding: 7px 12px; border: 1px solid var(--cc-line-strong); border-radius: 999px; background: var(--cc-surface); color: var(--cc-ink); font-size: 13px; cursor: pointer; }
+.br-topic:hover { border-color: var(--accent); }
+.br-topic b { margin-left: 3px; font-weight: 500; color: var(--cc-ink-3); font-variant-numeric: tabular-nums; }
+.br-mem-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.br-mem-head form { flex: 1; min-width: 280px; display: flex; gap: 8px; }
+
+@media (max-width: 1080px) { .br-stats { grid-template-columns: repeat(2, 1fr); } .br-stat:nth-child(3) { border-left: 0; } .br-stat:nth-child(n+3) { border-top: 1px solid var(--cc-line); } }

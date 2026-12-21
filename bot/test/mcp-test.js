@@ -15,7 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-mcp-'));
 
 function mockPanel() {
   const calls = [];
-  const flags = { oldBot: false }; // eski bot: /api/openbot yo'q, /api/cancel id ni bilmaydi
+  const flags = { oldBot: false, ownerRequired: false }; // eski bot va owner gate holatlarini sinash
   const srv = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -49,6 +49,13 @@ function mockPanel() {
         return send(200, { engine: 'openbot', installed: true, connected: true, reachable: true, agents: [{ id: 'a1', name: 'Yordamchi' }], agent: { id: 'a1', name: 'Yordamchi' }, steps: [] });
       }
       if (req.method === 'POST' && req.url === '/api/task') return send(200, { ok: true, job: { id: 9, status: 'queued' } });
+      if (req.method === 'GET' && req.url === '/api/upgrade-studio') return send(200, { ok: true, owner: { configured: true, verified: true }, engines: [{ id: 'fake', name: 'Fake AI', installed: true, ready: true }], providers: [], capabilities: { plugins: [], skills: [] }, history: [] });
+      if (req.method === 'POST' && req.url === '/api/upgrade-studio/owner') return send(200, { ok: true, verified: true });
+      if (req.method === 'POST' && req.url === '/api/upgrade-studio/chat') {
+        if (flags.ownerRequired) return send(403, { ok: false, error: 'owner required', code: 'owner_required' });
+        return send(200, { ok: true, reply: `studio:${data.message}` });
+      }
+      if (req.method === 'POST' && req.url === '/api/upgrade-studio/run') return send(200, { ok: true, reply: `upgrade:${data.message}` });
       return send(404, { error: 'not found' });
     });
   });
@@ -163,6 +170,18 @@ function mockPanel() {
     assert(/Bot va panel ishlayapti/.test(sys) && /OpenBot: ulangan \(Yordamchi\)/.test(sys) && /Agent hisobi/.test(sys) && /MCP server 5\./.test(sys), sys);
     console.log('OK dvigatel_holati va tizim_holati');
 
+    // 6b) Upgrade Studio MCP tools: owner gate, separately chat va explicit confirm
+    const studioStatus = await tool('studio_holatin').run({});
+    assert(/ega tasdiqlangan/.test(studioStatus) && /Fake AI/.test(studioStatus), studioStatus);
+    assert.strictEqual(await tool('studio_chat').run({ message: 'salom' }), 'studio:salom');
+    assert.strictEqual(await tool('studio_upgrade').run({ message: 'x', engine: 'fake', confirm: false }), 'Upgrade uchun confirm: true yuborilishi shart.');
+    assert.strictEqual(await tool('studio_upgrade').run({ message: 'x', engine: 'fake', confirm: true }), 'upgrade:x');
+    assert.strictEqual(await tool('studio_egani_boshqarish').run({ action: 'start' }), 'Kod egasining Telegramiga yuborildi (5 minut).');
+    flags.ownerRequired = true;
+    await assert.rejects(() => tool('studio_chat').run({ message: 'x' }), /owner required/);
+    flags.ownerRequired = false;
+    console.log('OK Upgrade Studio MCP tools');
+
     // 7) JSON-RPC: initialize, tools/list, tools/call (xato), noma'lum usul
     const out = [];
     const write = process.stdout.write.bind(process.stdout);
@@ -175,8 +194,9 @@ function mockPanel() {
       await handle({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'jamoaga_vazifa', arguments: {} } });
       await handle({ jsonrpc: '2.0', id: 5, method: 'nimadir' });
       await handle({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'yoq' } });
+      await handle({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'studio_chat', arguments: { message: 'maxfiy-studio-xabar' } } });
     } finally { process.stdout.write = write; }
-    assert.strictEqual(out.length, 6, 'bildirishnomaga javob yo\'q');
+    assert.strictEqual(out.length, 7, 'bildirishnomaga javob yo\'q');
     assert.strictEqual(out[0].result.protocolVersion, '2025-03-26');
     assert(out[0].result.instructions.includes('ish_holati'));
     assert.strictEqual(out[1].result.tools.length, TOOLS.length);
@@ -185,9 +205,11 @@ function mockPanel() {
     assert.strictEqual(out[3].result.isError, true);
     assert.strictEqual(out[4].error.code, -32601);
     assert.strictEqual(out[5].error.code, -32602);
+    assert(out[6].result.content[0].text.includes('studio:maxfiy-studio-xabar'));
     const auditFile = path.join(tmp, 'data', 'mcp-audit.jsonl');
     const auditText = fs.readFileSync(auditFile, 'utf8');
     assert(auditText.includes('jamoaga_vazifa') && !auditText.includes(GOOD), 'audit yoziladi, kalit yozilmaydi');
+    assert(!auditText.includes('maxfiy-studio-xabar'), 'Studio chat matni auditga yozilmaydi');
     console.log('OK JSON-RPC va audit');
 
     console.log('\nMCP server: hammasi OK');

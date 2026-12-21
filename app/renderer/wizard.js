@@ -2,8 +2,8 @@
 /**
  * Sozlash ustasi: dastur birinchi marta ochilganda (bot tokeni yoki Telegram ID yo'q) o'zi chiqadi,
  * keyin Sozlamalar → «Sozlash ustasi» tugmasidan qayta ochiladi.
- * Qadamlar: Telegram bot, Telegram orqali hisobga kirish, nomlar, agentlar, AI (o'z kalitlaringiz), ovoz,
- * kompyuter boshqaruvi va xavfsizlik, yakun. Eski hisob bo'lsa ismlar va xotira o'zi tiklanadi.
+ * Asosiy yo'l to'rt qadam: avtomatik sozlash (main: setup-autopilot), Telegram bot, hisobga kirish, yakun.
+ * Qolgan sahifalar ixtiyoriy va yakundagi ro'yxatdan ochiladi. Eski hisob bo'lsa ismlar va xotira o'zi tiklanadi.
  * Saqlash main jarayonda (setup:save): settings.json, .env va bot holati; keyin bot qayta ishga tushadi.
  */
 (function () {
@@ -20,8 +20,22 @@
     ['tester', '🧪', 'Tekshiruvchi', 'Tayyor ishni qabul mezonlari bo\'yicha sinaydi.', 'Tester'],
     ['abbos-marketing', '📊', 'Taqdimotchi', 'Faqat taqdimot so\'raganingizda ishlaydi.', 'Abbos Marketing'],
   ];
-  const STEPS = ['Xush kelibsiz', 'Telegram bot', 'Hisobga kirish', 'Ism va jamoa', 'Agentlar jamoasi', 'AI va kalitlar', 'Ovoz va tezkor javob', 'Kompyuter va xavfsizlik', 'Agent Telegram hisobi', 'Tayyor'];
-  const S = { tg: 1, login: 2, names: 3, agents: 4, ai: 5, voice: 6, pc: 7, account: 8, done: 9 };
+  // Sahifalar: [id, nom, emoji, rang, asosiy yo'ldami]
+  const PAGES = [
+    ['auto', 'Avtomatik sozlash', '🪄', '#7d7aff', true],
+    ['tg', 'Telegram bot', '🤖', '#2aabee', true],
+    ['login', 'Hisobga kirish', '👤', '#30b0c7', true],
+    ['done', 'Ishga tushirish', '🚀', '#30d158', true],
+    ['names', 'Ism va jamoa', '🪪', '#3b8cff', false],
+    ['agents', 'Agentlar nomi', '🧑‍💻', '#7d7aff', false],
+    ['ai', 'AI va kalitlar', '🔑', '#ffd60a', false],
+    ['voice', 'Ovoz', '🎙️', '#ff9f0a', false],
+    ['pc', 'Ruxsat va kompyuter', '🖥️', '#8e8e93', false],
+    ['account', 'Agent hisobi', '✈️', '#2aabee', false],
+  ];
+  const MAIN = PAGES.filter((p) => p[4]).map((p) => p[0]);
+  const LEGACY = ['auto', 'tg', 'login', 'names', 'agents', 'ai', 'voice', 'pc', 'account', 'done']; // eski raqamli chaqiruvlar
+  const pageOf = (id) => PAGES.find((p) => p[0] === id);
   // Har kim o'z kalitini oladi: dastur egasining tokenlari ishlatilmaydi. Oxirgi ustun: jamoa ishini ham bajara oladi.
   const KEYS = [
     ['OPENROUTER_API_KEY', 'openrouter', 'OpenRouter', 'https://openrouter.ai/keys', 'Yuzlab model, ko\'plari tekin (:free).', true],
@@ -37,7 +51,8 @@
   ];
 
   let root = null;
-  let step = 0;
+  let step = 'auto';
+  let auto = null; // avtomatik sozlash holati (main'dan keladi)
   let data = { settings: {}, env: {}, engines: {} };
   const form = {}; // yig'ilgan qiymatlar
 
@@ -57,32 +72,37 @@
     root.innerHTML = `
       <div class="wz-box">
         <aside class="wz-rail">
-          <div class="wz-brand" id="wzBrand">${PRODUCT}<small>Sozlash ustasi · taxminan 10 daqiqa</small></div>
-          <ol class="wz-steps" id="wzSteps"></ol>
-          <div class="wz-rail-foot">Kalit va tokenlar faqat shu kompyuterda saqlanadi. Hammasini keyin Sozlamalarda o'zgartirsa bo'ladi.</div>
+          <div class="wz-brand" id="wzBrand">${PRODUCT}<small>Sozlash ustasi</small></div>
+          <nav class="wz-steps" id="wzSteps" aria-label="Sozlash qadamlari"></nav>
+          <div class="wz-rail-foot">🔒 Kalitlaringiz faqat shu kompyuterda saqlanadi.</div>
         </aside>
         <section class="wz-main">
           <header class="wz-head">
-            <div><h2 id="wzTitle"></h2><p id="wzLead"></p></div>
-            <button class="cc-btn ghost small wz-close" id="wzLater" type="button">Keyinroq</button>
+            <span class="mac-tile big" id="wzTile" aria-hidden="true"></span>
+            <div class="wz-head-text"><h2 id="wzTitle"></h2><p id="wzLead"></p></div>
+            <button class="cc-btn ghost small wz-close" id="wzLater" type="button">Yopish</button>
           </header>
           <div class="wz-body" id="wzBody"></div>
           <footer class="wz-foot">
             <button class="cc-btn ghost" id="wzBack" type="button">Orqaga</button>
-            <span class="grow" id="wzFootNote"></span>
+            <span class="grow" id="wzFootNote" aria-live="polite"></span>
             <button class="cc-btn primary" id="wzNext" type="button">Keyingi</button>
           </footer>
         </section>
       </div>`;
     const list = $('#wzSteps');
-    STEPS.forEach((name, i) => {
-      const li = el('li'); li.dataset.i = String(i);
-      li.append(el('span', 'n', String(i + 1)), el('span', '', name));
-      li.addEventListener('click', () => go(i));
-      list.appendChild(li);
-    });
-    $('#wzBack').addEventListener('click', () => go(step - 1));
-    $('#wzNext').addEventListener('click', () => (step === STEPS.length - 1 ? save() : go(step + 1)));
+    const item = ([id, name, icon, tint]) => {
+      const b = el('button', 'wz-step'); b.type = 'button'; b.dataset.page = id;
+      const t = el('span', 'mac-tile', icon); t.style.setProperty('--tile', tint); t.setAttribute('aria-hidden', 'true');
+      b.append(t, el('span', 'nm', name), el('span', 'mk'));
+      b.addEventListener('click', () => go(id));
+      return b;
+    };
+    for (const p of PAGES.filter((x) => x[4])) list.appendChild(item(p));
+    list.appendChild(el('div', 'wz-steps-title', "Qo'shimcha (shart emas)"));
+    for (const p of PAGES.filter((x) => !x[4])) list.appendChild(item(p));
+    $('#wzBack').addEventListener('click', back);
+    $('#wzNext').addEventListener('click', next);
     $('#wzLater').addEventListener('click', close);
     root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
     root.addEventListener('click', (e) => {
@@ -94,22 +114,38 @@
   // ---------- qadamlar ----------
   const R = {};
 
-  R[0] = () => ({
-    title: 'Xush kelibsiz',
-    lead: 'Bu dastur sizga AI agentlar jamoasini beradi: vazifani Telegramga yozasiz, jamoa bajarib natijani qaytaradi.',
+  R.auto = () => ({
+    title: 'Avtomatik sozlash',
+    lead: 'Bitta tugma: kerakli dasturlar o\'rnatiladi, hisoblar va ikkinchi miya ulanadi. Sizdan faqat Windows va brauzerdagi tasdiq so\'raladi.',
     body: `
-      <div class="wz-guide"><b>Sozlash uchun kerak bo'ladi:</b>
-        <ul>
-          <li>Telefoningizdagi Telegram: o'zingizning botingizni ochasiz (2 daqiqa). Hisobingizga ham shu bot orqali kirasiz.</li>
-          <li>Agentlar miyasi: <b>Claude</b> obunasi (Pro yoki Max) <b>yoki</b> Google akkaunt (Antigravity, tekin) <b>yoki</b> o'zingiz olgan istalgan AI kaliti.</li>
-          <li>Ixtiyoriy: bepul Gemini kaliti (ovozli xabar va tezkor javob uchun).</li>
-        </ul>
-      </div>
-      <div class="wz-guide"><b>Kalitlar sizniki.</b> Har bir AI xizmatidan kalitni o'zingiz olasiz va u faqat shu kompyuterda saqlanadi. Dastur boshqa birovning kaliti yoki limitidan foydalanmaydi, kalitlaringiz serverga ham yuborilmaydi.</div>
-      <div class="wz-guide">Qadamlarni chapdagi ro'yxatdan istalgan tartibda ochsa bo'ladi. Oxirgi qadamda nima tayyor, nima yetishmayotgani ko'rinadi.</div>`,
+      <div class="wz-auto" id="wzAuto">
+        <div class="wz-ask" id="wzAsk" hidden role="status">
+          <span class="wz-ask-ic" aria-hidden="true">👆</span>
+          <div class="tx"><b id="wzAskTitle"></b><p id="wzAskText"></p></div>
+          <div class="btns"><button class="cc-btn primary small" id="wzAskOpen" type="button">Brauzerni qayta ochish</button><button class="cc-btn small ghost" id="wzAskSkip" type="button">Keyinroq</button></div>
+        </div>
+        <div class="wz-prog"><div class="wz-prog-top"><b id="wzProgText"></b><span id="wzProgNum"></span></div>
+          <div class="wz-bar" id="wzBarBox" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Avtomatik sozlash"><i id="wzBar"></i></div></div>
+        <div class="wz-checks" id="wzChecks"></div>
+        <label class="wz-opt" id="wzOptClaude"><input type="checkbox" id="wzHasClaude"><span><b>Claude obunam bor (Pro yoki Max)</b>Claude Code ham o'rnatiladi va ulanadi</span></label>
+      </div>`,
+    mount() {
+      const c = $('#wzHasClaude');
+      const g = data.engines || {};
+      c.checked = form.hasClaude != null ? form.hasClaude : !!(g.claude && g.claude.installed);
+      form.hasClaude = c.checked;
+      c.addEventListener('change', () => { form.hasClaude = c.checked; });
+      $('#wzAskOpen').addEventListener('click', async () => {
+        const r = await api.autoReopen().catch((e) => ({ ok: false, error: e.message }));
+        if (!r || !r.ok) toast(r?.error || 'Brauzer ochilmadi', 'error');
+      });
+      $('#wzAskSkip').addEventListener('click', () => { if (auto && auto.ask) api.autoSkip(auto.ask.id); });
+      paintAuto(true);
+      loadAuto();
+    },
   });
 
-  R[S.names] = () => ({
+  R.names = () => ({
     title: 'Ism va jamoa',
     lead: 'Agentlar sizni shu ism bilan taniydi. Hisobingizga kirgan bo\'lsangiz, ma\'lumotlar o\'zi to\'ldirildi.',
     body: `
@@ -126,8 +162,8 @@
     },
   });
 
-  R[S.agents] = () => ({
-    title: 'Agentlar jamoasi',
+  R.agents = () => ({
+    title: 'Agentlar nomi',
     lead: 'Har bir agentga o\'zingiz ism qo\'ying. Telegramda shu ism bilan murojaat qilsangiz, o\'sha agent ishni oladi.',
     body: '<div class="wz-guide">Vazifa berganingizda <b>Boshqaruvchi</b> uni qabul qiladi va kerakli agentlarga beradi. Oddiy savollarga <b>Qabulxona</b> javob beradi: u ovozli yordamchi ham.</div><div class="wz-agents" id="wzAgents"></div>',
     mount() {
@@ -145,60 +181,58 @@
     },
   });
 
-  R[S.tg] = () => ({
+  R.tg = () => ({
     title: 'Telegram bot',
-    lead: 'Bu sizning shaxsiy botingiz: vazifani shu yerga yozasiz, natija shu yerga keladi, hisobingizga ham shu bot orqali kirasiz.',
+    lead: 'Vazifani shu botga yozasiz, natija ham shu yerga keladi. Bot faqat sizniki bo\'ladi.',
     body: `
-      <div class="wz-guide"><ol>
-        <li>Telegramda <a data-ext="https://t.me/BotFather">@BotFather</a> ni oching, <code>/newbot</code> yozing va botga nom bering.</li>
-        <li>BotFather bergan tokenni pastga qo'ying va «Tekshirish» ni bosing.</li>
-        <li>«ID'ni aniqlash» ni bosing, keyin botingizga <code>/start</code> yozing. Bot faqat sizning buyrug'ingizni bajaradi.</li>
-      </ol></div>
-      <div class="wz-field"><label for="wzToken">Bot tokeni</label>
-        <div class="wz-row"><input class="cc-input mono" id="wzToken" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA..."><button class="cc-btn small" id="wzTokenShow" type="button">Ko'rsatish</button><button class="cc-btn" id="wzTokenTest" type="button">Tekshirish</button></div>
-        <div class="wz-msg" id="wzTokenMsg"></div></div>
-      <div class="wz-field"><label for="wzOwnerId">Sizning Telegram ID'ingiz</label>
-        <div class="wz-row"><input class="cc-input mono" id="wzOwnerId" inputmode="numeric" maxlength="15" placeholder="Masalan: 123456789"><button class="cc-btn" id="wzDetect" type="button">ID'ni aniqlash</button></div>
-        <div class="wz-msg" id="wzIdMsg"></div></div>`,
+      <ol class="wz-flow">
+        <li id="wzF1"><span class="no">1</span><div class="c"><b>BotFather'da bot oching</b>
+          <p>Tugmani bosing: Telegramda BotFather ochiladi. Chat pastidagi <b>Open</b> tugmasi, keyin <b>Create a New Bot</b> ni bosing va botga nom bering.</p>
+          <button class="cc-btn primary" id="wzFather" type="button">BotFather'ni ochish</button></div></li>
+        <li id="wzF2"><span class="no">2</span><div class="c"><b>Tokenni nusxalang</b>
+          <p>BotFather bergan uzun kodni nusxalang va shu oynaga qayting. Token o'zi qo'yiladi va tekshiriladi.</p>
+          <div class="wz-row"><input class="cc-input mono" id="wzToken" type="password" autocomplete="off" spellcheck="false" aria-label="Bot tokeni" placeholder="Token shu yerga o'zi tushadi"><button class="cc-btn small" id="wzTokenShow" type="button">Ko'rsatish</button><button class="cc-btn small" id="wzTokenPaste" type="button">Qo'yish</button></div>
+          <div class="wz-msg" id="wzTokenMsg"></div></div></li>
+        <li id="wzF3"><span class="no">3</span><div class="c"><b>Botingizda «Start» ni bosing</b>
+          <p>Shunda bot sizni taniydi va faqat sizning buyrug'ingizni bajaradi.</p>
+          <div class="wz-row"><button class="cc-btn" id="wzDetect" type="button" disabled>Botni ochish</button><span class="wz-msg" id="wzIdMsg"></span></div>
+          <details class="wz-more"><summary>ID raqamini qo'lda kiritish</summary><input class="cc-input mono" id="wzOwnerId" inputmode="numeric" maxlength="15" aria-label="Telegram ID" placeholder="Masalan: 123456789"></details></div></li>
+      </ol>`,
     mount() {
       const tok = $('#wzToken');
       if (form.TELEGRAM_BOT_TOKEN) tok.value = form.TELEGRAM_BOT_TOKEN;
-      else if (data.env.TELEGRAM_BOT_TOKEN === 'set') tok.placeholder = 'saqlangan (o\'zgartirish uchun yangisini qo\'ying)';
-      tok.addEventListener('input', () => { form.TELEGRAM_BOT_TOKEN = tok.value.trim(); });
-      $('#wzTokenShow').addEventListener('click', () => { tok.type = tok.type === 'password' ? 'text' : 'password'; });
-      $('#wzTokenTest').addEventListener('click', async () => {
-        if (!form.TELEGRAM_BOT_TOKEN) return msg('wzTokenMsg', data.env.TELEGRAM_BOT_TOKEN === 'set' ? 'Saqlangan token ishlatiladi.' : 'Avval tokenni qo\'ying.', data.env.TELEGRAM_BOT_TOKEN === 'set' ? 'ok' : 'bad');
-        msg('wzTokenMsg', 'Tekshirilmoqda...', 'wait');
-        const r = await api.testKey('telegram', form.TELEGRAM_BOT_TOKEN).catch((e) => ({ ok: false, error: e.message }));
-        msg('wzTokenMsg', r.ok ? `✓ ${r.message}` : `✗ ${r.error}`, r.ok ? 'ok' : 'bad');
+      else if (data.env.TELEGRAM_BOT_TOKEN === 'set') tok.placeholder = 'Saqlangan. Almashtirish uchun yangisini qo\'ying';
+      let typing = null;
+      tok.addEventListener('input', () => {
+        form.TELEGRAM_BOT_TOKEN = tok.value.trim(); bot = null; clearTimeout(typing); paintTg();
+        if (TOKEN_RE.test(form.TELEGRAM_BOT_TOKEN)) typing = setTimeout(checkToken, 400);
       });
+      $('#wzFather').addEventListener('click', () => api.openExternal('https://t.me/BotFather'));
+      $('#wzTokenShow').addEventListener('click', () => { const show = tok.type === 'password'; tok.type = show ? 'text' : 'password'; $('#wzTokenShow').textContent = show ? 'Yashirish' : 'Ko\'rsatish'; });
+      $('#wzTokenPaste').addEventListener('click', () => takeToken(true));
+      $('#wzDetect').addEventListener('click', detect);
       const idIn = $('#wzOwnerId');
       idIn.value = form.OWNER_ID || '';
-      idIn.addEventListener('input', () => { form.OWNER_ID = idIn.value.replace(/\D/g, ''); });
-      $('#wzDetect').addEventListener('click', async () => {
-        msg('wzIdMsg', 'Kutilmoqda: Telegramda botingizni oching va «Start» (Boshlash) tugmasini bosing (90 soniya)...', 'wait');
-        const r = await api.detectOwner(form.TELEGRAM_BOT_TOKEN || '').catch((e) => ({ ok: false, error: e.message }));
-        if (r.ok) { form.OWNER_ID = r.id; idIn.value = r.id; if (!form.founder_name && r.name) form.founder_name = r.name.split(' ')[0]; msg('wzIdMsg', `✓ Topildi: ${r.name || 'siz'} (ID ${r.id}). Botingizga tasdiq xabari yuborildi.`, 'ok'); }
-        else msg('wzIdMsg', `✗ ${r.error}`, 'bad');
-      });
+      idIn.addEventListener('input', () => { form.OWNER_ID = idIn.value.replace(/\D/g, ''); paintTg(); });
+      if (bot) msg('wzTokenMsg', `✓ Bot topildi: @${bot.username || ''}`, 'ok');
+      else if (!form.TELEGRAM_BOT_TOKEN && data.env.TELEGRAM_BOT_TOKEN === 'set') msg('wzTokenMsg', '✓ Bot ulangan', 'ok');
+      if (has('OWNER_ID')) msg('wzIdMsg', '✓ Bot sizni taniydi', 'ok');
+      paintTg();
+      takeToken(false);
     },
   });
 
-  R[S.login] = () => ({
+  R.login = () => ({
     title: 'Hisobga kirish',
-    lead: 'Hisobingiz Telegram orqali ochiladi: parol yo\'q, kalitni qo\'lda kiritmaysiz.',
+    lead: 'Parol yo\'q: botingiz yuborgan bitta tugmani bosasiz. Ism, agentlar nomi va xotira boshqa kompyuterda ham tiklanadi.',
     body: `
-      <div class="wz-guide"><ol>
-        <li>«Telegram orqali kirish» ni bosing. Botingiz sizga bir martalik <b>🔑 Kirish</b> tugmasini yuboradi.</li>
-        <li>Telegramda shu tugmani bosing. Telegram sizni tasdiqlaydi va dastur hisobingizga o'zi kiradi.</li>
-        <li>Avval ro'yxatdan o'tgan bo'lsangiz, ismingiz, agentlaringiz nomlari va agent xotirasi shu kompyuterga qaytadi. Yangi bo'lsangiz, hisob yaratiladi.</li>
-      </ol></div>
       <div class="wz-login" id="wzLoginBox">
         <div class="wz-login-st" id="wzLoginSt">Hali kirilmagan</div>
+        <p>Tugmani bosing, keyin Telegramda botingiz yuborgan <b>🔑 Kirish</b> tugmasini bosing. Dastur hisobingizga o'zi kiradi.</p>
         <div class="wz-row"><button class="cc-btn primary" id="wzLoginBtn" type="button">Telegram orqali kirish</button><button class="cc-btn small ghost" id="wzLoginRefresh" type="button" hidden>Ma'lumotni yangilash</button></div>
         <div class="wz-msg" id="wzLoginMsg"></div>
       </div>
-      <div class="wz-guide">Hisob nima beradi: Telegramdagi <b>Boshqaruv</b> ilovasi (kompyuterda to'liq ekranda, telefonda oddiy ilova), agent xotirasi va sozlamalari boshqa kompyuterda ham tiklanadi. AI kalitlaringiz serverga yuborilmaydi. Bu qadamni o'tkazib yuborsangiz ham dastur ishlaydi.</div>`,
+      <div class="wz-guide">AI kalitlaringiz serverga yuborilmaydi. Bu qadamni o'tkazib yuborsangiz ham dastur ishlaydi.</div>`,
     mount() {
       paintLogin();
       $('#wzLoginBtn').addEventListener('click', startLogin);
@@ -211,77 +245,57 @@
     },
   });
 
-  R[S.ai] = () => ({
+  R.ai = () => ({
     title: 'AI va kalitlar',
     lead: 'Agentlar sizning obunangiz yoki o\'zingiz olgan kalitlar bilan ishlaydi. Bittasi yetarli, ko\'prog\'i zaxira bo\'ladi.',
     body: `
-      <div class="wz-guide"><b>Claude obunangiz bo'lsa</b> (Pro yoki Max): Claude Code eng kuchli variant.
-        <b>Claude'ning tekin tarifida</b> Claude Code ishlamaydi: unda <b>Google Antigravity</b>ni ulang. U Google akkaunt bilan tekin, haftalik limit bilan.
-        Ikkalasi ham bo'lsa, «Avto» rejimda Claude limiti tugaganda ish o'zi Antigravity'ga o'tadi.
-        <b>OpenBot</b>dan foydalansangiz, Claude Code o'rnatish shart emas: vazifalar OpenBot agentingizga (o'zingiz ulagan provayder bilan) boradi.</div>
       <div class="wz-engines">
-        <div class="wz-engine"><h4>Claude Code <span class="wz-pill" id="wzClaudeSt">tekshirilmoqda</span></h4>
-          <p>Claude Pro yoki Max obunasi kerak. O'rnatgandan keyin «Kirish» ni bosing; kirish browser orqali bajariladi, alohida terminal ochilmaydi.</p>
-          <div class="hint" id="wzClaudePath"></div>
-          <div class="btns"><button class="cc-btn small" id="wzClaudeInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzClaudeLogin" type="button">Kirish</button><button class="cc-btn small ghost" id="wzClaudeCheck" type="button">Tekshirish</button></div></div>
-        <div class="wz-engine"><h4>Google Antigravity <span class="wz-pill" id="wzAgySt">tekshirilmoqda</span></h4>
-          <p>Tekin, Google akkaunt bilan. O'rnatgandan keyin «Kirish» ni bosing va brauzerda Google bilan kiring.</p>
-          <div class="hint" id="wzAgyPath"></div>
-          <div class="btns"><button class="cc-btn small" id="wzAgyInst" type="button">O'rnatish</button><button class="cc-btn small" id="wzAgyLogin" type="button">Kirish</button><button class="cc-btn small ghost" id="wzAgyCheck" type="button">Tekshirish</button></div></div>
-        <div class="wz-engine"><h4>OpenBot <span class="wz-pill" id="wzObSt">tekshirilmoqda</span></h4>
-          <p>OpenBot'ni o'rnating, OpenBot hisobingiz bilan kiring va AI provayderni (masalan Claude) ulang. So'ng agent chatining yon panelidagi sozlamalarda: Permissions → «Local scripts» ni yoqing.</p>
-          <div class="hint" id="wzObHint"></div>
-          <div class="btns"><button class="cc-btn small" type="button" data-ext="https://openbot.run">openbot.run</button><button class="cc-btn small ghost" id="wzObCheck" type="button">Tekshirish</button></div></div>
+        <div class="wz-engine"><h4>🚀 Google Antigravity <span class="wz-pill" id="wzAgySt">tekshirilmoqda</span></h4>
+          <p>Google hisobi bilan tekin, haftalik limit bilan.</p>
+          <div class="btns"><button class="cc-btn small" id="wzAgyLogin" type="button">Kirish</button></div></div>
+        <div class="wz-engine"><h4>✴️ Claude Code <span class="wz-pill" id="wzClaudeSt">tekshirilmoqda</span></h4>
+          <p>Eng kuchli variant. Claude Pro yoki Max obunasi kerak.</p>
+          <div class="btns"><button class="cc-btn small" id="wzClaudeLogin" type="button">Kirish</button></div></div>
+        <div class="wz-engine wide"><h4>🧩 OpenBot <span class="wz-pill" id="wzObSt">tekshirilmoqda</span></h4>
+          <p id="wzObHint">OpenBot hisobingizdagi agentlar ham vazifa bajarishi mumkin.</p>
+          <div class="btns"><button class="cc-btn small" type="button" data-ext="https://openbot.run">Saytni ochish</button></div></div>
       </div>
       <div class="wz-engines" id="wzAdditionalEngines" hidden></div>
-      <div class="wz-row"><button class="cc-btn small ghost" id="wzEngRefresh" type="button">Holatni yangilash</button><span class="wz-msg" id="wzEngMsg"></span></div>
-      <div class="wz-field"><label>Qaysi dvigatel ishlasin</label>
+      <div class="wz-row"><button class="cc-btn small" id="wzEngRefresh" type="button">Holatni yangilash</button><span class="wz-msg" id="wzEngMsg"></span></div>
+      <div class="wz-field"><label>Qaysi biri ishlasin</label>
         <div class="cc-seg" role="radiogroup" id="wzEngine">
           <button type="button" role="radio" data-v="auto">Avto (tavsiya)</button>
           <button type="button" role="radio" data-v="claude">Faqat Claude</button>
           <button type="button" role="radio" data-v="openbot">OpenBot</button>
           <button type="button" role="radio" data-v="antigravity">Antigravity</button>
-        </div><span class="hint">Avto: Claude'ga kirilgan bo'lsa Claude, bo'lmasa yoki limit tugasa OpenBot (ulangan bo'lsa), keyin Antigravity.</span></div>
-      <div class="wz-guide"><b>O'z AI kalitlaringiz (ixtiyoriy).</b> Har bir xizmat saytida ro'yxatdan o'tib, kalitni o'zingiz olasiz. «Jamoa» belgili kalitlar bilan agentlar to'liq ishni ham bajaradi (Claude va Antigravity bo'lmasa yoki limiti tugasa), qolganlari tezkor javob va suhbat uchun.
-        <div class="wz-keys" id="wzKeys"></div></div>`,
+        </div><span class="hint">Avto: avval Claude, limiti tugasa OpenBot, keyin Antigravity ishlaydi. Ish to'xtab qolmaydi.</span></div>
+      <details class="wz-more" id="wzKeysBox"><summary>O'z AI kalitlarim <span class="wz-pill" id="wzKeysCount"></span></summary>
+        <p>«Jamoa» belgili kalitlar bilan agentlar to'liq ishni ham bajaradi, qolganlari tezkor javob uchun.</p>
+        <div class="wz-keys" id="wzKeys"></div></details>`,
     mount() {
       seg('wzEngine', 'AI_ENGINE', 'auto');
       for (const b of root.querySelectorAll('#wzEngine button')) b.addEventListener('click', () => paintEngines());
       paintKeys();
-      const run = async (fn, kind, done) => {
-        msg('wzEngMsg', "So'rov bajarilmoqda...", 'wait');
-        try {
-          const r = await fn(kind);
-          if (!r || typeof r !== 'object') throw new Error("Dastur bo'sh javob qaytardi");
-          msg('wzEngMsg', r.ok ? done : `✗ ${r.error || "Noma'lum xato"}`, r.ok ? 'wait' : 'bad');
-        } catch (e) {
-          msg('wzEngMsg', `✗ ${e.message || "So'rov bajarilmadi"}`, 'bad');
-        }
+      const run = async (kind, wait) => {
+        msg('wzEngMsg', 'Boshlanmoqda...', 'wait');
+        const r = await api.engineLogin(kind).catch((e) => ({ ok: false, error: e.message }));
+        msg('wzEngMsg', r && r.ok ? wait : `✗ ${r?.error || "So'rov bajarilmadi"}`, r && r.ok ? 'wait' : 'bad');
       };
-      $('#wzClaudeInst').addEventListener('click', () => run(api.engineInstall, 'claude', "O'rnatish fon rejimida boshlandi. Natija ichidagi terminalda ko'rinadi."));
-      $('#wzAgyInst').addEventListener('click', () => run(api.engineInstall, 'agy', "O'rnatish fon rejimida boshlandi. Natija ichidagi terminalda ko'rinadi."));
-      $('#wzClaudeLogin').addEventListener('click', () => run(api.engineLogin, 'claude', 'Claude kirish browser orqali bajariladi. Kirish tugagach «Holatni yangilash».'));
-      $('#wzAgyLogin').addEventListener('click', () => run(api.engineLogin, 'agy', 'Brauzerda Google bilan kiring. Kirish tugagach «Holatni yangilash».'));
-      $('#wzClaudeCheck').addEventListener('click', refreshEngines);
-      $('#wzAgyCheck').addEventListener('click', refreshEngines);
+      $('#wzClaudeLogin').addEventListener('click', () => run('claude', 'Brauzerda Claude hisobingizni tasdiqlang. Holat o\'zi yangilanadi.'));
+      $('#wzAgyLogin').addEventListener('click', () => run('agy', 'Brauzerda Google hisobingizni tasdiqlang. Holat o\'zi yangilanadi.'));
       $('#wzEngRefresh').addEventListener('click', refreshEngines);
-      $('#wzObCheck').addEventListener('click', refreshEngines);
       paintEngines();
     },
   });
 
-  R[S.voice] = () => ({
-    title: 'Ovoz va tezkor javob',
+  R.voice = () => ({
+    title: 'Ovoz',
     lead: 'Qabulxona agenti ovozli xabarlaringizni tushunadi, oddiy savollarga bir zumda va ovozda javob beradi.',
     body: `
-      <div class="wz-guide"><ol>
-        <li><a data-ext="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a> ni oching, Google bilan kiring va «Create API key» ni bosing. Bu tekin.</li>
-        <li>Kalitni pastga qo'ying va «Tekshirish» ni bosing.</li>
-        <li>Ixtiyoriy: <a data-ext="https://console.groq.com/keys">Groq</a> kaliti javobni yanada tezlashtiradi (ham tekin).</li>
-      </ol>Agent Telegram hisobi va jonli qo'ng'iroq keyin sozlanadi: Sozlamalar → Agent hisobi.</div>
+      <div class="wz-row"><button class="cc-btn primary" type="button" data-ext="https://aistudio.google.com/apikey">Tekin Gemini kalitini olish</button><span class="hint">Google bilan kiring, «Create API key» ni bosing va kalitni shu yerga qo'ying.</span></div>
       <div class="wz-grid">
         <div class="wz-field"><label for="wzGem">Gemini kaliti</label><div class="wz-row"><input class="cc-input mono" id="wzGem" type="password" placeholder="AIza..."><button class="cc-btn small" id="wzGemTest" type="button">Tekshirish</button></div><div class="wz-msg" id="wzGemMsg"></div></div>
-        <div class="wz-field"><label for="wzGroq">Groq kaliti (ixtiyoriy)</label><div class="wz-row"><input class="cc-input mono" id="wzGroq" type="password" placeholder="gsk_..."><button class="cc-btn small" id="wzGroqTest" type="button">Tekshirish</button></div><div class="wz-msg" id="wzGroqMsg"></div></div>
+        <div class="wz-field"><label for="wzGroq">Groq kaliti (tezroq javob, <a class="wz-link" data-ext="https://console.groq.com/keys">tekin olish</a>)</label><div class="wz-row"><input class="cc-input mono" id="wzGroq" type="password" placeholder="gsk_..."><button class="cc-btn small" id="wzGroqTest" type="button">Tekshirish</button></div><div class="wz-msg" id="wzGroqMsg"></div></div>
         <div class="wz-field"><label>Ovoz</label><div class="cc-seg" role="radiogroup" id="wzVoice"><button type="button" role="radio" data-v="uz-UZ-MadinaNeural">Madina (ayol)</button><button type="button" role="radio" data-v="uz-UZ-SardorNeural">Sardor (erkak)</button></div></div>
         <div class="wz-field"><label>Ovozli javob</label><div class="cc-seg" role="radiogroup" id="wzVReply"><button type="button" role="radio" data-v="auto">Ovozga ovoz</button><button type="button" role="radio" data-v="on">Doim</button><button type="button" role="radio" data-v="off">O'chiq</button></div><span class="hint">«Ovozga ovoz»: ovozli xabaringizga ovozda javob beradi.</span></div>
       </div>`,
@@ -292,16 +306,16 @@
     },
   });
 
-  R[S.pc] = () => ({
-    title: 'Kompyuter va xavfsizlik',
+  R.pc = () => ({
+    title: 'Ruxsat va kompyuter',
     lead: 'Agentlar kompyuteringizda qanchalik erkin ishlashini va ishlab chiqaruvchiga nima ko\'rinishini tanlang.',
     body: `
       <div class="wz-field"><label>Ruxsat rejimi</label>
         <div class="cc-seg" role="radiogroup" id="wzMode"><button type="button" role="radio" data-v="xavfsiz">Xavfsiz (tavsiya)</button><button type="button" role="radio" data-v="toliq">To'liq</button><button type="button" role="radio" data-v="doimiy">Doim to'liq</button></div>
-        <span class="hint">Xavfsiz: agentlar faqat loyiha papkasida ishlaydi. To'liq: istalgan buyruq ruxsatsiz bajariladi (Telegramda ⚙️ Sozlamalar → 🔐 Ruxsat rejimi bilan vaqtincha yoqiladi). Doim to'liq: Telegramdan bergan har qanday buyruq darhol bajariladi.</span></div>
-      <label class="wz-switch"><input type="checkbox" id="wzPc"><div><b>Kompyuterni boshqarish</b><span>Agentlar ekranni ko'radi, sichqoncha va klaviaturani ishlatadi: dastur ochadi, tugma bosadi, forma to'ldiradi. To'liq rejimda ishlaydi. Telegramda o'chirish: <code>/kompyuter ochir</code>.</span></div></label>
+        <span class="hint">Xavfsiz: agentlar faqat loyiha papkasida ishlaydi. To'liq: istalgan buyruq so'ramasdan bajariladi, vaqti tugagach xavfsizga qaytadi. Doim to'liq: xuddi shunday, lekin muddatsiz.</span></div>
+      <label class="wz-switch"><input type="checkbox" id="wzPc"><div><b>Kompyuterni boshqarish</b><span>Agentlar ekranni ko'radi, sichqoncha va klaviaturani ishlatadi: dastur ochadi, tugma bosadi, forma to'ldiradi. Faqat to'liq rejimda ishlaydi. Telegramda ⚙️ Sozlamalar bo'limidan o'chiriladi.</span></div></label>
       <div class="wz-field"><label>Qo'shimcha vositalar</label>
-        <span class="hint">Video, rasm, hujjat va dastur yasash uchun agentlarga kerak bo'ladi. Bir marta o'rnatiladi (Windows winget orqali, fon rejimida).</span>
+        <span class="hint">Video, rasm, hujjat va dastur yasash uchun kerak. «Avtomatik sozlash» ularni o'zi o'rnatadi.</span>
         <div class="wz-tools" id="wzTools"></div><div class="wz-msg" id="wzToolsMsg"></div></div>
       <div class="wz-field"><label>Foydalanish statistikasi</label>
         <span class="hint">Ishlab chiqaruvchi (Makhsudov) dastur qanday ishlatilayotganini ko'radi. Xabarlaringiz, fayllar, kalitlar va kontaktlar hech qachon yuborilmaydi.</span>
@@ -325,22 +339,22 @@
     },
   });
 
-  R[S.account] = () => ({
-    title: 'Agent Telegram hisobi',
-    lead: 'Agentning o\'z Telegram akkauntini ulang. QR-kod orqali kirish uchun telefoningizdagi Telegram yetarli.',
+  R.account = () => ({
+    title: 'Agent hisobi',
+    lead: 'Agent shu hisobdan xabar yozadi va qo\'ng\'iroq qiladi. Alohida (ikkinchi) raqam bo\'lgani ma\'qul.',
     body: `
-      <div class="wz-guide"><ol>
-        <li><a data-ext="https://my.telegram.org">my.telegram.org</a> saytidan <b>API ID</b> va <b>API hash</b> oling.</li>
-        <li>Pastdagi maydonlarga kiriting va <b>Hisobni ulash</b> tugmasini bosing. QR-kod brakuzerda ochiladi.</li>
-        <li>Telefoningizdagi Telegram → Sozlamalar → Qurilmalar → <b>Kompyuterni ulash</b> orqali QR-kodni skanerlang.</li>
-      </ol></div>
+      <ol class="wz-flow">
+        <li><span class="no">1</span><div class="c"><b>API ID va API hash oling</b><p>Saytga telefon raqamingiz bilan kiring: <b>API development tools</b> bo'limida ikkala qiymat ko'rinadi.</p>
+          <button class="cc-btn" type="button" data-ext="https://my.telegram.org/apps">Telegram saytini ochish</button></div></li>
+        <li><span class="no">2</span><div class="c"><b>Qiymatlarni qo'yib, «Hisobni ulash» ni bosing</b><p>QR kod ochiladi. Telefonda Telegram → Sozlamalar → Qurilmalar → <b>Qurilmani ulash</b> bilan skanerlang.</p></div></li>
+      </ol>
       <div class="wz-grid">
         <div class="wz-field"><label for="wzTgApiId">Telegram API ID</label><input class="cc-input mono" id="wzTgApiId" inputmode="numeric" maxlength="10" placeholder="12345678"></div>
         <div class="wz-field"><label for="wzTgApiHash">Telegram API hash</label><input class="cc-input mono" id="wzTgApiHash" type="password" autocomplete="off" placeholder="API hash"></div>
       </div>
       <div class="wz-row"><button class="cc-btn primary" id="wzAccountLink" type="button">Hisobni ulash</button><button class="cc-btn" id="wzAccountCheck" type="button">Holatni tekshirish</button></div>
       <div class="wz-msg" id="wzAccountMsg"></div>
-      <div class="wz-guide">API hash va sessiya faqat shu kompyuterda saqlanadi. Bu qadamni keyinroq o'tkazib yuborish mumkin; agent hisobisiz ham bot va AI jamoa ishlaydi.</div>`,
+      <div class="wz-guide">API hash va hisob ma'lumoti faqat shu kompyuterda saqlanadi. Agent hisobisiz ham bot va jamoa ishlaydi.</div>`,
     mount() {
       const id = $('#wzTgApiId');
       const hash = $('#wzTgApiHash');
@@ -353,25 +367,25 @@
         const r = await api.accountStatus().catch((e) => ({ ok: false, error: e.message }));
         if (!r?.ok) return msg('wzAccountMsg', `✗ ${r?.error || 'Holat olinmadi'}`, 'bad');
         const account = r.account && r.account.name ? ` · ${r.account.name}${r.account.username ? ' (@' + r.account.username + ')' : ''}` : '';
-        msg('wzAccountMsg', `${r.hasSession ? '✓ Sessiya bor' : '○ Sessiya yo\'q'} · ${r.sidecar ? 'sidecar onlayn' : 'sidecar offline'}${account}`, r.hasSession && r.sidecar ? 'ok' : 'wait');
+        msg('wzAccountMsg', !r.hasSession ? 'Hisob hali ulanmagan' : r.sidecar ? `✓ Hisob ulangan va ishlayapti${account}` : `Hisob ulangan${account}. Aloqa bir necha soniyada tiklanadi`, r.hasSession && r.sidecar ? 'ok' : 'wait');
       };
       $('#wzAccountLink').addEventListener('click', async () => {
         form.TG_API_ID = id.value.trim(); form.TG_API_HASH = hash.value.trim();
         if (!form.TG_API_ID || !form.TG_API_HASH) return msg('wzAccountMsg', '✗ Avval API ID va hashni kiriting.', 'bad');
-        msg('wzAccountMsg', 'QR ulanishi fon rejimida boshlanmoqda...', 'wait');
+        msg('wzAccountMsg', 'QR kod tayyorlanmoqda...', 'wait');
         const r = await api.accountLink(form.TG_API_ID, form.TG_API_HASH).catch((e) => ({ ok: false, error: e.message }));
         if (!r?.ok) msg('wzAccountMsg', `✗ ${r?.error || 'Ulanish boshlanmadi'}`, 'bad');
-        else msg('wzAccountMsg', 'QR-kod ochildi. Telefoningiz bilan skanerlang; natija ichidagi terminalda ko\'rinadi.', 'wait');
+        else msg('wzAccountMsg', 'QR kod ochildi. Telefoningiz bilan skanerlang, holat shu yerda yangilanadi.', 'wait');
       });
       $('#wzAccountCheck').addEventListener('click', paint);
       paint();
     },
   });
 
-  R[S.done] = () => ({
-    title: 'Tayyor',
-    lead: 'Tekshirib chiqing. Qizil qatorni bosib, o\'sha qadamga qayting.',
-    body: '<ul class="wz-summary" id="wzSummary"></ul><div class="wz-guide">Saqlagach bot ishga tushadi. Telegramda botingizga istalgan vazifani yozing yoki fayl tashlang, masalan: <code>Shu rasmlardan 30 soniyalik video yasa</code>. Chap pastdagi <b>Boshqaruv</b> tugmasi ilovani ochadi. Qisqa qo\'llanma: Sozlamalar → Sozlash qo\'llanmasi.</div><div class="wz-msg" id="wzSaveMsg"></div>',
+  R.done = () => ({
+    title: 'Ishga tushirish',
+    lead: 'Hammasi shu yerda. Istalgan qatorni bosib o\'zgartirsangiz bo\'ladi.',
+    body: '<div class="wz-summary" id="wzSummary"></div><div class="wz-guide">Ishga tushgach botingizga vazifa yozing yoki fayl tashlang. Masalan: «Shu rasmlardan 30 soniyalik video yasa».</div><div class="wz-msg" id="wzSaveMsg"></div>',
     mount() { paintSummary(); },
   });
 
@@ -427,14 +441,13 @@
     const c = g.claude || {}; const a = g.agy || {};
     pill('wzClaudeSt', c.ready, c.installed && !c.ready, c.ready ? 'kirilgan' : c.installed ? 'kirish kerak' : 'o\'rnatilmagan');
     pill('wzAgySt', a.ready, a.installed && !a.ready, a.ready ? 'kirilgan' : a.installed ? 'kirish kerak' : 'o\'rnatilmagan');
-    const pathText = (engine) => engine.path ? `Yo'l: ${engine.path}` : 'Dastur yo\'li topilmadi';
-    const cp = $('#wzClaudePath'); if (cp) cp.textContent = pathText(c);
-    const ap = $('#wzAgyPath'); if (ap) ap.textContent = pathText(a);
     const o = g.openbot || {};
     pill('wzObSt', o.connected, o.installed && !o.connected, o.connected ? 'ulangan' : o.installed ? '«Local scripts» kerak' : 'o\'rnatilmagan');
-    const oh = $('#wzObHint'); if (oh) oh.textContent = o.connected ? 'Agent tanlash va sinov: Sozlamalar → Avtomatika → OpenBot integratsiyasi.' : o.installed ? 'OpenBot o\'rnatilgan. Ilovani oching va agentda «Local scripts» ni yoqing, so\'ng «Tekshirish».' : '';
-    const cl = $('#wzClaudeLogin'); if (cl) cl.textContent = c.installed ? 'Kirish' : "O'rnatish va kirish";
-    const al = $('#wzAgyLogin'); if (al) al.textContent = a.installed ? 'Kirish' : "O'rnatish va kirish";
+    const oh = $('#wzObHint'); if (oh) oh.textContent = o.connected ? 'Ulangan. Agent tanlash va sinov: Sozlamalar → OpenBot.' : o.installed ? 'OpenBot\'ni oching, agent sozlamalarida Permissions → «Local scripts» ni yoqing va holatni yangilang.' : 'OpenBot hisobingizdagi agentlar ham vazifa bajarishi mumkin. Saytdan o\'rnating va hisobingizga kiring.';
+    const kc = $('#wzKeysCount'); if (kc) { kc.textContent = keyCount() ? `${keyCount()} ta ulangan` : 'yo\'q'; kc.className = `wz-pill ${keyCount() ? 'ok' : ''}`; }
+    const label = (e) => (e.ready ? 'Boshqa hisobga kirish' : e.installed ? 'Kirish' : "O'rnatish va kirish");
+    const cl = $('#wzClaudeLogin'); if (cl) { cl.textContent = label(c); cl.classList.toggle('primary', !c.ready); }
+    const al = $('#wzAgyLogin'); if (al) { al.textContent = label(a); al.classList.toggle('primary', !a.ready); }
     const box = $('#wzAdditionalEngines');
     if (box) {
       const list = (g.additional || []).filter((d) => d.installed);
@@ -445,7 +458,7 @@
         const card = el('div', 'wz-engine');
         const head = el('h4', '', d.name);
         head.append(el('span', `wz-pill ${d.ready ? 'ok' : 'warn'}`, d.ready ? 'tayyor' : 'kirish kerak'));
-        card.append(head, el('p', '', `Lokal AI CLI · ${d.path || "yo'l topilmadi"}`));
+        card.append(head, el('p', '', 'Kompyuteringizdagi boshqa AI dasturi.'));
         const btns = el('div', 'btns');
         const b = el('button', 'cc-btn small', selected === d.id ? '✓ Tanlangan' : 'Tanlash');
         b.type = 'button';
@@ -481,7 +494,7 @@
     if (a) {
       st.className = 'wz-login-st ok';
       st.textContent = `✓ Kirilgan: ${[a.firstName, a.lastName].filter(Boolean).join(' ') || 'Telegram hisobi'}${a.username ? ' (@' + a.username + ')' : ''}${a.facts ? `, xotirada ${a.facts} ta yozuv` : ''}`;
-      $('#wzLoginBtn').textContent = 'Qayta kirish';
+      $('#wzLoginBtn').textContent = 'Qayta kirish'; $('#wzLoginBtn').classList.remove('primary');
       $('#wzLoginRefresh').hidden = false;
     } else if (data.cloud && data.cloud.linked) {
       st.className = 'wz-login-st ok'; st.textContent = '✓ Bu kompyuter hisobingizga ulangan';
@@ -506,21 +519,22 @@
   async function startLogin() {
     clearTimeout(pollTimer);
     const btn = $('#wzLoginBtn'); btn.disabled = true;
-    msg('wzLoginMsg', 'Botingiz kirish tugmasini yubormoqda...', 'wait');
+    msg('wzLoginMsg', 'Botingiz tugma yubormoqda...', 'wait');
     const r = await api.cloudLoginStart(form.TELEGRAM_BOT_TOKEN || '', form.OWNER_ID || '').catch((e) => ({ ok: false, error: e.message }));
     btn.disabled = false;
     if (!r.ok) { msg('wzLoginMsg', `✗ ${r.error}`, 'bad'); return; }
-    msg('wzLoginMsg', 'Telegramni oching va botingiz yuborgan «🔑 Kirish» tugmasini bosing. Kutilmoqda (10 daqiqa)...', 'wait');
+    msg('wzLoginMsg', 'Telegramda «🔑 Kirish» tugmasini bosing. Kutilmoqda...', 'wait');
     const until = Date.now() + 10 * 60000;
     const tick = async () => {
-      if (root.hidden || step !== S.login) return; // usta yopilsa yoki qadam almashsa kutish to'xtaydi
+      if (root.hidden) return; // usta yopilsa kutish to'xtaydi
       const p = await api.cloudLoginPoll().catch((e) => ({ ok: false, error: e.message }));
       if (p.ok && p.status === 'ok') {
         applyAccount(p.account, p.isNew);
         data.cloud = { linked: true };
         paintLogin();
-        msg('wzLoginMsg', p.isNew ? '✓ Hisobingiz yaratildi. Keyingi qadamlarda ismingiz va agentlar nomini kiriting: ular hisobingizga saqlanadi.' : '✓ Xush kelibsiz! Ismingiz, agentlar nomlari va xotirangiz tiklandi.', 'ok');
+        msg('wzLoginMsg', p.isNew ? '✓ Hisobingiz yaratildi.' : '✓ Xush kelibsiz! Ismingiz, agentlar nomlari va xotirangiz tiklandi.', 'ok');
         toast(p.isNew ? 'Hisob yaratildi' : 'Hisobingizga kirildi', 'success');
+        paintRail(); paintFoot(); if (step === 'done') paintSummary();
         return;
       }
       if (!p.ok && p.status) { msg('wzLoginMsg', `✗ ${p.error}`, 'bad'); return; }
@@ -575,7 +589,7 @@
       return;
     }
     box.textContent = '';
-    for (const [id, name, why] of [['node', 'Node.js LTS', 'bot va dastur ishlashi'], ['git', 'Git', 'loyihalar va versiyalar'], ['python', 'Python 3.12', 'skriptlar, ma\'lumot, rasm'], ['ffmpeg', 'FFmpeg', 'video va ovoz']]) {
+    for (const [id, name, why] of [['node', 'Node.js', 'sayt va botlar'], ['git', 'Git', 'loyihalar tarixi'], ['python', 'Python', 'ovoz, qo\'ng\'iroq, ekran'], ['ffmpeg', 'FFmpeg', 'video va ovoz']]) {
       const ok = !!(st[id] && st[id].ok);
       const row = el('div', 'wz-tool');
       row.append(el('span', `wz-pill ${ok ? 'ok' : ''}`, ok ? 'bor' : 'yo\'q'), el('b', '', name), el('span', 'hint', why));
@@ -584,7 +598,7 @@
         b.addEventListener('click', async () => {
           const r = await api.toolsInstall(id).catch((e) => ({ ok: false, error: e.message }));
           const ok = !!(r && r.ok);
-          msg('wzToolsMsg', ok ? `${name} fon rejimida o'rnatilmoqda. Natija ichidagi terminalda ko'rinadi.` : `✗ ${r?.error || "So'rov bajarilmadi"}`, ok ? 'wait' : 'bad');
+          msg('wzToolsMsg', ok ? `${name} o'rnatilmoqda. Tugagach shu ro'yxat yangilanadi.` : `✗ ${r?.error || "So'rov bajarilmadi"}`, ok ? 'wait' : 'bad');
         });
         row.append(b);
       }
@@ -592,42 +606,215 @@
     }
   }
 
-  function paintSummary() {
-    const ul = $('#wzSummary');
-    const rows = [
-      [has('TELEGRAM_BOT_TOKEN'), 'Telegram bot tokeni', has('TELEGRAM_BOT_TOKEN') ? 'bor' : 'yo\'q: botsiz dastur ishlamaydi', S.tg, false],
-      [has('OWNER_ID'), 'Telegram ID', form.OWNER_ID || data.env.OWNER_ID || 'yo\'q', S.tg, false],
-      [!!(form.account || (data.cloud && data.cloud.linked)), 'Hisob', form.account ? [form.account.firstName, form.account.lastName].filter(Boolean).join(' ') || 'kirilgan' : (data.cloud && data.cloud.linked) ? 'ulangan' : 'ixtiyoriy: Telegram orqali kiring', S.login, true],
-      [!!(data.agentAccount && data.agentAccount.hasSession), 'Agent Telegram account', data.agentAccount && data.agentAccount.hasSession ? 'ulangan' : 'ixtiyoriy: QR orqali ulash', S.account, true],
-      [true, 'Ism va jamoa', [form.founder_name, form.owner_last_name].filter(Boolean).join(' ') || data.settings.founder_name || 'standart', S.names, false],
-      [engineOk(), 'AI', engineOk() ? `${({ auto: 'avto', claude: 'faqat Claude', antigravity: 'Antigravity', openbot: 'OpenBot agenti' }[form.AI_ENGINE] || (data.engines.additional || []).find((d) => d.id === form.AI_ENGINE)?.name || 'avto')}${keyCount() ? `, ${keyCount()} ta o'z kalitingiz` : ''}` : 'hali ulanmagan: Claude, OpenBot, Antigravity, boshqa AI CLI yoki o\'z kalitingiz', S.ai, false],
-      [has('GEMINI_API_KEY') || has('GROQ_API_KEY'), 'Ovoz va tezkor javob', has('GEMINI_API_KEY') ? 'Gemini kaliti bor' : has('GROQ_API_KEY') ? 'Groq kaliti bor' : 'ixtiyoriy: kalit yo\'q', S.voice, true],
-      [true, 'Kompyuter boshqaruvi', (form.computer_control != null ? form.computer_control : !!(data.settings.automation && data.settings.automation.computer_control)) ? 'yoqiq' : 'o\'chiq', S.pc, false],
-    ];
-    ul.textContent = '';
-    for (const [ok, name, val, goTo, optional] of rows) {
-      const li = el('li');
-      li.append(el('span', `st ${ok ? 'ok' : optional ? 'opt' : 'bad'}`, ok ? '✓' : '!'), el('span', '', name), el('em', '', val));
-      if (!ok) { li.style.cursor = 'pointer'; li.addEventListener('click', () => go(goTo)); }
-      ul.appendChild(li);
+  // ---------- avtomatik sozlash ----------
+  const TOKEN_RE = /^\d{6,12}:[\w-]{30,}$/;
+  const AUTO_ST = { wait: 'Navbatda', run: '', ask: 'Sizni kutyapti', done: 'Tayyor', skip: 'Keyinroq', fail: 'Xato', blocked: 'Kutmoqda' };
+  const autoBusy = () => !!(auto && auto.running);
+  const autoStarted = () => !!(auto && (auto.running || auto.steps.some((x) => x.status !== 'wait')));
+
+  async function loadAuto() {
+    if (!api.autoStatus) return;
+    const r = await api.autoStatus().catch(() => null);
+    if (!r || !Array.isArray(r.steps)) return;
+    auto = r; paintRail();
+    if (step === 'auto' && !root.hidden) paintAuto(false);
+  }
+  function autoRow(s) {
+    const row = el('div', 'wz-check'); row.dataset.id = s.id;
+    const t = el('span', 'mac-tile', s.icon); t.setAttribute('aria-hidden', 'true');
+    const text = el('div', 'tx'); text.append(el('b', '', s.title), el('span', 'dt'));
+    const mark = el('span', 'mk'); mark.setAttribute('aria-hidden', 'true');
+    const retry = el('button', 'cc-btn small', 'Qayta urinish'); retry.type = 'button'; retry.hidden = true;
+    retry.addEventListener('click', async () => {
+      const r = await api.autoRetry(s.id).catch((e) => ({ ok: false, error: e.message }));
+      if (!r || !r.ok) toast(r?.error || 'Boshlanmadi', 'error');
+    });
+    row.append(t, text, retry, mark);
+    return row;
+  }
+  /** Ro'yxat bir marta quriladi, keyin faqat o'zgargan qatorlar yangilanadi (har xabarda qayta chizilmaydi). */
+  function paintAuto(rebuild) {
+    const box = $('#wzChecks'); if (!box) return;
+    const steps = auto ? auto.steps : [];
+    const ids = steps.map((s) => s.id).join();
+    if (rebuild || box.dataset.ids !== ids) { box.textContent = ''; box.dataset.ids = ids; for (const s of steps) box.appendChild(autoRow(s)); }
+    const busy = autoBusy(); const started = autoStarted();
+    for (const s of steps) {
+      const row = box.querySelector(`[data-id="${s.id}"]`); if (!row) continue;
+      const text = s.status === 'wait' && !busy ? s.about : s.status === 'ask' ? AUTO_ST.ask : (s.detail || AUTO_ST[s.status] || s.about);
+      if (row.dataset.st !== s.status) { row.dataset.st = s.status; row.querySelector('button').hidden = !['fail', 'skip'].includes(s.status); }
+      const dt = row.querySelector('.dt'); if (dt.textContent !== text) { dt.textContent = text; dt.title = text; }
     }
+    const need = steps.filter((s) => s.status === 'fail');
+    $('#wzOptClaude').hidden = busy;
+    const ask = busy ? auto.ask : null;
+    $('#wzAsk').hidden = !ask;
+    if (ask) { $('#wzAskTitle').textContent = ask.title; $('#wzAskText').textContent = ask.detail; }
+    const now = steps.find((s) => s.status === 'run') || ask;
+    $('#wzProgText').textContent = busy ? (now ? now.title : 'Boshlanmoqda')
+      : !started ? (steps.length ? `${steps.length} ta narsa tekshiriladi` : 'Tayyorlanmoqda') : need.length ? `${need.length} ta narsa tayyor emas` : 'Hammasi tayyor';
+    $('#wzProgNum').textContent = started ? `${auto.finished} / ${auto.total}` : '';
+    const pct = started ? auto.percent : 0;
+    $('#wzBar').style.transform = `scaleX(${pct / 100})`;
+    $('#wzBarBox').setAttribute('aria-valuenow', String(pct));
+    $('#wzAuto').dataset.st = busy ? 'run' : !started ? 'idle' : need.length ? 'fail' : 'ok';
+    paintFoot();
+  }
+  async function startAuto() {
+    const r = await api.autoStart({ claude: !!form.hasClaude }).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) toast(r?.error || 'Boshlanmadi', 'error');
+  }
+  function onAuto(snap) {
+    if (!snap || !Array.isArray(snap.steps)) return;
+    const was = autoBusy(); auto = snap;
+    if (was && !snap.running) {
+      const bad = snap.steps.filter((s) => s.status === 'fail').length;
+      if (step !== 'auto' || !root || root.hidden) toast(bad ? `Avtomatik sozlash tugadi: ${bad} ta narsa tayyor emas` : 'Avtomatik sozlash tugadi', bad ? 'warn' : 'success');
+      if (root && !root.hidden) refreshEngines().then(() => { paintRail(); if (step === 'done') paintSummary(); }).catch(() => {});
+    }
+    if (!root || root.hidden) return;
+    if (step === 'auto') paintAuto(false);
+    if (step === 'done') paintSummary();
+    paintRail();
   }
 
-  function go(i) {
-    if (i < 0 || i >= STEPS.length) return;
-    step = i;
-    const r = R[i]();
+  // ---------- Telegram bot ----------
+  let bot = null; // {username, first_name}: tekshirilgan bot
+  let detecting = false;
+  function paintTg() {
+    if (step !== 'tg') return;
+    const okTok = !!bot || (!form.TELEGRAM_BOT_TOKEN && data.env.TELEGRAM_BOT_TOKEN === 'set');
+    const okId = has('OWNER_ID');
+    const st = (id, ok, active) => { const li = $(`#${id}`); if (li) li.dataset.st = ok ? 'ok' : active ? 'now' : ''; };
+    st('wzF1', okTok, !okTok); st('wzF2', okTok, !okTok); st('wzF3', okId, okTok && !okId);
+    $('#wzFather').classList.toggle('primary', !okTok);
+    const d = $('#wzDetect'); d.disabled = !okTok || detecting; d.classList.toggle('primary', okTok && !okId);
+    d.textContent = okId ? 'Qayta aniqlash' : 'Botni ochish';
+    paintRail(); paintFoot();
+  }
+  async function checkToken() {
+    const token = form.TELEGRAM_BOT_TOKEN; if (!token) return;
+    msg('wzTokenMsg', 'Tekshirilmoqda...', 'wait');
+    const r = await api.testKey('telegram', token).catch((e) => ({ ok: false, error: e.message }));
+    if (token !== form.TELEGRAM_BOT_TOKEN) return; // tekshiruv paytida token almashgan
+    bot = r.ok ? (r.data || {}) : null;
+    msg('wzTokenMsg', r.ok ? `✓ Bot topildi: @${bot.username || ''}` : `✗ ${/unauthorized|not found/i.test(r.error || '') ? 'Token noto\'g\'ri. BotFather\'dan qayta nusxalang.' : r.error}`, r.ok ? 'ok' : 'bad');
+    paintTg();
+  }
+  /** Nusxalangan token o'zi qo'yiladi: main faqat bot tokeni ko'rinishidagi matnni beradi. */
+  async function takeToken(byHand) {
+    if (step !== 'tg' || !root || root.hidden || !api.clipToken) return;
+    if (!byHand && (bot || data.env.TELEGRAM_BOT_TOKEN === 'set')) return;
+    const r = await api.clipToken().catch(() => null);
+    if (step !== 'tg') return;
+    if (!r || !r.ok || !r.token) { if (byHand) msg('wzTokenMsg', 'Nusxalangan token topilmadi. BotFather\'dagi kodni nusxalang.', 'bad'); return; }
+    if (r.token === form.TELEGRAM_BOT_TOKEN && !byHand) return;
+    form.TELEGRAM_BOT_TOKEN = r.token; $('#wzToken').value = r.token;
+    checkToken();
+  }
+  async function detect() {
+    if (detecting) return;
+    detecting = true; paintTg();
+    msg('wzIdMsg', 'Kutilmoqda: Telegramda «Start» tugmasini bosing', 'wait');
+    const wait = api.detectOwner(form.TELEGRAM_BOT_TOKEN || '').catch((e) => ({ ok: false, error: e.message }));
+    if (bot && bot.username) api.openExternal(`https://t.me/${bot.username}?start=ulash`);
+    const r = await wait;
+    detecting = false;
+    if (r.ok) {
+      form.OWNER_ID = r.id;
+      if (!form.founder_name && r.name) form.founder_name = r.name.split(' ')[0];
+      const i = $('#wzOwnerId'); if (i) i.value = r.id;
+      msg('wzIdMsg', `✓ Bot sizni tanidi${r.name ? `: ${r.name}` : ''}`, 'ok');
+    } else msg('wzIdMsg', `✗ ${r.error}`, 'bad');
+    paintTg();
+  }
+
+  // ---------- yakun va navigatsiya ----------
+  const linked = () => !!(form.account || (data.cloud && data.cloud.linked));
+  const canRun = () => has('TELEGRAM_BOT_TOKEN') && has('OWNER_ID');
+  const engineName = () => { const id = form.AI_ENGINE || data.env.AI_ENGINE || 'auto'; return { auto: 'Avto', claude: 'Claude', antigravity: 'Antigravity', openbot: 'OpenBot' }[id] || (data.engines.additional || []).find((d) => d.id === id)?.name || 'Avto'; };
+  /** Har sahifaning holati: [belgi, qisqa matn]. Chap menyu va yakun ro'yxati shu bitta joydan oladi. */
+  function pageState(id) {
+    const v = data.settings || {}; const a = v.automation || {};
+    const pc = form.computer_control != null ? form.computer_control : !!a.computer_control;
+    const full = form.DEFAULT_MODE || (a.permanent_full ? 'doimiy' : data.env.DEFAULT_MODE) || 'xavfsiz';
+    const bad = auto ? auto.steps.filter((s) => s.status === 'fail').length : 0;
+    switch (id) {
+      case 'auto': return autoBusy() ? ['run', `${auto.percent}%`] : autoStarted() ? (bad ? ['warn', `${bad} ta narsa tayyor emas`] : ['ok', 'Hammasi tayyor']) : engineOk() ? ['ok', 'AI ulangan'] : ['need', 'Hali bajarilmagan'];
+      case 'tg': return canRun() ? ['ok', bot && bot.username ? `@${bot.username}` : 'Ulangan'] : ['need', has('TELEGRAM_BOT_TOKEN') ? 'Botda «Start» bosilmagan' : 'Bot ochilmagan'];
+      case 'login': return linked() ? ['ok', form.account ? [form.account.firstName, form.account.lastName].filter(Boolean).join(' ') || 'Kirilgan' : (data.cloud && data.cloud.firstName) || 'Kirilgan'] : ['', 'Kirilmagan'];
+      case 'names': return ['', [form.founder_name || v.founder_name || data.env.OWNER_NAME, form.owner_last_name || v.owner_last_name].filter(Boolean).join(' ') || 'Standart'];
+      case 'agents': { const n = Object.values(form.agents || {}).filter((x) => String(x).trim()).length; return ['', n ? `${n} ta agentga nom berilgan` : '7 ta agent']; }
+      case 'ai': return engineOk() ? ['ok', `${engineName()}${keyCount() ? `, ${keyCount()} ta kalit` : ''}`] : ['need', 'Ulanmagan'];
+      case 'voice': return has('GEMINI_API_KEY') || has('GROQ_API_KEY') ? ['ok', 'Kalit bor'] : ['', 'Kalit yo\'q'];
+      case 'pc': return ['', `${{ xavfsiz: 'Xavfsiz', toliq: 'To\'liq', doimiy: 'Doim to\'liq' }[full] || 'Xavfsiz'}${pc ? ', ekran boshqaruvi yoqiq' : ''}`];
+      case 'account': return data.agentAccount && data.agentAccount.hasSession ? ['ok', 'Ulangan'] : ['', 'Ulanmagan'];
+      default: return ['', ''];
+    }
+  }
+  function paintRail() {
+    if (!root) return;
+    for (const b of root.querySelectorAll('.wz-step')) {
+      const id = b.dataset.page; const [st, text] = pageState(id);
+      b.classList.toggle('active', id === step); b.dataset.st = st === 'need' ? '' : st;
+      if (id === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+      b.querySelector('.mk').textContent = st === 'ok' ? '✓' : st === 'run' ? text : st === 'warn' ? '!' : '';
+    }
+  }
+  function paintSummary() {
+    const box = $('#wzSummary'); if (!box) return;
+    box.textContent = '';
+    for (const [id, name, icon, tint] of PAGES) {
+      if (id === 'done') continue;
+      const [st, text] = pageState(id);
+      const b = el('button', 'wz-sum'); b.type = 'button'; b.dataset.st = st;
+      const t = el('span', 'mac-tile', icon); t.style.setProperty('--tile', tint); t.setAttribute('aria-hidden', 'true');
+      b.append(t, el('b', '', name), el('span', 'vl', text), el('span', 'go', '›'));
+      b.addEventListener('click', () => go(id));
+      box.appendChild(b);
+    }
+    paintFoot();
+  }
+  function paintFoot() {
+    if (!root) return;
+    const i = MAIN.indexOf(step); const nx = $('#wzNext'); const bk = $('#wzBack');
+    let label = 'Keyingi'; let primary = true; let note = '';
+    bk.hidden = false; bk.textContent = i < 0 ? 'Yakunga qaytish' : 'Orqaga';
+    nx.hidden = i < 0;
+    if (step === 'auto') {
+      const busy = autoBusy();
+      if (!autoStarted()) label = canRun() ? 'Hammasini tekshirish' : 'Hammasini sozlash';
+      bk.hidden = !autoStarted(); bk.textContent = busy ? 'To\'xtatish' : 'Qayta tekshirish';
+      if (busy) note = 'Keyingi qadamga o\'tsangiz ham davom etadi';
+    } else if (step === 'tg') { primary = canRun(); if (!primary) note = 'Keyinroq ham ulasa bo\'ladi'; }
+    else if (step === 'login') { primary = linked(); if (!primary) label = 'O\'tkazib yuborish'; }
+    else if (step === 'done') { label = 'Saqlash va ishga tushirish'; if (!canRun()) note = 'Telegram bot hali ulanmagan'; }
+    nx.textContent = label; nx.classList.toggle('primary', primary); $('#wzFootNote').textContent = note;
+  }
+  function next() {
+    if (step === 'auto' && !autoStarted()) { startAuto(); return; }
+    if (step === 'done') { save(); return; }
+    const i = MAIN.indexOf(step); if (i >= 0) go(MAIN[i + 1]);
+  }
+  function back() {
+    if (step === 'auto') { if (autoBusy()) api.autoStop(); else startAuto(); return; }
+    const i = MAIN.indexOf(step); go(i > 0 ? MAIN[i - 1] : 'done');
+  }
+
+  function go(id) {
+    const page = pageOf(id); if (!page) return;
+    step = id;
+    const r = R[id]();
     $('#wzTitle').textContent = r.title;
     $('#wzLead').textContent = r.lead;
-    $('#wzBody').innerHTML = r.body;
+    const tile = $('#wzTile'); tile.textContent = page[2]; tile.style.setProperty('--tile', page[3]);
+    const body = $('#wzBody');
+    body.innerHTML = r.body; body.dataset.page = id;
     if (r.mount) r.mount();
-    root.querySelectorAll('#wzSteps li').forEach((li, k) => { li.classList.toggle('active', k === i); li.classList.toggle('done', k < i); });
-    $('#wzBack').disabled = i === 0;
-    $('#wzNext').textContent = i === 0 ? 'Boshlash' : i === STEPS.length - 1 ? 'Saqlash va ishga tushirish' : 'Keyingi';
-    $('#wzFootNote').textContent = `${i + 1} / ${STEPS.length}`;
-    $('#wzBody').scrollTop = 0;
-    const first = $('#wzBody').querySelector('input:not([type=checkbox]):not([type=radio])');
-    if (first && i > 0) first.focus({ preventScroll: true });
+    paintRail(); paintFoot();
+    body.scrollTop = 0;
+    if (MAIN.includes(id)) $('#wzNext').focus({ preventScroll: true });
+    else body.querySelector('input:not([type=checkbox]):not([type=radio])')?.focus({ preventScroll: true });
   }
 
   async function save() {
@@ -667,7 +854,7 @@
     setTimeout(close, 1400);
   }
 
-  async function open(at = 0) {
+  async function open(at = 'auto') {
     if (!root) build();
     const r = await api.setupRead().catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) {
@@ -679,32 +866,38 @@
     }
     data = r;
     for (const k of Object.keys(form)) delete form[k];
+    bot = null;
     clearTimeout(pollTimer);
     root.hidden = false;
     brand();
-    go(at);
+    go(pageOf(at) ? at : LEGACY[at] || 'auto');
+    if (step !== 'auto') loadAuto();
   }
   function close() { if (root) root.hidden = true; clearTimeout(pollTimer); }
 
   if (api.onSetupOperation) {
     api.onSetupOperation((operation) => {
       if (!operation || !['done', 'failed'].includes(operation.status)) return;
+      if (autoBusy() && /^(auto|login):/.test(operation.id || '')) return; // avtomatik sozlash o'zi ko'rsatadi
       const ok = operation.status === 'done';
       toast(ok ? `✓ ${operation.label} tugadi` : `✗ ${operation.label}: ${operation.error || "Noma'lum xato"}`, ok ? 'success' : 'error');
       if (!root || root.hidden) return;
-      if (step === S.ai) refreshEngines().catch((e) => msg('wzEngMsg', `✗ ${e.message}`, 'bad'));
-      if (step === S.pc) paintTools().catch((e) => msg('wzToolsMsg', `✗ ${e.message}`, 'bad'));
-      if (step === S.account) go(step);
+      if (step === 'ai') refreshEngines().catch((e) => msg('wzEngMsg', `✗ ${e.message}`, 'bad'));
+      if (step === 'pc') paintTools().catch((e) => msg('wzToolsMsg', `✗ ${e.message}`, 'bad'));
+      if (step === 'account') go(step);
     });
   }
 
+  if (api.onAutopilot) api.onAutopilot(onAuto);
+  window.addEventListener('focus', () => takeToken(false)); // BotFather'dan qaytilganda token o'zi qo'yiladi
+
   window.openSetupWizard = open;
-  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-wizard]')) { e.preventDefault(); open(0); } });
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-wizard]')) { e.preventDefault(); open(e.target.closest('[data-open-wizard]').dataset.openWizard || 'auto'); } });
   // birinchi ishga tushirish: bot tokeni yoki Telegram ID yo'q bo'lsa o'zi ochiladi
   window.addEventListener('load', () => {
     api.setupStatus().then((s) => {
       if (s?.error) toast(`Sozlama holati olinmadi: ${s.error}`, 'error');
-      else if (s && s.needed) open(0);
+      else if (s && s.needed) open('auto');
     }).catch((e) => toast(`Sozlama holati olinmadi: ${e.message}`, 'error'));
   });
 })();

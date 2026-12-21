@@ -23,15 +23,19 @@ const ALLOWED_ROUTES = {
     /^\/api\/activity(\?n=\d{1,3})?$/,
     /^\/api\/logs(\?n=\d{1,3})?$/,
     /^\/api\/openbot$/,  // OpenBot holati (token qaytarilmaydi)
+    /^\/api\/brain(\?scan=1)?$/, // ikkinchi miya: holat va topilgan manbalar
+    /^\/api\/upgrade-studio(\?deep=1)?$/, // faqat owner gate orqali whitelisted Studio DTO
   ],
   POST: [
     /^\/api\/settings$/, // jamoa, avtomatlashtirish (doimiy bypass, avto-yuborish), yo'nalish
     /^\/api\/mode$/,     // vaqtinchalik to'liq / xavfsiz rejim
     /^\/api\/engine$/,   // AI dvigateli
     /^\/api\/openbot$/,  // OpenBot agentini tanlash / ulanish sinovi
+    /^\/api\/brain$/,    // ikkinchi miya: import, xulosa, qidiruv, xotira yozuvlari
     /^\/api\/account$/,  // agent hisobini o'qish: tekshir / suhbatlar / o'qi (yubormaydi)
     /^\/api\/live$/,     // desktop Live amallari: bot source=desktop + confirm=true check qiladi
     /^\/api\/chat-message$/,
+    /^\/api\/job-result$/, // tugagan ishning javobi va fayllari
     /^\/api\/task$/,
     /^\/api\/cancel$/,
     /^\/api\/new-session$/,
@@ -44,6 +48,10 @@ const ALLOWED_ROUTES = {
     /^\/api\/reception-chat$/,
     /^\/api\/gemini-ask$/,
     /^\/api\/boss-action$/,
+    /^\/api\/upgrade-studio\/owner$/,
+    /^\/api\/upgrade-studio\/chat$/,
+    /^\/api\/upgrade-studio\/run$/,
+    /^\/api\/upgrade-studio\/reset$/,
   ],
 };
 

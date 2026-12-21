@@ -929,18 +929,22 @@ ipcMain.handle('panel:api', async (event, req = {}) => {
   });
 });
 
-ipcMain.handle('shell:openPath', async (_, targetPath) => {
+// Ishga tushadigan fayllar bosilganda bajarilmaydi, faqat papkada ko'rsatiladi (agent yaratgan skript tasodifan ishlab ketmasin)
+const RUNNABLE_RE = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|hta|lnk|reg|jar|py|pyw|cpl|url|appref-ms)$/i;
+ipcMain.handle('shell:openPath', async (event, targetPath) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const dirs = getRuntimeDirs();
-    let full = targetPath;
+    let full = String(targetPath || '');
     if (!path.isAbsolute(full)) {
       full = path.resolve(dirs.projectsDir, '..', targetPath);
     }
     if (!fs.existsSync(full)) {
       return { ok: false, error: 'Papka yoki fayl topilmadi' };
     }
-    await shell.openPath(full);
-    return { ok: true };
+    if (RUNNABLE_RE.test(full) && fs.statSync(full).isFile()) { shell.showItemInFolder(full); return { ok: true, folder: true }; }
+    const problem = await shell.openPath(full); // bo'sh matn = ochildi
+    return problem ? { ok: false, error: problem } : { ok: true };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -983,11 +987,58 @@ ipcMain.handle('dialog:chooseFolder', async (_, title) => {
 ipcMain.handle('dialog:chooseFile', async (_, opts = {}) => {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: opts.title || 'Faylni tanlang',
-    properties: ['openFile'],
+    properties: opts.multi ? ['openFile', 'multiSelections'] : ['openFile'],
     filters: opts.filters || []
   });
   if (res.canceled || !res.filePaths.length) return null;
-  return res.filePaths[0];
+  return opts.multi ? res.filePaths : res.filePaths[0];
+});
+// Buferdan qo'yilgan skrinshotning yo'li bo'lmaydi: vaqtinchalik papkaga yozilib, oddiy fayl kabi biriktiriladi
+ipcMain.handle('chat:pasteImage', (event, dataUrl) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const m = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m || m[2].length > 28 * 1024 * 1024) return { ok: false, error: 'Rasm o\'qilmadi yoki juda katta' };
+  try {
+    const dir = path.join(app.getPath('temp'), 'makhsudov-chat'); fs.mkdirSync(dir, { recursive: true });
+    for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (/^rasm-\d+\./.test(f) && Date.now() - fs.statSync(p).mtimeMs > 86400000) fs.unlinkSync(p); }
+    const file = path.join(dir, `rasm-${Date.now()}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`); fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+    return { ok: true, path: file };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// 🧠 Obsidian vaulti: topish, yaratish, ulash, ochish (vault.js)
+const vaultLib = require('./vault');
+ipcMain.handle('vault:find', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    return { ok: true, vaults: vaultLib.findVaults({ appData: app.getPath('appData'), home: os.homedir(), documents: app.getPath('documents'), desktop: app.getPath('desktop'), downloads: app.getPath('downloads'), configured: readEnvVars().OBSIDIAN_VAULT || '' }) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('vault:create', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, path: vaultLib.createVault(app.getPath('documents')) }; } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('vault:use', async (event, folder) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const dir = String(folder || '');
+  try { if (!path.isAbsolute(dir) || !fs.statSync(dir).isDirectory()) throw new Error(); } catch { return { ok: false, error: 'Papka topilmadi' }; }
+  const saved = writeEnvUpdates({ OBSIDIAN_VAULT: dir });
+  if (!saved.ok) return saved;
+  restartBot().catch((e) => appendLog('error', `Qayta yoqish xatosi: ${e.message}`));
+  return { ok: true };
+});
+ipcMain.handle('vault:open', async (event, rel) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const vault = readEnvVars().OBSIDIAN_VAULT;
+  if (!vault) return { ok: false, error: 'Obsidian papkasi ulanmagan' };
+  const uri = vaultLib.openUri(vault, String(rel || ''));
+  if (!uri) return { ok: false, error: 'Yo\'l vaultdan tashqarida' };
+  try {
+    if (vaultLib.isVault(vault) && app.getApplicationNameForProtocol('obsidian://')) { await shell.openExternal(uri); return { ok: true }; }
+    const full = path.join(vault, String(rel || '')); // Obsidian o'rnatilmagan: papkaning o'zini ko'rsatamiz
+    if (fs.existsSync(full)) shell.showItemInFolder(full); else await shell.openPath(vault);
+    return { ok: true, folder: true };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('ghost:read', (event) => {
@@ -1840,14 +1891,7 @@ async function installEngine(kind, { thenLogin = false } = {}) {
   if (process.platform !== 'win32') return { ok: false, error: 'Faqat Windows uchun. Boshqa tizimda: docs/ORNATISH.md' };
   if (!['claude', 'agy'].includes(kind)) return { ok: false, error: 'Noma\'lum dastur' };
   const name = kind === 'claude' ? 'Claude Code' : 'Google Antigravity CLI';
-  let installDir = '';
-  try {
-    const pick = await dialog.showOpenDialog(mainWindow, {
-      title: `${name} ni qayerga o'rnatish?`, properties: ['openDirectory', 'createDirectory'],
-    });
-    if (pick.canceled || !pick.filePaths.length) return { ok: false, error: "O'rnatish papkasi tanlanmadi. O'rnatish bekor qilindi." };
-    installDir = pick.filePaths[0];
-  } catch (e) { return { ok: false, error: e.message }; }
+  // Rasmiy o'rnatuvchi o'z standart papkasini tanlaydi: foydalanuvchidan hech narsa so'ralmaydi.
   const afterInstall = async (status) => {
     if (status !== 'done') return;
     const A = botLib('antigravity.js');
@@ -1856,12 +1900,7 @@ async function installEngine(kind, { thenLogin = false } = {}) {
     // winget/native installer process tugagach fayl va PATH bir oz kechikishi mumkin.
     for (let attempt = 0; attempt < 20 && !bin; attempt++) {
       if (attempt) await waitFor(500);
-      const exe = kind === 'claude' ? 'claude.exe' : 'agy.exe';
-      const selected = [path.join(installDir, exe), path.join(installDir, 'bin', exe)]
-        .find((candidate) => fs.existsSync(candidate) && !A.isPythonShim(candidate));
-      bin = selected || (kind === 'claude'
-        ? A.findClaude(vars)
-        : A.findAgyBin({ AGY_BIN: '', AGY_DIR: installDir || vars.AGY_DIR || '' }) || engineBin(kind, vars));
+      bin = kind === 'claude' ? A.findClaude(vars) : A.findAgyBin({ AGY_BIN: '', AGY_DIR: vars.AGY_DIR || '' }) || engineBin(kind, vars);
     }
     const updates = {};
     if (bin) {
@@ -1886,14 +1925,13 @@ async function installEngine(kind, { thenLogin = false } = {}) {
     if (!winget) return { ok: false, error: "WinGet topilmadi. Windows Update orqali WinGet'ni yangilang." };
     return runSetupProcess({
       id: 'install:claude', label: `${name} o'rnatish`, command: winget,
-      args: setupTools.wingetInstallArgs('Anthropic.ClaudeCode', { location: installDir }),
+      args: setupTools.wingetInstallArgs('Anthropic.ClaudeCode'),
       onDone: afterInstall,
     });
   }
-  // Antigravity rasmiy skripti --dir argumentini qo'llab-quvvatlaydi.
   const scriptPath = path.join(app.getPath('temp'), `makhsudov-agy-${process.pid}-${Date.now()}.ps1`);
   const quote = (v) => String(v).replace(/'/g, "''");
-  const script = `$ErrorActionPreference = 'Stop'; $code = 1; try { Invoke-WebRequest -Uri 'https://antigravity.google/cli/install.ps1' -OutFile '${quote(scriptPath)}'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '${quote(scriptPath)}' --dir '${quote(installDir)}' --skip-path --skip-aliases; if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE } } catch { [Console]::Error.WriteLine($_.Exception.Message) } finally { Remove-Item -LiteralPath '${quote(scriptPath)}' -Force -ErrorAction SilentlyContinue }; exit $code`;
+  const script = `$ErrorActionPreference = 'Stop'; $code = 1; try { Invoke-WebRequest -Uri 'https://antigravity.google/cli/install.ps1' -OutFile '${quote(scriptPath)}'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '${quote(scriptPath)}' --skip-path --skip-aliases; if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE } } catch { [Console]::Error.WriteLine($_.Exception.Message) } finally { Remove-Item -LiteralPath '${quote(scriptPath)}' -Force -ErrorAction SilentlyContinue }; exit $code`;
   return runSetupProcess({
     id: 'install:agy', label: `${name} o'rnatish`, command: 'powershell.exe',
     args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script],
@@ -1914,6 +1952,50 @@ ipcMain.handle('engine:login', async (event, kind) => {
     if (engineBin(kind)) return startEngineLogin(kind);
     return await installEngine(kind, { thenLogin: true });
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// ============ Avtomatik sozlash: hamma narsani navbat bilan o'zi tekshiradi, o'rnatadi va ulaydi ============
+let autopilot = null; let autoDeps = null;
+const autoNotes = {}; // {env, python}: bot qayta yoqilishi kerakmi
+function killSetupProcess(id) { const p = setupProcesses.get(id); if (p) treeKill(p.child); }
+function getAutopilot() {
+  if (autopilot) return autopilot;
+  const { createAutopilot, createSteps } = require('./setup-autopilot');
+  autoDeps = require('./setup-deps').createDeps({
+    run: runSetupProcess, kill: killSetupProcess, readEnv: readEnvVars, saveEnv: writeEnvUpdates, botLib, setupTools, vaultLib,
+    dataDir: getRuntimeDirs().dataDir, botDir: BOT_DIR, notes: autoNotes,
+    mcpEntry: app.isPackaged ? { command: process.execPath, args: ['--mcp-server'] } : { command: 'node', args: [path.join(BOT_DIR, 'mcp', 'server.js')] },
+    folders: { appData: app.getPath('appData'), documents: app.getPath('documents'), desktop: app.getPath('desktop'), downloads: app.getPath('downloads') },
+    hasObsidian: () => { try { return !!app.getApplicationNameForProtocol('obsidian://'); } catch { return false; } },
+    openExternal: (url) => shell.openExternal(url),
+  });
+  autopilot = createAutopilot({
+    steps: createSteps(autoDeps),
+    emit: (snap) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('setup:autopilot', snap); },
+    onFinish: async () => {
+      const v = readEnvVars();
+      if (!v.AI_ENGINE) { writeEnvUpdates({ AI_ENGINE: 'auto' }); autoNotes.env = true; }
+      const changed = autoNotes.env || autoNotes.python;
+      autoNotes.env = false; autoNotes.python = false;
+      if (changed && v.TELEGRAM_BOT_TOKEN && v.OWNER_ID) await restartBot();
+    },
+  });
+  return autopilot;
+}
+const autoIpc = (name, fn) => ipcMain.handle(name, async (event, arg) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return await fn(arg); } catch (e) { return { ok: false, error: e.message }; }
+});
+autoIpc('setup:auto:status', () => ({ ok: true, ...getAutopilot().snapshot() }));
+autoIpc('setup:auto:start', (o = {}) => getAutopilot().start({ claude: !!(o && o.claude), obsidian: !o || o.obsidian !== false }));
+autoIpc('setup:auto:retry', (id) => getAutopilot().retry(String(id || '')));
+autoIpc('setup:auto:skip', (id) => getAutopilot().skip(String(id || '')));
+autoIpc('setup:auto:stop', () => getAutopilot().stop());
+autoIpc('setup:auto:reopen', () => { getAutopilot(); return autoDeps.reopen(); });
+/** Buferdan faqat bot tokeni ko'rinishidagi matn olinadi: boshqa nusxalangan narsa rendererga umuman berilmaydi. */
+autoIpc('setup:clipToken', () => {
+  const m = String(require('electron').clipboard.readText() || '').slice(0, 5000).match(/(?:^|[^\w-])(\d{8,12}:[A-Za-z0-9_-]{35})(?![\w-])/);
+  return { ok: !!m, token: m ? m[1] : '' };
 });
 
 /** Agentlarga kerak vositalar: bor-yo'qligi va Winget bilan fon rejimida o'rnatish. */

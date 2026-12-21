@@ -2,6 +2,7 @@
 /** Telegramdagi bitta "holat xabari": editMessageText bilan yangilanadi (>= STATUS_EDIT_MS), spam yo'q. */
 const { AGENTS } = require('./agents');
 const { maskSecrets } = require('./security');
+const { STYLE_INFO } = require('./workflow');
 
 const fmtClock = (ms) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -17,6 +18,14 @@ function stepLine(s, now) {
   return `${a?.icon || '🤖'} ${a?.name || s.agent} — ${what} ${mark} ${secs} s`;
 }
 
+const SIZE_TEXT = { kichik: 'Kichik ish: boshqaruvchi o\'zi bajaradi', orta: 'O\'rta ish: dasturchi va sinovchi', katta: 'Katta ish: to\'liq jamoa', hisob: 'Agent hisobi amali' };
+/** Tanlangan ish yo'li: egasi nega shuncha agent ishlayotganini ko'rib turadi. */
+function planLine(p) {
+  const st = STYLE_INFO[p.style] || STYLE_INFO.auto;
+  return `${st.icon} ${SIZE_TEXT[p.size] || p.size} (${st.name.toLowerCase()})`;
+}
+const fmtTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} mln` : n >= 1000 ? `${Math.round(n / 1000)} ming` : String(n));
+
 /** Ishlayotgan yoki navbatdagi ish uchun matn. */
 function renderRunning(job, now = Date.now(), position = 0) {
   const mgr = AGENTS.kibriddin?.name || 'Sardor';
@@ -25,6 +34,7 @@ function renderRunning(job, now = Date.now(), position = 0) {
   }
   const running = job.steps.some((s) => !s.endedAt);
   const lines = [
+    ...(job.plan ? [planLine(job.plan)] : []),
     running ? `👔 ${mgr} — ishni boshqarmoqda` : (job.steps.length ? `👔 ${mgr} — natijani tekshirmoqda` : `🧠 ${mgr} — rejalashtirmoqda`),
     ...job.steps.slice(-12).map((s) => stepLine(s, now)),
     '',
@@ -44,6 +54,7 @@ function renderFinal(job, outcome, now = Date.now()) {
   }[outcome.status] || 'ℹ️ Tugadi';
   const bits = [fmtClock(outcome.durationMs)];
   if (outcome.costUsd != null) bits.push(`💲${outcome.costUsd.toFixed(2)}`);
+  if (outcome.tokens) bits.push(`🪙 ${fmtTokens(outcome.tokens)} token`);
   if (outcome.files && outcome.files.length) bits.push(`📎 ${outcome.files.length} fayl`);
   if (outcome.denied && outcome.denied.length) bits.push(`⛔ ${outcome.denied.length} rad etildi`);
   const lines = [`${head} — ${bits.join(' · ')}`];

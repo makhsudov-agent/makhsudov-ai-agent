@@ -1,4 +1,5 @@
 'use strict';
+const { cleanArgs } = require('./claude-flags');
 /**
  * Ruxsat rejimlari.
  *  - xavfsiz (safe): acceptEdits + faqat ro'yxatdagi buyruqlar + xavfli buyruqlar/botning o'z fayllari taqiqlangan.
@@ -54,7 +55,7 @@ const ABBOS_DENY = ['Agent(abbos-marketing)', 'Task(abbos-marketing)'];
  */
 function absRule(p, suffix = '/**') { return `${String(p).replace(/\\/g, '/').replace(/\/+$/, '')}${suffix}`; }
 
-function buildClaudeArgs({ cfg, job, mode, resumeId, maxBudgetUsd = 0, agent, extraDeny = [], vaultDir = '', mcpConfig = '' }) {
+function buildClaudeArgs({ cfg, job, mode, resumeId, maxBudgetUsd = 0, agent, extraDeny = [], vaultDir = '', mcpConfig = '', flags = null, work = null, effort = '' }) {
   const chat = !!job && job.kind === 'chat';
   if (agent === undefined) agent = chat ? 'suhbat' : 'kibriddin';
   // suhbat agenti faqat o'qiydi: har qanday rejimda vositalari qattiq cheklanadi
@@ -65,7 +66,9 @@ function buildClaudeArgs({ cfg, job, mode, resumeId, maxBudgetUsd = 0, agent, ex
   args.push('--permission-mode', safe ? 'acceptEdits' : cfg.FULL_PERMISSION_MODE);
   if (safe) args.push('--permission-prompts', 'none');
   args.push('--name', `${chat ? 'Suhbat' : 'Kibriddin'} - ${String(job?.text || 'sinov').replace(/\s+/g, ' ').slice(0, 40)}`);
-  const model = chat && cfg.CHAT_MODEL ? cfg.CHAT_MODEL : cfg.MODEL;
+  // zaxira shlyuzda (viaGateway) model shlyuznikidir: sozlamadagi tanlov faqat Claude'ning o'ziga tegishli
+  const picked = !chat && work && work.model && !(job && job.viaGateway) ? work.model : '';
+  const model = chat && cfg.CHAT_MODEL ? cfg.CHAT_MODEL : picked || cfg.MODEL;
   if (model) args.push('--model', model);
   if (maxBudgetUsd > 0) args.push('--max-budget-usd', String(maxBudgetUsd));
   if (resumeId) args.push('--resume', resumeId);
@@ -73,12 +76,16 @@ function buildClaudeArgs({ cfg, job, mode, resumeId, maxBudgetUsd = 0, agent, ex
   if (vaultDir) args.push('--add-dir', vaultDir);
   // kompyuter boshqaruvi (faqat to'liq rejim va jamoa ishi): alohida MCP server, jamoaga vazifa beruvchi asboblarsiz
   if (mcpConfig && !safe && !chat) args.push('--mcp-config', mcpConfig);
+  // tejamkor ishga tushirish (lib/claude-flags.js): o'rnatilgan claude bilmaydigan bayroq hech qachon qo'shilmaydi
+  const lean = cleanArgs(flags, { chat, safe, clean: !work || work.clean !== false, skills: !!(work && work.skills), effort });
+  args.push(...lean.args);
 
   const deny = [...extraDeny];
   if (vaultDir) deny.push(`Edit(${absRule(vaultDir)})`, `Read(${absRule(vaultDir, '/.obsidian/**')})`);
   if (safe) deny.push(...SAFE_DENY);
   if (job && !job.presentation) deny.push(...ABBOS_DENY);
   if (chat) args.push('--tools', 'Read', 'Glob', 'Grep');
+  else if (lean.tools) args.push('--tools', ...lean.tools);
   if (safe) args.push('--allowedTools', ...(chat ? ['Read', 'Glob', 'Grep'] : SAFE_ALLOW));
   if (deny.length) args.push('--disallowedTools', ...deny);
   return args;

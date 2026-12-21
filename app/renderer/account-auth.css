@@ -6,7 +6,6 @@
   place-items: center;
   padding: 24px;
   background: rgba(0, 0, 0, .72);
-  backdrop-filter: blur(8px);
 }
 .account-auth-modal[hidden] { display: none; }
 .account-auth-card {

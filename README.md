@@ -1,5 +1,7 @@
-# JARVIS v3.0: Avtonom AI Hamkor & Muhandislik Ekotizimi
+# Makhsudov AI Agent 4.0.0: Avtonom AI Hamkor & Muhandislik Ekotizimi
 ## Windows Desktop Ilovasi (.exe), Telegram Bot va Ko'p Agentli Tizim
+
+> **4.0.0 Stable (2026-12-21):** Upgrade Studio, Ikkinchi miya / Obsidian, avtonom setup, adaptiv ish oqimi va renderer/xavfsizlik upgrade'lari. Batafsil: [docs/RELEASE-4.0.0.md](docs/RELEASE-4.0.0.md).
 
 Sizning nazoratingiz ostida ishlaydigan professional avtonom AI dasturlash va muhandislik jamoasi. Tizim Master System Instructions talablari asosida 100% to'liq modernizatsiya qilingan bo'lib, o'zining **10-bosqichli avtonom o'rganish dvigateli**, **4-qatlamli doimiy xotirasi**, **Task State Machine (Verification Gate)** va **Model Context Protocol (MCP)** vositalariga ega.
 

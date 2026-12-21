@@ -65,7 +65,7 @@ async function testStatusCommands() {
   try {
     for (const key of keyNames) { savedKeys[key] = process.env[key]; delete process.env[key]; }
     const script = path.join(root, 'status engine.js');
-    fs.writeFileSync(script, "const args=process.argv.slice(2);const ok=(args[0]==='auth'&&args[1]==='status')||(args[0]==='login'&&args.includes('--status')&&args.includes('--no-browser'));process.exit(ok?Number(process.env.FAKE_STATUS_CODE||0):99);");
+    fs.writeFileSync(script, "const args=process.argv.slice(2);const ok=(args[0]==='auth'&&args[1]==='status')||(args[0]==='login'&&args.includes('--status')&&!args.includes('--no-browser'));process.exit(ok?Number(process.env.FAKE_STATUS_CODE||0):99);");
     const cmd = path.join(root, 'status engine.cmd');
     fs.writeFileSync(cmd, '@echo off\r\nnode "' + script + '" %*\r\n');
     process.env.FAKE_STATUS_CODE = '0';
