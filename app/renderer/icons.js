@@ -28,6 +28,7 @@ window.StudioIcons = (() => {
     refresh: 'M20 11a8 8 0 0 0-14.500-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 4L20 15M20 20v-5h-5',
     bolt: 'M13 3 5 13h6l-1 8 8-10h-6z',
     theme: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+    search: 'M11 4.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM20 20l-4.200-4.200',
   };
 
   function glyph(g, name, size, width) {
@@ -106,9 +107,13 @@ window.StudioIcons = (() => {
   const watch = () => { avatars(); new MutationObserver(avatars).observe(document.getElementById('view-agents'), { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
   // tugma va sarlavhalardagi emojilar ham shu ikonkalarga almashadi
-  const BY_EMOJI = { '📱': 'phone', '📞': 'phone', '📥': 'folder', '📎': 'doc', '🎙': 'mic', '🚀': 'rocket', '⚡': 'bolt', '🔄': 'refresh', '🧹': 'refresh', '📊': 'chart', '📝': 'doc', '📜': 'doc', '💬': 'chat', '👑': 'crown', '⚙': 'settings', '📁': 'folder', '📂': 'folder', '🔍': 'spark', '🩺': 'shield', '🛡': 'shield', '💻': 'code', '🎨': 'pen', '🧪': 'shield', '👥': 'users', '🖥': 'terminal', '🆕': 'spark', '✨': 'spark', '🔔': 'spark', '🔕': 'spark', '🧠': 'spark', '📡': 'bolt', '▶': 'send' };
+  const BY_EMOJI = { '📱': 'phone', '📞': 'phone', '📥': 'folder', '📎': 'doc', '🎙': 'mic', '🚀': 'rocket', '⚡': 'bolt', '🔄': 'refresh', '🧹': 'refresh', '📊': 'chart', '📝': 'doc', '📜': 'doc', '💬': 'chat', '👑': 'crown', '⚙': 'settings', '📁': 'folder', '📂': 'folder', '🔍': 'search', '🩺': 'shield', '🛡': 'shield', '💻': 'code', '🎨': 'pen', '🧪': 'shield', '👥': 'users', '🖥': 'terminal', '🆕': 'spark', '✨': 'spark', '🔔': 'spark', '🔕': 'spark', '🧠': 'spark', '📡': 'bolt', '▶': 'send' };
+  // [data-raw-emoji] ichidagi kontent (Telegram chat, reaksiyalar) o'z ikonkalariga ega: tegmaymiz
+  const RAW = '[data-raw-emoji]';
   function emojis(root) {
+    if (!root || root.nodeType !== 1 || root.closest(RAW)) return;
     for (const el of root.querySelectorAll('button:not(.nav-item), h3, h4')) {
+      if (el.closest(RAW)) continue;
       const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
       if (!node || el.querySelector(':scope > .si-box')) continue;
       const key = [...node.textContent.trim()][0];
@@ -118,7 +123,21 @@ window.StudioIcons = (() => {
       const box = document.createElement('span'); box.className = 'si-box si-inline'; box.appendChild(svg(name)); el.prepend(box);
     }
   }
-  const later = () => { emojis(document.body); new MutationObserver((list) => { for (const m of list) if (m.target.nodeType === 1) emojis(m.target.parentElement || m.target); }).observe(document.getElementById('mainViewport') || document.body, { childList: true, subtree: true }); };
+  // O'zgarishlar bir kadrda yig'iladi: tez-tez qayta chizilganda ham bitta skan
+  const later = () => {
+    emojis(document.body);
+    const pending = new Set();
+    let frame = 0;
+    const flush = () => { frame = 0; for (const el of pending) if (el.isConnected) emojis(el); pending.clear(); };
+    new MutationObserver((list) => {
+      for (const m of list) {
+        if (m.type !== 'childList' || !m.addedNodes.length) continue;
+        const el = m.target.nodeType === 1 ? (m.target.parentElement || m.target) : null;
+        if (el && !el.closest(RAW)) pending.add(el);
+      }
+      if (pending.size && !frame) frame = requestAnimationFrame(flush);
+    }).observe(document.getElementById('mainViewport') || document.body, { childList: true, subtree: true });
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', later); else setTimeout(later, 0);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', decorate); else decorate();
 

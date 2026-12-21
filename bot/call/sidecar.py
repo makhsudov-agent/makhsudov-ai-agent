@@ -944,6 +944,7 @@ async def main():
             query = str(b.get("query") or "").strip()[:100]
             return web.json_response({"ok": True, "messages": await ghost.read_chat(
                 b.get("peer"), limit=int(b.get("limit") or 20), query=query,
+                before_id=int(b.get("beforeId") or 0),
             )})
         except Exception as e:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
@@ -958,7 +959,7 @@ async def main():
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "JSON obyekt kutildi"}, status=400)
         try:
-            result = await ghost.download_media(body.get("peer"), body.get("msgId", body.get("msg_id")))
+            result = await ghost.download_media(body.get("peer"), body.get("msgId", body.get("msg_id")), thumb=body.get("thumb") is True)
             encoded = base64.b64encode(result["data"]).decode("ascii")
             return web.json_response({
                 "ok": True, "dataUrl": f"data:{result['mime']};base64,{encoded}",
@@ -966,6 +967,26 @@ async def main():
             })
         except LiveActionError as e:
             return web.json_response({"ok": False, "error": e.message, "kind": e.kind}, status=e.status)
+        except Exception as e:  # noqa: BLE001
+            kind, friendly = explain(e)
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
+                                     status=503 if kind in ("flood", "privacy", "blocked") else 500)
+
+    async def http_avatar(request):
+        if not authed(request):
+            return web.Response(status=401)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "JSON so'rov noto'g'ri"}, status=400)
+        if not isinstance(body, dict) or body.get("peer") in (None, ""):
+            return web.json_response({"ok": False, "error": "peer kerak"}, status=400)
+        try:
+            data = await ghost.avatar(body.get("peer"))
+            if not data:
+                return web.json_response({"ok": True, "dataUrl": ""})
+            encoded = base64.b64encode(data).decode("ascii")
+            return web.json_response({"ok": True, "dataUrl": f"data:image/jpeg;base64,{encoded}"})
         except Exception as e:  # noqa: BLE001
             kind, friendly = explain(e)
             return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
@@ -984,7 +1005,7 @@ async def main():
                     web.post("/send", http_send), web.post("/edit", http_edit),
                     web.post("/live", http_live),
                     web.post("/inbox", http_inbox), web.post("/dialogs", http_dialogs), web.post("/read", http_read_chat),
-                    web.post("/media", http_media)])
+                    web.post("/media", http_media), web.post("/avatar", http_avatar)])
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", SIDECAR_PORT).start()

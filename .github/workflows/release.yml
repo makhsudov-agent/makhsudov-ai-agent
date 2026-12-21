@@ -47,6 +47,8 @@ jobs:
           node app/account-chat.test.js
           node app/account-auth.test.js
           node app/media-studio.test.js
+          node app/agents-dossier.test.js
+          node app/settings-pro.test.js
           node app/updates.test.js
           python -m unittest discover -s bot/call -p 'test_*.py'
 

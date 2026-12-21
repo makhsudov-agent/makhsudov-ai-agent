@@ -55,7 +55,10 @@ async function run() {
   assert(html.includes('data-live-action="preview"'));
   assert(html.includes('data-live-action="download"'));
   assert(html.includes('account-reply-quote'));
-  assert(html.includes('Reply #6'));
+  assert(html.includes('data-jump-to="6"'));
+  assert(html.includes('old message'), 'reply matni ko‘rinadi');
+  assert(html.includes('data-thumb-id="7"'), 'rasm uchun kichik ko‘rinish joyi');
+  assert(html.includes('<mark>photo</mark>'), 'qidiruv so‘zi belgilanadi');
   assert(!html.includes('media_path'));
   assert(!html.includes('/archive'));
 
@@ -65,6 +68,18 @@ async function run() {
   assert(protectedHtml.includes('Maxfiy media'));
   assert(!protectedHtml.includes('data-live-action="download"'));
   assert(!protectedHtml.includes('data-live-action="forward"'));
+  assert(!protectedHtml.includes('data-live-action="preview"'));
+  assert(!protectedHtml.includes('data-thumb-id'), 'maxfiy media uchun thumbnail so‘ralmaydi');
+  assert(!protectedHtml.includes('data-open-media'));
+
+  // Havolalar faqat http(s) va xavfsiz escape bilan; skript/HTML matn sifatida chiqadi.
+  rows = [{ msg_id: 8, out: true, from_name: 'Men', date: 1700000050, text: 'qara https://example.com/a?b=1&c=2. <script>x</script> @durov', has_media: false }];
+  await chat.openDialog(123, 'Ali', '');
+  const linkHtml = elements.get('accountMessages').innerHTML;
+  assert(linkHtml.includes('data-external="https://example.com/a?b=1&amp;c=2"'), 'havola oxiridagi nuqta kesiladi');
+  assert(!linkHtml.includes('<script>'), 'HTML escape qilinadi');
+  assert(linkHtml.includes('tg-mention'), '@mention belgilanadi');
+  assert(linkHtml.includes('data-live-action="edit"'), 'o‘z xabarini tahrirlash tugmasi');
 
   // Live polling: timer ochiladi, incoming message keladi, draft va scroll saqlanadi.
   rows = [{ msg_id: 9, out: false, from_name: 'Ali', date: 1700000100, text: 'yangi incoming', has_media: false, protected: false }];
@@ -87,6 +102,7 @@ async function run() {
   await chat.refreshLive();
   assert.strictEqual(box.scrollTop, 100, 'eski xabar o‘qiyotgan foydalanuvchi scroll’i saqlanadi');
   box.scrollTop = 850;
+  rows = [...rows, { msg_id: 11, out: false, from_name: 'Ali', date: 1700000300, text: 'uchinchi incoming', has_media: false }];
   await chat.refreshLive();
   assert.strictEqual(box.scrollTop, box.scrollHeight, 'pastga yaqin bo‘lganda yangi message ko‘rinadi');
 

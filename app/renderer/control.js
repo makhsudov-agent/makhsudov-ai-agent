@@ -77,6 +77,7 @@ function showSection(sec) {
   if (sec === 'account') { loadGhost(); loadCallStatus(); }
   if (sec === 'team') loadTeam();
   if (sec === 'system') loadAudit();
+  if (sec === 'security') loadSecurityAudit();
   if (sec === 'health') loadCallStatus().then(renderHealth);
   if (sec === 'automation') loadOpenBot(true);
 }
@@ -210,6 +211,31 @@ function markDirty() {
   if (bar) bar.hidden = n === 0;
   const t = $('#ccSaveText');
   if (t) t.textContent = `${n} ta o'zgarish saqlanmagan`;
+  renderDiff(d);
+}
+
+// ---------- Pro: saqlanmagan o'zgarishlar farqi (diff) ----------
+function envLabel(env) {
+  const k = KEY_FIELDS.find((f) => f.env === env);
+  if (k) return k.label;
+  const el = envFields().find((f) => f.dataset.env === env);
+  return el?.closest('.cc-row')?.querySelector('.cc-row-label b')?.textContent || env;
+}
+function diffValue(env, val) {
+  const el = envFields().find((f) => f.dataset.env === env);
+  const secret = el?.type === 'password' || KEY_FIELDS.find((f) => f.env === env)?.secret;
+  if (secret && val) return '••••••••';
+  if (!val) return '<i>bo\'sh</i>';
+  const s = String(val);
+  return escapeHtml(s.length > 60 ? `${s.slice(0, 60)}…` : s);
+}
+function renderDiff(d) {
+  const box = $('#ccDiff');
+  if (!box) return;
+  const entries = Object.keys(d);
+  box.innerHTML = entries.length
+    ? entries.map((env) => `<div class="cc-diff-row"><b>${escapeHtml(envLabel(env))}</b><span>${diffValue(env, CC.orig[env] ?? '')} → ${diffValue(env, d[env])}</span></div>`).join('')
+    : '<div class="cc-diff-row"><span>Farq yo\'q.</span></div>';
 }
 
 function validateEnv(d) {
@@ -556,6 +582,9 @@ function renderHealth() {
   pip('system', items.find((i) => i.go === 'system')?.s || '');
   pip('voice', items.find((i) => i.go === 'voice')?.s || '');
   pip('team', 'ok');
+  const secItems = securityItems();
+  const secBad = secItems.filter((i) => i.s === 'bad').length;
+  pip('security', secBad ? 'bad' : secItems.some((i) => i.s === 'warn') ? 'warn' : 'ok');
 }
 
 // =============================================================================
@@ -748,7 +777,108 @@ function onControlSnapshot(s) {
   const obConn = s && s.openbot ? !!s.openbot.connected : null;
   if (obConn !== OB.connected) { OB.connected = obConn; if (state.activeView === 'settings' && CC.sec === 'automation') loadOpenBot(true); }
   if (state.activeView === 'settings' && CC.sec === 'health') renderHealth();
+  if (state.activeView === 'settings' && CC.sec === 'security') renderSecurity();
   else renderHealthPipsOnly();
+}
+
+// ---------- Pro: sozlamalar qidiruvi ----------
+let ccSearchIndex = null;
+function buildSearchIndex() {
+  const idx = [];
+  for (const sec of $$('#ccMain .cc-sec')) {
+    const secId = sec.id.replace(/^sec-/, '');
+    const nav = $(`.cc-nav [data-sec="${secId}"]`);
+    const secName = nav ? nav.textContent.trim() : secId;
+    idx.push({ sec: secId, secName, el: sec.querySelector('.cc-sec-head'), text: `${secName} ${sec.querySelector('.cc-sec-head p')?.textContent || ''}` });
+    sec.querySelectorAll('.cc-row, .cc-check, .cc-dial-stop, .cc-agent, .cc-guide').forEach((el) => {
+      const text = el.textContent.replace(/\s+/g, ' ').trim();
+      if (text.length > 4) idx.push({ sec: secId, secName, el, text });
+    });
+  }
+  return idx;
+}
+function runSettingsSearch() {
+  const input = $('#ccSearch'); const pop = $('#ccSearchPop');
+  if (!input || !pop) return;
+  const q = input.value.trim().toLowerCase();
+  ccSearchIndex = ccSearchIndex || buildSearchIndex();
+  if (!q) { pop.hidden = true; pop.innerHTML = ''; return; }
+  const words = q.split(/\s+/);
+  const hits = ccSearchIndex.filter((h) => words.every((w) => h.text.toLowerCase().includes(w))).slice(0, 12);
+  pop.innerHTML = hits.length
+    ? hits.map((h, i) => `<button type="button" data-hit="${i}"><b>${escapeHtml(h.secName)}</b><span>${escapeHtml(h.text.slice(0, 90))}</span></button>`).join('')
+    : '<div class="cc-search-empty">Hech narsa topilmadi.</div>';
+  pop.hidden = false;
+  pop.querySelectorAll('[data-hit]').forEach((b) => b.addEventListener('click', () => {
+    gotoSearchHit(hits[Number(b.dataset.hit)]);
+    closeSearchPop();
+  }));
+}
+function closeSearchPop() { const pop = $('#ccSearchPop'); if (pop) pop.hidden = true; }
+function gotoSearchHit(hit) {
+  if (!hit) return;
+  showSection(hit.sec);
+  if (hit.el) {
+    hit.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const row = hit.el.classList?.contains('cc-row') ? hit.el : hit.el.closest?.('.cc-row');
+    if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1600); }
+  }
+}
+function initSettingsSearch() {
+  const input = $('#ccSearch');
+  if (!input) return;
+  input.addEventListener('focus', () => { ccSearchIndex = buildSearchIndex(); if (input.value.trim()) runSettingsSearch(); });
+  input.addEventListener('input', runSettingsSearch);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { input.value = ''; closeSearchPop(); input.blur(); }
+    else if (e.key === 'Enter') { e.preventDefault(); $('#ccSearchPop [data-hit]')?.click(); }
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.cc-search')) closeSearchPop(); });
+}
+
+// ---------- Pro: xavfsizlik markazi ----------
+function securityItems() {
+  const v = CC.env; const s = CC.snap;
+  const m = modeState(s);
+  const items = [];
+  items.push({ s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy bypass: agentlar hamma narsani so\'ramasdan bajaradi.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim: vaqt tugagach xavfsizga qaytadi.' : 'Xavfsiz rejim: faqat ruxsat berilgan buyruqlar bajariladi.', go: 'automation' });
+  items.push({ s: hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Ega himoyasi', d: hasVal(v.OWNER_ID) ? 'Faqat sizning Telegram ID\'ingiz botga buyruq beradi.' : 'Egasi Telegram ID kiritilmagan: hozircha himoya yo\'q.', go: 'telegram' });
+  items.push({ s: hasVal(v.PANEL_TOKEN) ? 'ok' : 'warn', t: 'Panel himoya kaliti', d: hasVal(v.PANEL_TOKEN) ? 'Lokal panel kalit bilan himoyalangan.' : 'Panel kaliti yo\'q: «Xotira va tizim» bo\'limida yangisini yarating.', go: 'system' });
+  const keys = AI_KEYS.filter((k) => hasVal(v[k.env]));
+  const bad = AI_KEYS.filter((k) => CC.keyTest[k.env] === 'bad');
+  items.push({ s: bad.length ? 'warn' : 'ok', t: 'AI kalitlar holati', d: keys.length ? `${keys.length} ta kalit saqlangan${bad.length ? `, ${bad.length} tasi tekshiruvdan o\'tmagan` : ''}.` : 'AI kalit saqlanmagan: AI ishlamaydi, lekin begona qo\'lga tushish xavfi yo\'q.', go: 'models' });
+  const auto = s?.settings?.automation || {};
+  items.push({ s: auto.account_auto_send ? 'warn' : 'ok', t: 'Tasdiqsiz yuborish', d: auto.account_auto_send ? 'Yoqiq: buyrug\'ingiz tasdiq kartasisiz agent hisobidan ketadi.' : 'O\'chiq: har bir yuborish oldidan tasdiq so\'raladi.', go: 'automation' });
+  items.push({ s: auto.computer_control ? 'warn' : 'ok', t: 'Kompyuter boshqaruvi', d: auto.computer_control ? 'Yoqiq: agentlar ekranni ko\'radi, sichqoncha va klaviatura bilan ishlaydi.' : 'O\'chiq: agentlar ekranga tegmaydi.', go: 'automation' });
+  const a = acctState();
+  items.push({ s: a.s || 'warn', t: 'Agent hisobi ulanishi', d: a.text, go: 'account' });
+  return items;
+}
+function renderSecurity() {
+  const items = securityItems();
+  const list = $('#ccSecList');
+  if (list) {
+    list.innerHTML = items.map((i, idx) => `
+      <li class="cc-check" data-s="${i.s}">
+        <span class="cc-check-icon" aria-hidden="true">${i.s === 'ok' ? '✓' : i.s === 'bad' ? '×' : '!'}</span>
+        <span class="cc-check-text"><b>${escapeHtml(i.t)}</b><span>${escapeHtml(i.d)}</span></span>
+        <button class="cc-btn small ghost" type="button" data-secgo="${idx}">Ochish</button>
+      </li>`).join('');
+    list.querySelectorAll('[data-secgo]').forEach((b) => b.addEventListener('click', () => showSection(items[Number(b.dataset.secgo)].go)));
+  }
+  const okN = items.filter((i) => i.s === 'ok').length; const badN = items.filter((i) => i.s === 'bad').length;
+  const num = $('#ccSecScoreNum'); if (num) num.textContent = `${okN}/${items.length}`;
+  const title = $('#ccSecScoreTitle'); if (title) title.textContent = badN ? `${badN} ta zaif joy bor` : okN === items.length ? 'Himoya to\'liq' : 'Ishlaydi, lekin e\'tibor kerak';
+  const sub = $('#ccSecScoreSub'); if (sub) sub.textContent = badN ? 'Qizil qatorlarni birinchi bo\'lib yopib chiqing.' : 'Sariq qatorlar — tanlovingizga bog\'liq kengaytirilgan ruxsatlar.';
+  const pip = $(`.cc-nav [data-pip="security"]`);
+  if (pip) pip.dataset.s = badN ? 'bad' : items.some((i) => i.s === 'warn') ? 'warn' : 'ok';
+}
+async function loadSecurityAudit() {
+  const list = $('#ccSecAudit');
+  if (!list) return;
+  const r = await apiCall('/api/audit?n=10');
+  const items = Array.isArray(r) ? r.slice().reverse() : [];
+  list.innerHTML = items.length ? items.map((e) => `<li><time>${fmtTime(e.t)}</time><span class="t">${escapeHtml(e.type || '')}</span><span class="d" title="${escapeHtml(e.detail || '')}">${escapeHtml(e.detail || '')}</span></li>`).join('') : '<li><span class="d">Jurnal bo\'sh.</span></li>';
 }
 let pipsTick = 0;
 function renderHealthPipsOnly() { if (++pipsTick % 5 === 1) renderHealth(); }
@@ -794,7 +924,15 @@ function initSettingsController() {
 
   $('#btnSaveAllSettings')?.addEventListener('click', () => saveEnv());
   $('#ccSaveRestart')?.addEventListener('click', () => saveEnv({ restart: true }));
-  $('#ccDiscard')?.addEventListener('click', () => { for (const el of envFields()) applyEnvToField(el, CC.env); markDirty(); });
+  $('#ccDiffToggle')?.addEventListener('click', () => {
+    const box = $('#ccDiff');
+    if (!box) return;
+    box.hidden = !box.hidden;
+    $('#ccDiffToggle')?.setAttribute('aria-expanded', String(!box.hidden));
+  });
+  $('#ccDiscard')?.addEventListener('click', () => { for (const el of envFields()) applyEnvToField(el, CC.env); markDirty(); showToast('O\'zgarishlar bekor qilindi, maydonlar saqlangan holatga qaytdi.', 'info'); });
+  $('#ccSecSafeBtn')?.addEventListener('click', () => setPermission('safe'));
+  initSettingsSearch();
   $('#btnReloadSettingsFromDisk')?.addEventListener('click', async () => { await loadSettingsFromEnv(); showToast('.env faylidan qayta o\'qildi.', 'info'); });
   $('#ccRestartBot')?.addEventListener('click', () => restartBot());
 

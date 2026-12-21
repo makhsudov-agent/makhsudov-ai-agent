@@ -108,41 +108,67 @@ function switchView(viewName) {
   if (viewName === 'ofis') renderOfficeCanvas();
   if (viewName === 'projects') loadProjects();
   if (viewName === 'settings') { loadSettingsFromEnv(); if (typeof showSection === 'function') showSection(CC.sec); }
-  if (viewName === 'agents') renderAgentsGrid(state.agents);
+  if (viewName === 'agents' && typeof AgentsDossier !== 'undefined') AgentsDossier.activate();
+  if (viewName === 'terminal' && typeof refreshTerminalLogs === 'function') refreshTerminalLogs();
   if (viewName === 'updates') checkUpdatesAndRender(true);
 }
 
 // -------------------------------------------------------------
 // 3. SERVER PROCESS & INTERNAL TERMINAL CONTROLLER
 // -------------------------------------------------------------
+/** Terminal ko'rinishga qaytganda yig'ilgan loglarni chizadi (initTerminalController o'rnatadi). */
+let refreshTerminalLogs = null;
+const LOG_LIMIT = 2000;
+
 function initTerminalController() {
   const logBody = $('#terminalLogBody');
   const searchInput = $('#terminalFilter');
+  // Har bir log satri uchun butun ro'yxat qayta chizilmaydi: yangilari kadrda bir marta
+  // qo'shiladi, terminal yashirin bo'lsa umuman chizilmaydi.
+  let frame = 0, full = true, pending = [];
+  const filterText = () => (searchInput?.value || '').trim().toLowerCase();
+  const matches = (l, f) => !f || String(l.text || '').toLowerCase().includes(f) || String(l.type || '').toLowerCase().includes(f);
 
-  function renderLogs() {
-    if (!logBody) return;
-    const filter = (searchInput?.value || '').toLowerCase();
-    logBody.innerHTML = '';
-    const filtered = filter
-      ? state.logs.filter((l) => (l.text || '').toLowerCase().includes(filter) || (l.type || '').includes(filter))
-      : state.logs;
-
-    for (const log of filtered) {
-      const div = document.createElement('div');
-      div.className = 'log-line';
-      div.innerHTML = `
-        <span class="log-time">${log.time}</span>
-        <span class="log-type ${log.type}">${log.type}</span>
-        <span class="log-text">${escapeHtml(log.text)}</span>
-      `;
-      logBody.appendChild(div);
-    }
-    logBody.scrollTop = logBody.scrollHeight;
-    const countBadge = $('#logCountBadge');
-    if (countBadge) countBadge.textContent = `${filtered.length} ta log`;
+  function lineEl(log) {
+    const div = document.createElement('div');
+    div.className = 'log-line';
+    const type = String(log.type || 'info').replace(/[^a-z0-9_-]/gi, '').slice(0, 16) || 'info';
+    const time = document.createElement('span'); time.className = 'log-time'; time.textContent = String(log.time || '');
+    const kind = document.createElement('span'); kind.className = `log-type ${type}`; kind.textContent = type;
+    const text = document.createElement('span'); text.className = 'log-text'; text.textContent = String(log.text ?? '');
+    div.append(time, kind, text);
+    return div;
   }
 
-  searchInput?.addEventListener('input', renderLogs);
+  function flushLogs() {
+    frame = 0;
+    if (!logBody || !logBody.offsetParent) return; // yashirin: ko'rinishga qaytganda chiziladi
+    const f = filterText();
+    const stick = full || logBody.scrollTop + logBody.clientHeight >= logBody.scrollHeight - 48;
+    const frag = document.createDocumentFragment();
+    if (full) {
+      for (const log of state.logs) if (matches(log, f)) frag.appendChild(lineEl(log));
+      logBody.replaceChildren(frag);
+    } else {
+      for (const log of pending) if (matches(log, f)) frag.appendChild(lineEl(log));
+      logBody.appendChild(frag);
+      let extra = logBody.childElementCount - LOG_LIMIT;
+      while (extra-- > 0) logBody.firstElementChild?.remove();
+    }
+    full = false; pending = [];
+    if (stick) logBody.scrollTop = logBody.scrollHeight;
+    const countBadge = $('#logCountBadge');
+    if (countBadge) countBadge.textContent = `${f ? logBody.childElementCount : state.logs.length} ta log`;
+  }
+
+  function renderLogs(rebuild = true, line = null) {
+    if (rebuild) { full = true; pending = []; }
+    else if (line && !full) { pending.push(line); if (pending.length > 400) { full = true; pending = []; } }
+    if (!frame) frame = requestAnimationFrame(flushLogs);
+  }
+  refreshTerminalLogs = () => renderLogs(true);
+
+  searchInput?.addEventListener('input', () => renderLogs(true));
 
   const runServerCommand = async (fn, successText, successType = 'info') => {
     try {
@@ -188,9 +214,10 @@ function initTerminalController() {
     });
 
     desktopAPI.onServerLog((line) => {
+      if (!line) return;
       state.logs.push(line);
-      if (state.logs.length > 2000) state.logs.shift();
-      renderLogs();
+      if (state.logs.length > LOG_LIMIT + 200) state.logs.splice(0, state.logs.length - LOG_LIMIT);
+      renderLogs(false, line);
     });
 
     // Dastur ochilganda oldingi loglar ham ichidagi terminalga yuklanadi.
@@ -199,8 +226,8 @@ function initTerminalController() {
       const key = (line) => line.id || `${line.time || ''}|${line.text || ''}`;
       const existing = new Set(state.logs.map(key));
       const incoming = logs.filter((line) => !existing.has(key(line)));
-      state.logs = [...incoming, ...state.logs].slice(-2000);
-      renderLogs();
+      state.logs = [...incoming, ...state.logs].slice(-LOG_LIMIT);
+      renderLogs(true);
     }).catch((e) => console.warn('Server loglarini o\'qish xatosi:', e.message));
 
     desktopAPI.getServerStatus().then((status) => {
@@ -265,17 +292,48 @@ async function apiCall(endpoint, method = 'GET', body = null) {
   }
 }
 
+/**
+ * Jonli holat sinxroni. Bir vaqtda faqat bitta so'rov; oyna yashirin bo'lsa 15 soniyada
+ * bir; o'zgarmagan snapshot qayta chizilmaydi (faol ish bo'lmasa, 15 soniyagacha).
+ */
+const sync = { inFlight: false, sig: '', renderedAt: 0, timer: 0, fails: 0 };
+const SYNC_VISIBLE_MS = 3000;
+const SYNC_HIDDEN_MS = 15000;
+
+function snapshotSignature(s) {
+  try { return JSON.stringify(s, (k, v) => (k === 'now' ? undefined : v)); } catch { return String(s.now); }
+}
+
 function initDataSync() {
-  setInterval(async () => {
-    if (!state.server.running) return;
-    try {
-      const s = await apiCall('/api/state');
-      if (s && s.now) {
-        state.previewKey = s.previewKey || state.previewKey;
-        renderSnapshotData(s);
-      }
-    } catch {}
-  }, 3000);
+  const schedule = (ms) => {
+    clearTimeout(sync.timer);
+    const base = document.hidden ? SYNC_HIDDEN_MS : SYNC_VISIBLE_MS;
+    // ketma-ket xatoda biroz sekinlashadi (ko'pi 15 s), muvaffaqiyatda darhol tiklanadi
+    sync.timer = setTimeout(tick, ms ?? Math.min(SYNC_HIDDEN_MS, base * (1 + Math.min(sync.fails, 4))));
+  };
+  async function tick() {
+    sync.timer = 0;
+    if (state.server.running && !sync.inFlight) {
+      sync.inFlight = true;
+      try {
+        const s = await apiCall('/api/state');
+        if (s && s.now) {
+          sync.fails = 0;
+          state.previewKey = s.previewKey || state.previewKey;
+          const sig = snapshotSignature(s);
+          if (sig !== sync.sig || s.current || s.chat || Date.now() - sync.renderedAt > 15000) {
+            sync.sig = sig; sync.renderedAt = Date.now();
+            renderSnapshotData(s);
+          }
+        } else sync.fails++;
+      } catch (e) { sync.fails++; console.warn('holat sinxroni:', e.message); }
+      finally { sync.inFlight = false; }
+    }
+    schedule();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(120); });
+  window.requestStateRefresh = () => schedule(0);
+  schedule(SYNC_VISIBLE_MS);
 }
 
 /** Ega ismi, unvoni va jamoa nomi sozlamadan: qattiq yozilgan ism yo'q (har o'rnatmada o'z egasi). */
@@ -335,11 +393,17 @@ function renderSnapshotData(s) {
       if (stepsDiv) {
         stepsDiv.innerHTML = '';
         const steps = s.current.steps || [];
+        // Bot qadami: { agent, desc, progress, startedAt, endedAt, status } (bot/lib/jobs.js serialize)
+        const names = {};
+        for (const a of Array.isArray(s.agents) ? s.agents : []) if (a && a.key) names[a.key] = a.name || a.key;
         for (const st of steps) {
           const stepItem = document.createElement('div');
           stepItem.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12.5px;padding:6px 10px;background:var(--bg-input);border-radius:8px';
-          const icon = st.done ? '✅' : '⏳';
-          stepItem.innerHTML = `<span>${icon}</span> <b>${st.agent || 'Agent'}:</b> <span>${escapeHtml(st.title || st.action || '')}</span>`;
+          const failed = st.status === 'error';
+          const done = !failed && (st.status === 'done' || !!st.endedAt);
+          const icon = failed ? '❌' : done ? '✅' : '⏳';
+          const text = !st.endedAt && st.progress ? st.progress : (st.desc || st.title || '');
+          stepItem.innerHTML = `<span>${icon}</span> <b>${escapeHtml(names[st.agent] || st.agent || 'Agent')}:</b> <span>${escapeHtml(text)}</span>`;
           stepsDiv.appendChild(stepItem);
         }
       }
@@ -355,8 +419,10 @@ function renderSnapshotData(s) {
     }
   }
 
-  // Jobs History
-  if (s.history && s.history.length) {
+  // Jobs History (faqat ro'yxat o'zgarganda qayta chiziladi)
+  const historySig = Array.isArray(s.history) ? s.history.slice(0, 10).map((h) => `${h.id}:${h.status}:${h.costUsd}`).join('|') : '';
+  if (s.history && s.history.length && historySig !== renderSnapshotData.historySig) {
+    renderSnapshotData.historySig = historySig;
     const list = $('#jobsHistoryList');
     if (list) {
       list.innerHTML = '';
@@ -382,11 +448,9 @@ function renderSnapshotData(s) {
 
   renderKpis(s);
 
-  // Agents
-  if (s.agents && s.agents.length) {
-    state.agents = s.agents;
-    renderAgentsGrid(s.agents);
-  }
+  // Agents: dossier faqat ko'rinib turganda chiziladi
+  if (s.agents && s.agents.length) state.agents = s.agents;
+  if (typeof AgentsDossier !== 'undefined') { try { AgentsDossier.update(s); } catch (e) { console.warn('agents:', e); } }
 }
 
 /**
@@ -1101,57 +1165,8 @@ function initTelephonyHub() {
 }
 
 // -------------------------------------------------------------
-// 8. AGENTS DOSSIER ROSTER
+// 8. AGENTS DOSSIER: agents-dossier.js (jonli snapshot asosida)
 // -------------------------------------------------------------
-const DEFAULT_AGENTS = [
-  { key: 'kibriddin', name: 'Sardor', role: 'Executive PM', icon: '👔', model: 'Claude Code / Auto', bio: 'Barcha vazifalarni taqsimlaydi va yakuniy sifatni nazorat qiladi.' },
-  { key: 'peter', name: 'Peter', role: 'SPEC Arxitektor', icon: '📝', model: 'Claude 3.7 Sonnet', bio: 'G\'oyani tahlil qiladi, texnik arxitektura va loyiha rejasini tuzadi.' },
-  { key: 'mark', name: 'Mark', role: 'UI/UX Dizayner', icon: '🎨', model: 'Claude / Gemini', bio: 'Zamonaviy interfeyslar, ranglar uyg\'unligi va frontend dizayn ustasi.' },
-  { key: 'jackson', name: 'Jackson', role: 'Fullstack Koder', icon: '💻', model: 'Claude / DeepSeek', bio: 'Frontend, backend va ma\'lumotlar bazasini to\'liq kodlaydi.' },
-  { key: 'tester', name: 'Tester', role: 'QA Sentinel', icon: '🧪', model: 'Claude / Auto', bio: 'Barcha xatoliklarni tekshiradi, testlar yozadi va xavfsizlikni ta\'minlaydi.' },
-  { key: 'abbos-marketing', name: 'Abbos', role: 'Marketing & Slayd', icon: '📊', model: 'Claude / GPT-4o', bio: 'Taqdimotlar, slaydlar va marketing strategiyalarini tayyorlaydi.' },
-  { key: 'reception', name: 'Zilola', role: 'Tezkor Qabulxona', icon: '💁‍♀️', model: 'Gemini Flash', bio: 'Tezkor savol-javoblar va topshiriqlarni yo\'naltirish koordinatori.' },
-  { key: 'gemini', name: 'Gemini Core', role: 'Kognitiv Maslahatchi', icon: '⚡', model: 'Gemini 3.8 Flash', bio: 'Chuqur analitika, maslahatlar va zaxira kognitiv miya.' },
-];
-
-function renderAgentsGrid(agentsList) {
-  const grid = $('#agentsDossierGrid');
-  if (!grid) return;
-  grid.innerHTML = '';
-  const agents = (agentsList && agentsList.length) ? agentsList : DEFAULT_AGENTS;
-
-  for (const a of agents) {
-    const card = document.createElement('div');
-    card.className = 'agent-dossier-card';
-    card.innerHTML = `
-      <div class="adc-header">
-        <div class="adc-avatar" data-agent="${a.key}">${a.icon || '🤖'}</div>
-        <div class="adc-meta">
-          <div class="adc-name">${a.name}</div>
-          <div class="adc-role">${a.role}</div>
-        </div>
-      </div>
-      <div class="adc-bio">${a.bio || 'Makhsudov jamoasining faol iqtidorli mutaxassisi.'}</div>
-      <div class="adc-footer">
-        <span style="font-size:12px;color:var(--ink-secondary)">Model: <b>${a.model || 'Auto'}</b></span>
-        <div style="display:flex;gap:6px">
-          <button class="btn small primary btn-order-agent" data-agent="${a.key}">Topshiriq</button>
-        </div>
-      </div>
-    `;
-    grid.appendChild(card);
-  }
-
-  $$('.btn-order-agent').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const k = btn.getAttribute('data-agent');
-      const targetSelect = $('#taskTargetAgent');
-      if (targetSelect) targetSelect.value = k;
-      switchView('chat');
-      $('#taskInput')?.focus();
-    });
-  });
-}
 
 // -------------------------------------------------------------
 // 9. PROJECTS EXPLORER & SANDBOX PREVIEW
@@ -1861,7 +1876,7 @@ window.addEventListener('DOMContentLoaded', () => {
   loadSettingsFromEnv();
 
   // Render initial views
-  renderAgentsGrid(DEFAULT_AGENTS);
+  if (typeof AgentsDossier !== 'undefined' && state.activeView === 'agents') AgentsDossier.activate();
   renderOfficeCanvas();
 
   // Auto-check for updates in background on startup!

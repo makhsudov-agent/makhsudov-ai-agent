@@ -176,10 +176,49 @@ const Office = (() => {
     at(68, () => { stopDemo(); hud("Jamoa bo'sh, vazifa kutmoqda", false); });
   }
 
+  /* ---------- jamoa qatori: kim ishlayapti, bosilsa inspektor ochiladi ---------- */
+  function roster() {
+    const box = document.getElementById('officeRoster');
+    if (!box) return;
+    const list = Object.values(actors);
+    if (box.childElementCount !== list.length) {
+      box.textContent = '';
+      for (const a of list) {
+        const b = el('button', 'off-chip');
+        b.type = 'button'; b.dataset.key = a.key;
+        b.append(el('i'), el('b'), el('span'));
+        box.appendChild(b);
+      }
+    }
+    list.forEach((a, i) => {
+      const b = box.children[i];
+      b.dataset.key = a.key;
+      b.style.setProperty('--c', a.color);
+      b.classList.toggle('busy', !!a.working);
+      b.classList.toggle('sel', selected === a.key);
+      b.setAttribute('aria-pressed', String(selected === a.key));
+      const name = b.children[1], sub = b.children[2];
+      if (name.textContent !== a.name) name.textContent = a.name;
+      const text = a.working ? clip(a.task || 'Ishlayapti', 34) : a.role;
+      if (sub.textContent !== text) sub.textContent = text;
+      b.title = a.working && a.task ? `${a.name}: ${a.task}` : `${a.name} · ${a.role}`;
+    });
+  }
+
+  let pendingSelect = null;
+  function select(key) {
+    if (!ctx) { pendingSelect = key; return; }
+    if (!actors[key]) return;
+    selected = key; inspector(); roster();
+    document.getElementById('officeAgent')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  const has = (key) => CAST.some((c) => c.key === key);
+
   const todayDone = () => { const d = new Date().toDateString(); return (lastSnap?.history || []).filter((h) => h.status === 'done' && new Date(h.endedAt || h.createdAt).toDateString() === d).length; };
 
   const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
   function panel() {
+    roster();
     const s = lastSnap;
     const stats = document.getElementById('officeStats');
     if (stats && s) {
@@ -323,8 +362,14 @@ const Office = (() => {
       const p = at(e), key = scene3d()?.up(p.x, p.y);
       canvas.style.cursor = 'grab';
       if (key === undefined) return;
-      selected = key === selected ? null : key; inspector();
+      selected = key === selected ? null : key; inspector(); roster();
     };
+    document.getElementById('officeRoster')?.addEventListener('click', (e) => {
+      const b = e.target.closest('.off-chip');
+      if (!b || !actors[b.dataset.key]) return;
+      selected = b.dataset.key === selected ? null : b.dataset.key;
+      inspector(); roster();
+    });
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('pointerleave', () => scene3d()?.leave());
@@ -366,9 +411,10 @@ const Office = (() => {
   function start() {
     if (!ctx) { if (!init()) return; if (lastSnap) update(lastSnap); }
     if (!raf) { recalibrate(); last = performance.now(); raf = requestAnimationFrame(frame); }
+    if (pendingSelect) { const key = pendingSelect; pendingSelect = null; select(key); }
   }
 
-  return { start, update, demo, _state: () => ({ actors, feed }) };
+  return { start, update, demo, select, has, _state: () => ({ actors, feed }) };
 })();
 
 function renderOfficeCanvas() { requestAnimationFrame(() => Office.start()); }

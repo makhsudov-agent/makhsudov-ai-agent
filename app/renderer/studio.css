@@ -51,6 +51,8 @@ body { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 .nav-item:hover .si-box { transform: translateY(-1px) scale(1.06); }
 .nav-item.active .si-box { box-shadow: -3px 0 12px -4px var(--tt-cyan), 3px 0 12px -4px var(--tt-red); border-color: rgba(255, 255, 255, 0.28); }
 .nav-item.active { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.08); }
+/* yorug' mavzuda faol menyu matni oq bo'lib yo'qolib qolmasin */
+[data-theme="light"] .nav-item.active { color: var(--ink-primary); background: rgba(15, 23, 42, 0.06); border-color: rgba(15, 23, 42, 0.1); }
 
 /* yumshoq harakat */
 .nav-item, .btn, .btn-icon, .card, .footer-tool-btn, input, select, textarea {

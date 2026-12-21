@@ -442,21 +442,32 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     return d.dialogs || [];
   }
   /** Bitta chatdagi so'nggi xabarlar (o'qilgan deb belgilamaydi). */
-  async function readChat({ peer, limit = 20, query = '' } = {}) {
-    const d = JSON.parse(await sidecar('/read', { peer, limit, query: String(query || '').slice(0, 100) }) || '{}');
+  async function readChat({ peer, limit = 20, query = '', beforeId = 0 } = {}) {
+    const body = { peer, limit, query: String(query || '').slice(0, 100) };
+    if (Number(beforeId) > 0) body.beforeId = Math.floor(Number(beforeId));
+    const d = JSON.parse(await sidecar('/read', body) || '{}');
     if (!d.ok) throw new Error(d.error || 'read xato');
     return d.messages || [];
   }
 
   /** Explicit lokal media so'rovi: raw archive path rendererga berilmaydi. */
-  async function media({ peer, msgId } = {}) {
-    const d = JSON.parse(await sidecar('/media', { peer, msgId }, 120000) || '{}');
+  async function media({ peer, msgId, thumb = false } = {}) {
+    const body = { peer, msgId };
+    if (thumb === true) body.thumb = true;
+    const d = JSON.parse(await sidecar('/media', body, thumb === true ? 30000 : 120000) || '{}');
     if (!d.ok) {
       const error = new Error(d.error || 'media yuklanmadi');
       error.kind = d.kind || 'media';
       throw error;
     }
     return d;
+  }
+
+  /** Suhbat profil rasmi (kichik). Eski sidecarda /avatar yo'q: xato qaytadi, renderer bosh harfni ko'rsatadi. */
+  async function avatar({ peer } = {}) {
+    const d = JSON.parse(await sidecar('/avatar', { peer }, 20000) || '{}');
+    if (!d.ok) throw new Error(d.error || 'avatar yuklanmadi');
+    return { dataUrl: /^data:image\/jpeg;base64,/.test(String(d.dataUrl || '')) ? d.dataUrl : '' };
   }
 
   /** Ruxsat etilgan Telegram Live amali: sidecar allowlist va maxfiylik check'larini bajaradi. */
@@ -539,7 +550,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
   function stop() { live.closeAll(); if (session?.timer) clearTimeout(session.timer); return new Promise((r) => { if (server) server.close(() => r()); else r(); }); }
 
-  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, media, liveAction, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
+  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, media, avatar, liveAction, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
 }
 
 module.exports = { createCall };

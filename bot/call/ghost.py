@@ -351,20 +351,93 @@ class Ghost:
                         "file": r[8] or "", "ttl": r[9] or 0, "deleted": bool(r[10]), "private": bool(r[11])})
         return out
 
+    @staticmethod
+    def _muted(d):
+        settings = getattr(getattr(d, "dialog", None), "notify_settings", None)
+        until = getattr(settings, "mute_until", None)
+        if not until:
+            return False
+        try:
+            stamp = until.timestamp() if hasattr(until, "timestamp") else int(until)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return stamp > time.time()
+
     async def dialogs(self, limit=20):
         """So'nggi suhbatlar (o'qilmaganlar soni bilan). O'qilgan deb belgilamaydi."""
         out = []
-        async for d in self.client.iter_dialogs(limit=max(1, min(int(limit), 50))):
+        async for d in self.client.iter_dialogs(limit=max(1, min(int(limit), 100))):
             e = d.entity
             name = getattr(e, "title", None) or " ".join(x for x in [getattr(e, "first_name", ""), getattr(e, "last_name", "")] if x).strip() or "Noma'lum"
             last_message = getattr(d, "message", None)
             last_text = (getattr(last_message, "raw_text", "") or "")[:200] if last_message else ""
             last_date = int(last_message.date.timestamp()) if last_message and getattr(last_message, "date", None) else 0
+            last_kind = ""
+            if last_message is not None and getattr(last_message, "media", None):
+                try:
+                    last_kind = self._kind(last_message)
+                except Exception:  # noqa: BLE001
+                    last_kind = "media"
             out.append({"id": d.id, "name": name[:80], "username": (getattr(e, "username", "") or "")[:40],
                         "unread": int(getattr(d, "unread_count", 0) or 0), "is_user": bool(getattr(d, "is_user", False)),
                         "is_group": bool(getattr(d, "is_group", False)), "is_channel": bool(getattr(d, "is_channel", False)),
-                        "last": last_text, "date": last_date})
+                        "last": last_text, "date": last_date,
+                        "last_out": bool(getattr(last_message, "out", False)) if last_message is not None else False,
+                        "last_kind": last_kind,
+                        "pinned": bool(getattr(d, "pinned", False)), "archived": bool(getattr(d, "archived", False)),
+                        "muted": self._muted(d), "mentions": int(getattr(d, "unread_mentions_count", 0) or 0),
+                        "is_bot": bool(getattr(e, "bot", False)), "verified": bool(getattr(e, "verified", False)),
+                        "has_photo": bool(getattr(e, "photo", None)) and type(getattr(e, "photo", None)).__name__ not in ("ChatPhotoEmpty", "UserProfilePhotoEmpty")})
         return out
+
+    async def avatar(self, peer):
+        """Kichik profil rasmi (bytes yoki None). Xotirada 6 soat saqlanadi; o'qilgan deb belgilamaydi."""
+        if isinstance(peer, str) and peer.lstrip("-").isdigit():
+            peer = int(peer)
+        key = str(peer)
+        cache = getattr(self, "_avatar_cache", None)
+        if cache is None:
+            cache = self._avatar_cache = {}
+        hit = cache.get(key)
+        if hit and time.time() - hit[0] < 6 * 3600:
+            return hit[1]
+        ent = await self.client.get_entity(peer)
+        data = await self.client.download_profile_photo(ent, file=bytes, download_big=False)
+        data = bytes(data) if data else None
+        if data and len(data) > 512 * 1024:
+            data = None
+        if len(cache) >= 400:
+            for old in sorted(cache, key=lambda k: cache[k][0])[:100]:
+                cache.pop(old, None)
+        cache[key] = (time.time(), data)
+        return data
+
+    @staticmethod
+    def _reactions(m):
+        rows = []
+        results = getattr(getattr(m, "reactions", None), "results", None) or []
+        for r in list(results)[:8]:
+            reaction = getattr(r, "reaction", None)
+            emoji = getattr(reaction, "emoticon", None) or ("⭐" if type(reaction).__name__ == "ReactionPaid" else "•")
+            rows.append({"e": str(emoji)[:8], "n": int(getattr(r, "count", 0) or 0),
+                         "mine": getattr(r, "chosen_order", None) is not None})
+        return rows
+
+    @staticmethod
+    def _forward_name(m):
+        fwd = getattr(m, "fwd_from", None)
+        if not fwd:
+            return None
+        name = getattr(fwd, "from_name", None) or getattr(fwd, "post_author", None) or ""
+        if not name:
+            forward = getattr(m, "forward", None)
+            for attr in ("sender", "chat"):
+                ent = getattr(forward, attr, None) if forward is not None else None
+                if ent is not None:
+                    name = getattr(ent, "title", None) or " ".join(x for x in [getattr(ent, "first_name", ""), getattr(ent, "last_name", "")] if x).strip()
+                    if name:
+                        break
+        return str(name or "")[:80]
 
     @staticmethod
     def _media_mime(m):
@@ -420,11 +493,12 @@ class Ghost:
             "reply_protected": bool(_protected_message(reply)) if reply is not None else False,
         }
 
-    async def read_chat(self, peer, limit=20, query=""):
+    async def read_chat(self, peer, limit=20, query="", before_id=0):
         """Chatdagi so'nggi xabarlar (o'qilgan deb BELGILAMAYDI).
 
         Media faqat xavfsiz metadata bilan keladi; lokal archive path rendererga
         berilmaydi. Query faqat shu lokal, chegaralangan chat history ichida izlaydi.
+        before_id > 0 bo'lsa shu ID dan eskiroq xabarlar keladi (yuqoriga scroll).
         """
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
@@ -433,7 +507,14 @@ class Ghost:
         q = str(query or "").strip()[:100].casefold()
         result_limit = max(1, min(int(limit), 60))
         scan_limit = 200 if q else result_limit
-        async for m in self.client.iter_messages(ent, limit=scan_limit):
+        options = {"limit": scan_limit}
+        try:
+            before = int(before_id or 0)
+        except (TypeError, ValueError, OverflowError):
+            before = 0
+        if before > 0:
+            options["offset_id"] = before
+        async for m in self.client.iter_messages(ent, **options):
             _sender, from_name, username = await self._who(m)
             text = (m.raw_text or "")[:1500]
             if q and q not in f"{text} {from_name} {username}".casefold():
@@ -449,6 +530,18 @@ class Ghost:
                     "pinned": bool(getattr(m, "pinned", False)),
                     "scheduled": bool(getattr(m, "from_scheduled", False)),
                     "has_media": bool(media), "protected": bool(_protected_message(m))}
+            reactions = self._reactions(m)
+            if reactions:
+                item["reactions"] = reactions
+            if getattr(m, "edit_date", None) and not getattr(m, "edit_hide", False):
+                item["edited"] = True
+            forward_name = self._forward_name(m)
+            if forward_name is not None:
+                item["forwarded"] = True
+                item["fwd_name"] = forward_name
+            views = getattr(m, "views", None)
+            if isinstance(views, int) and views > 0:
+                item["views"] = views
             if media:
                 item.update({
                     "media_kind": self._kind(m), "mime": self._media_mime(m),
@@ -460,11 +553,26 @@ class Ghost:
                 break
         return out
 
-    async def download_media(self, peer, message_id):
+    @staticmethod
+    def _preview_size(message):
+        """Chat ichidagi kichik ko'rinish uchun o'rtacha o'lchamdagi thumbnail (bo'lmasa None)."""
+        photo = getattr(message, "photo", None)
+        sizes = list(getattr(photo, "sizes", None) or []) if photo is not None else []
+        if not sizes:
+            document = getattr(message, "document", None)
+            sizes = list(getattr(document, "thumbs", None) or []) if document is not None else []
+        by_type = {getattr(s, "type", ""): s for s in sizes if type(s).__name__ in ("PhotoSize", "PhotoSizeProgressive", "PhotoCachedSize")}
+        for wanted in ("x", "m", "s"):
+            if wanted in by_type:
+                return by_type[wanted]
+        return None
+
+    async def download_media(self, peer, message_id, thumb=False):
         """Faqat explicit, lokal so'rov bilan media bytes qaytaradi.
 
         TTL/noforwards/story/view-once kabi protected medya preview/download
         qilinmaydi. download_media(file=bytes) read receipt yubormaydi.
+        thumb=True: faqat rasm/video kichik nusxasi (chat ichida ko'rsatish uchun).
         """
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
@@ -484,6 +592,15 @@ class Ghost:
             raise LiveActionError("Maxfiy/TTL/view-once mediasini ko'rish yoki yuklab olish taqiqlangan", status=403, kind="privacy")
         if not getattr(message, "media", None):
             raise LiveActionError("Bu xabarda media yo'q", status=404, kind="media")
+        if thumb:
+            size = self._preview_size(message)
+            if size is None:
+                raise LiveActionError("Bu media uchun kichik ko'rinish yo'q", status=404, kind="media")
+            raw = await self.client.download_media(message, file=bytes, thumb=size)
+            data = bytes(raw or b"")
+            if not data or len(data) > 2 * 1024 * 1024:
+                raise LiveActionError("Kichik ko'rinish yuklanmadi", status=502, kind="media")
+            return {"data": data, "name": f"thumb-{message_id}.jpg", "mime": "image/jpeg"}
         file = getattr(message, "file", None)
         declared = int(getattr(file, "size", 0) or 0)
         if declared > MAX_CHAT_MEDIA_BYTES:
