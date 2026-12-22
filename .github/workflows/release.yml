@@ -5,6 +5,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # Tegdan oldingi tekshiruv: sinovlar va yig'ish yuradi, hech narsa e'lon qilinmaydi.
+    branches: ['release/**']
   workflow_dispatch:
 
 permissions:
@@ -51,65 +53,71 @@ jobs:
           BOT_TEST: '1'
 
       - name: Telegram avtomatizatsiyasi sinovlari
-        run: |
-          node bot/test/telegram-automation-test.js
-          node bot/test/activity-test.js
-          node bot/test/live-approval-test.js
-          node bot/test/brain-test.js
-          node bot/test/workflow-test.js
-          node bot/test/sidecar-guard-env-test.js
-          node server/admin/live-test.js
-          node server/admin/test.js
-          node server/cloud/test.js
-          node app/account-files.test.js
-          node app/account-chat.test.js
-          node app/account-connection.test.js
-          node app/account-auth.test.js
-          node app/media-studio.test.js
-          node app/agents-dossier.test.js
-          node app/settings-pro.test.js
-          node app/setup-autopilot.test.js
-          node app/updates.test.js
-          node app/update-download.test.js
-          node app/account-automation.test.js
-          node app/account-calls.test.js
-          node app/account-contacts.test.js
-          node app/account-expansion.test.js
-          node app/account-focus.test.js
-          node app/account-kit.test.js
-          node app/account-manager.test.js
-          node app/account-plus.test.js
-          node app/account-switch.test.js
-          node app/call-watch.test.js
-          node app/ghost-settings.test.js
-          node bot/test/account-automation-test.js
-          node bot/test/account-insight-test.js
-          node bot/test/account-processes-test.js
-          node bot/test/account-registry-test.js
-          node bot/test/account-routing-test.js
-          node bot/test/account-target-test.js
-          node bot/test/accounts-panel-test.js
-          node bot/test/calls-test.js
-          node bot/test/telegram-automation-rules-test.js
-          node app/icons.test.js
-          python -m unittest discover -s bot/call -p 'test_*.py'
+        env:
+          TESTS: |
+            node bot/test/telegram-automation-test.js
+            node bot/test/activity-test.js
+            node bot/test/live-approval-test.js
+            node bot/test/brain-test.js
+            node bot/test/workflow-test.js
+            node bot/test/sidecar-guard-env-test.js
+            node server/admin/live-test.js
+            node server/admin/test.js
+            node server/cloud/test.js
+            node app/account-files.test.js
+            node app/account-chat.test.js
+            node app/account-connection.test.js
+            node app/account-auth.test.js
+            node app/media-studio.test.js
+            node app/agents-dossier.test.js
+            node app/settings-pro.test.js
+            node app/setup-autopilot.test.js
+            node app/updates.test.js
+            node app/update-download.test.js
+            node app/account-automation.test.js
+            node app/account-calls.test.js
+            node app/account-contacts.test.js
+            node app/account-expansion.test.js
+            node app/account-focus.test.js
+            node app/account-kit.test.js
+            node app/account-manager.test.js
+            node app/account-plus.test.js
+            node app/account-switch.test.js
+            node app/call-watch.test.js
+            node app/ghost-settings.test.js
+            node bot/test/account-automation-test.js
+            node bot/test/account-insight-test.js
+            node bot/test/account-processes-test.js
+            node bot/test/account-registry-test.js
+            node bot/test/account-routing-test.js
+            node bot/test/account-target-test.js
+            node bot/test/accounts-panel-test.js
+            node bot/test/calls-test.js
+            node bot/test/telegram-automation-rules-test.js
+            node app/icons.test.js
+            python -m unittest discover -s bot/call -p test_*.py
+        run: node deploy/ci-tests.js
 
       - name: Update, engine va release sinovlari
-        run: |
-          node bot/test/updater-test.js
-          node bot/test/engine-spawn-test.js
-          node bot/test/engines-test.js
-          node bot/test/upgrade-studio-test.js
-          node bot/test/upgrade-studio-panel-test.js
-          node app/upgrade-studio.test.js
-          node app/upgrade-studio-api.test.js
-          node bot/test/additional-jobs-test.js
-          node bot/test/openbot-test.js
-          node bot/test/mcp-test.js
-          node deploy/setup-tools-test.js
-          node deploy/finalize-release-test.js
-          node app/runtime-config.test.js
-          node app/dialer.test.js
+        if: ${{ !cancelled() }}
+        env:
+          TESTS: |
+            node bot/test/updater-test.js
+            node bot/test/engine-spawn-test.js
+            node bot/test/engines-test.js
+            node bot/test/upgrade-studio-test.js
+            node bot/test/upgrade-studio-panel-test.js
+            node app/upgrade-studio.test.js
+            node app/upgrade-studio-api.test.js
+            node bot/test/additional-jobs-test.js
+            node bot/test/openbot-test.js
+            node bot/test/mcp-test.js
+            node deploy/setup-tools-test.js
+            node deploy/finalize-release-test.js
+            node deploy/ci-tests-test.js
+            node app/runtime-config.test.js
+            node app/dialer.test.js
+        run: node deploy/ci-tests.js
 
       - name: setup.exe yig'ish
         run: npx electron-builder --win nsis --x64 --publish never
@@ -121,6 +129,7 @@ jobs:
         run: node deploy/make-release-zip.js
 
       - name: Releases'ga joylash
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
