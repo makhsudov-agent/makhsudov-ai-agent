@@ -463,6 +463,24 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
           return json(res, out.ok ? 200 : 400, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
       }
+      if (url.pathname === '/api/calls') {
+        try {
+          const body = await readBodyJson(req, 64 * 1024);
+          if (!actions.calls) return json(res, 501, { error: 'not_implemented' });
+          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const out = await actions.calls(body, desktopConfirmed);
+          return json(res, out.ok ? 200 : 400, out);
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (url.pathname === '/api/accounts') {
+        try {
+          const body = await readBodyJson(req);
+          if (!actions.accounts) return json(res, 501, { error: 'not_implemented' });
+          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const out = await actions.accounts(body, desktopConfirmed);
+          return json(res, out.ok ? 200 : 400, out);
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
       if (url.pathname === '/api/account') {
         try {
           const body = await readBodyJson(req);

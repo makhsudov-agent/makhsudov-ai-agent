@@ -29,7 +29,10 @@ import { LIVE_ACTIONS } from './live-actions.generated.js';
 const TG_PUBKEY_PROD = 'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOGIN_TTL = 10 * 60000;
+const PAIR_TTL = 10 * 60000;
+const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SESSION_TTL = 30 * 86400000;
+const MOBILE_SESSION_TTL = 365 * 86400000; // telefon ilovasi: har oy qayta ulanish shart emas
 const WATCH_MS = 90000;
 const SEEN_EVERY = 120000;
 const ONLINE_MS = 3 * 60000;
@@ -197,7 +200,7 @@ async function upsertAccount(db, user, now) {
 
 async function newSession(db, tgId, kind, now) {
   const token = randomToken(32);
-  await db.prepare('INSERT INTO sessions (token_hash, tg_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await sha256(token), String(tgId), kind, now, now + SESSION_TTL).run();
+  await db.prepare('INSERT INTO sessions (token_hash, tg_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await sha256(token), String(tgId), kind, now, now + (kind === 'mobile' ? MOBILE_SESSION_TTL : SESSION_TTL)).run();
   return token;
 }
 async function sessionOf(req, db, now) {
@@ -479,6 +482,168 @@ async function loginPoll(req, env, url, now) {
   return json(200, { ok: true, status: 'ok', isNew: row.status === 'new', session: row.session, account: publicAccount(a) });
 }
 
+/** Telefon (Android) ilovasini ulash kodi: 10 belgi, 10 daqiqa, bir marta. Jadval o'zgarmaydi: `logins` (bot_id='pair'). */
+const pairCode = () => { const b = crypto.getRandomValues(new Uint8Array(10)); return [...b].map((x) => PAIR_ALPHABET[x % PAIR_ALPHABET.length]).join(''); };
+const normPair = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+async function pairCreate(db, s, now) {
+  if (await limited(db, 'paircreate:' + s.tgId, 10, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p kod so\'raldi, keyinroq urinib ko\'ring' });
+  const code = pairCode();
+  await db.prepare('DELETE FROM logins WHERE expires_at < ?').bind(now).run();
+  await db.prepare('INSERT INTO logins (nonce_hash, bot_id, status, tg_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(await sha256('pair:' + code), 'pair', 'pair', s.tgId, now, now + PAIR_TTL).run();
+  return json(200, { ok: true, code: `${code.slice(0, 5)}-${code.slice(5)}`, expiresAt: now + PAIR_TTL });
+}
+
+async function pairRedeem(req, env, now) {
+  const db = env.DB;
+  if (await limited(db, 'pairredeem:' + ipOf(req), 20, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish, keyinroq' });
+  let b; try { b = await readBody(req, 2048); } catch { return json(400, { ok: false, error: 'json emas' }); }
+  const code = normPair(b.code);
+  if (code.length !== 10) return json(400, { ok: false, error: 'Kod 10 ta belgidan iborat (masalan ABCDE-FGHJK)' });
+  const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await sha256('pair:' + code)).first();
+  if (!row || row.bot_id !== 'pair' || row.expires_at < now) return json(410, { ok: false, error: 'Kod eskirgan yoki noto\'g\'ri. Telegramdagi boshqaruvdan yangi kod oling.' });
+  // atomar da'vo: kod faqat bir marta ishlaydi
+  const claimed = await db.prepare('UPDATE logins SET status = ? WHERE nonce_hash = ? AND status = ?').bind('used', row.nonce_hash, 'pair').run();
+  if (Number(claimed && claimed.meta && claimed.meta.changes != null ? claimed.meta.changes : 1) !== 1) return json(409, { ok: false, error: 'Bu kod allaqachon ishlatilgan' });
+  const acc = await getAccount(db, row.tg_id);
+  if (!acc) return json(404, { ok: false, error: 'Hisob topilmadi' });
+  const session = await newSession(db, row.tg_id, 'mobile', now);
+  const links = await db.prepare('SELECT * FROM links WHERE tg_id = ? ORDER BY state_at DESC').bind(String(row.tg_id)).all();
+  return json(200, { ok: true, session, account: publicAccount(acc), instances: (links.results || []).map((l) => linkView(l, now)) });
+}
+
+// ---------------------------------------------------------------- telefon: umumiy kirish boti orqali avtomatik ulanish
+// Ilova «Telegram orqali kirish»ni bosadi -> Telegramda kirish boti ochiladi (t.me/<bot>?start=m_<nonce>) -> foydalanuvchi
+// «Ha, bu menman» deydi -> bot foydalanuvchi ID'sini Telegram'ning o'zidan oladi (soxtalashtirib bo'lmaydi) -> ilova
+// poll orqali sessiyani oladi. Kompyuter o'chiq bo'lsa ham ishlaydi: hammasi bulutda. Bot tokeni faqat Worker maxfiy kaliti.
+const tgBase = (env) => String(env.TG_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
+async function tgCall(env, method, body) {
+  try {
+    const r = await fetch(`${tgBase(env)}/bot${env.LOGIN_BOT_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+    return await r.json();
+  } catch { return null; }
+}
+const hookSecret = async (env) => (await sha256('mk-login-hook:' + String(env.LOGIN_BOT_TOKEN))).slice(0, 48);
+let botNameCache = { token: '', name: '' };
+async function loginBotName(env) {
+  if (!env.LOGIN_BOT_TOKEN) return '';
+  const fixed = String(env.LOGIN_BOT_USERNAME || '').replace(/^@/, '');
+  if (/^[A-Za-z0-9_]{4,40}$/.test(fixed)) return fixed;
+  if (botNameCache.token === env.LOGIN_BOT_TOKEN && botNameCache.name) return botNameCache.name;
+  const me = await tgCall(env, 'getMe');
+  const name = me && me.ok && me.result && /^[A-Za-z0-9_]{4,40}$/.test(String(me.result.username || '')) ? me.result.username : '';
+  if (name) botNameCache = { token: env.LOGIN_BOT_TOKEN, name };
+  return name;
+}
+const mobileKey = (nonce) => sha256('mobile:' + nonce);
+const checkCode = async (nonce) => (await sha256('check:' + nonce)).slice(0, 4).toUpperCase();
+
+async function mobileConfig(env) {
+  return json(200, { ok: true, bot: (await loginBotName(env)) || null });
+}
+
+async function mobileStart(req, env, now) {
+  const db = env.DB;
+  if (await limited(db, 'mstart:' + ipOf(req), 30, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish, keyinroq' });
+  const bot = await loginBotName(env);
+  if (!bot) return json(503, { ok: false, error: 'Kirish boti hali sozlanmagan. Kod bilan ulaning.' });
+  const nonce = randomToken(24);
+  await db.prepare('DELETE FROM logins WHERE expires_at < ?').bind(now).run();
+  await db.prepare('INSERT INTO logins (nonce_hash, bot_id, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await mobileKey(nonce), 'mobile', 'wait', now, now + LOGIN_TTL).run();
+  return json(200, { ok: true, nonce, bot, check: await checkCode(nonce), url: `https://t.me/${bot}?start=m_${nonce}`, tgUrl: `tg://resolve?domain=${bot}&start=m_${nonce}`, expiresAt: now + LOGIN_TTL });
+}
+
+async function mobilePoll(req, env, url, now) {
+  const db = env.DB;
+  if (await limited(db, 'mpoll:' + ipOf(req), 240, 60000, now)) return json(429, { ok: false, status: 'slow', error: 'juda tez, biroz kuting' });
+  const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await mobileKey(String(url.searchParams.get('nonce') || ''))).first();
+  if (!row || row.bot_id !== 'mobile' || row.expires_at < now) return json(410, { ok: false, status: 'expired' });
+  if (row.status === 'wait' || row.status === 'busy') return json(200, { ok: true, status: 'wait' });
+  if (row.status === 'denied') return json(403, { ok: false, status: 'denied', error: 'Kirish rad etildi' });
+  if (!row.session) return json(410, { ok: false, status: 'used' });
+  const claimed = await db.prepare('UPDATE logins SET session = NULL, status = ? WHERE nonce_hash = ? AND status <> ? AND session IS NOT NULL').bind('used', row.nonce_hash, 'used').run();
+  if (Number(claimed && claimed.meta && claimed.meta.changes != null ? claimed.meta.changes : 1) !== 1) return json(409, { ok: false, status: 'used', error: 'Bu kalit allaqachon ishlatilgan' });
+  const acc = await getAccount(db, row.tg_id);
+  const links = await db.prepare('SELECT * FROM links WHERE tg_id = ? ORDER BY state_at DESC').bind(String(row.tg_id)).all();
+  return json(200, { ok: true, status: 'ok', isNew: row.status === 'new', session: row.session, account: publicAccount(acc), instances: (links.results || []).map((l) => linkView(l, now)) });
+}
+
+const backBtn = (url) => ({ inline_keyboard: [[{ text: '📱 Ilovaga qaytish', url: `${new URL(url).origin}/open` }]] });
+
+async function mobileHook(req, env, now) {
+  if (!env.LOGIN_BOT_TOKEN) return json(404, { ok: false });
+  if (!safeEq(req.headers.get('x-telegram-bot-api-secret-token') || '', await hookSecret(env))) return json(403, { ok: false });
+  let u; try { u = await readBody(req, 65536); } catch { return json(200, { ok: true }); }
+  const db = env.DB;
+  const say = (chat, text, extra = {}) => tgCall(env, 'sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
+
+  const m = u.message;
+  if (m && m.chat && m.chat.type === 'private' && m.from && /^\d{1,15}$/.test(String(m.from.id))) {
+    if (await limited(db, 'mhook:' + m.from.id, 30, 3600000, now)) return json(200, { ok: true });
+    const mt = /^\/start(?:@\w+)?\s+m_([A-Za-z0-9_-]{20,40})\s*$/.exec(String(m.text || ''));
+    if (!mt) {
+      await say(m.chat.id, 'Salom! Men <b>Makhsudov AI Agent</b> ilovasiga kirish botiman.\nTelefondagi ilovada «Telegram orqali kirish» tugmasini bossangiz, shu yerga avtomatik kelasiz.');
+      return json(200, { ok: true });
+    }
+    const nonce = mt[1];
+    const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await mobileKey(nonce)).first();
+    if (!row || row.bot_id !== 'mobile' || row.expires_at < now) { await say(m.chat.id, '⌛ Kirish kaliti eskirgan. Ilovada «Telegram orqali kirish»ni qayta bosing.'); return json(200, { ok: true }); }
+    if (row.status !== 'wait') { await say(m.chat.id, 'Bu kirish so\'rovi allaqachon ishlatilgan. Ilovada qayta boshlang.'); return json(200, { ok: true }); }
+    await say(m.chat.id, `📱 Telefondagi <b>Makhsudov AI Agent</b> ilovasi hisobingizga kirmoqchi.\n\nIlovada ko'rinayotgan kod: <b>${await checkCode(nonce)}</b>\n\nKod bir xil bo'lsa va ilovani o'zingiz ochgan bo'lsangiz, tasdiqlang. Boshqa birov yuborgan havola bo'lsa, <b>rad eting</b>.`, {
+      reply_markup: { inline_keyboard: [[{ text: '✅ Ha, bu menman', callback_data: 'mc:' + nonce }, { text: '✖️ Rad etish', callback_data: 'mx:' + nonce }]] },
+    });
+    return json(200, { ok: true });
+  }
+
+  const cb = u.callback_query;
+  if (cb && cb.from && /^\d{1,15}$/.test(String(cb.from.id)) && /^m[cx]:[A-Za-z0-9_-]{20,40}$/.test(String(cb.data || ''))) {
+    const chat = cb.message && cb.message.chat && cb.message.chat.id;
+    const msgId = cb.message && cb.message.message_id;
+    const answer = (text) => tgCall(env, 'answerCallbackQuery', { callback_query_id: cb.id, text });
+    const edit = (text, extra = {}) => (chat && msgId ? tgCall(env, 'editMessageText', { chat_id: chat, message_id: msgId, text, parse_mode: 'HTML', ...extra }) : null);
+    if (await limited(db, 'mhook:' + cb.from.id, 30, 3600000, now)) { await answer('Juda ko\'p urinish'); return json(200, { ok: true }); }
+    const accept = cb.data.startsWith('mc:');
+    const nonce = cb.data.slice(3);
+    const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await mobileKey(nonce)).first();
+    if (!row || row.bot_id !== 'mobile' || row.expires_at < now) { await answer('Kalit eskirgan'); await edit('⌛ Kirish kaliti eskirgan. Ilovada qayta boshlang.'); return json(200, { ok: true }); }
+    // atomar da'vo: so'rov faqat bir marta tasdiqlanadi
+    const claimed = await db.prepare('UPDATE logins SET status = ? WHERE nonce_hash = ? AND status = ?').bind(accept ? 'busy' : 'denied', row.nonce_hash, 'wait').run();
+    if (Number(claimed && claimed.meta && claimed.meta.changes != null ? claimed.meta.changes : 1) !== 1) { await answer('Allaqachon bajarilgan'); return json(200, { ok: true }); }
+    if (!accept) { await answer('Rad etildi'); await edit('✖️ Kirish rad etildi.'); return json(200, { ok: true }); }
+    const user = { id: String(cb.from.id), first_name: str(cb.from.first_name, 64), last_name: str(cb.from.last_name, 64), username: str(cb.from.username, 64) };
+    const { account, isNew } = await upsertAccount(db, user, now);
+    // Bu odam egasi bo'lgan kompyuterlar hisobga ulanadi (Mini App'dagi kabi, lekin menyu tugmasisiz)
+    await db.prepare('UPDATE links SET tg_id = ?, linked_at = ? WHERE owner_tg = ? AND (tg_id IS NULL OR tg_id <> ?)').bind(user.id, now, user.id, user.id).run();
+    const session = await newSession(db, user.id, 'mobile', now);
+    await db.prepare('UPDATE logins SET status = ?, tg_id = ?, session = ? WHERE nonce_hash = ?').bind(isNew ? 'new' : 'ok', user.id, session, row.nonce_hash).run();
+    await answer('Ulandi ✅');
+    await edit(`✅ <b>${str(account.first_name || user.first_name || 'Hisob', 40).replace(/[<>&]/g, '')}</b>, telefon ulandi.\nIlovaga qayting, u o'zi ochiladi.`, { reply_markup: backBtn(req.url) });
+    return json(200, { ok: true });
+  }
+  return json(200, { ok: true });
+}
+
+/** Admin (ADMIN_TOKEN) bir marta chaqiradi: Telegram webhook'ni shu serverga yo'naltiradi. */
+async function mobileSetup(req, env) {
+  const t = String(req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (!env.ADMIN_TOKEN || !safeEq(t, env.ADMIN_TOKEN)) return json(401, { ok: false, error: 'admin kaliti kerak' });
+  if (!env.LOGIN_BOT_TOKEN) return json(409, { ok: false, error: 'LOGIN_BOT_TOKEN sozlanmagan: npx wrangler secret put LOGIN_BOT_TOKEN' });
+  const hook = `${new URL(req.url).origin}/api/tg/hook`;
+  const r = await tgCall(env, 'setWebhook', { url: hook, secret_token: await hookSecret(env), allowed_updates: ['message', 'callback_query'], drop_pending_updates: true });
+  const bot = await loginBotName(env);
+  return json(r && r.ok ? 200 : 502, { ok: !!(r && r.ok), bot: bot || null, webhook: hook, telegram: r && r.description ? r.description : undefined });
+}
+
+/** Ilovaga qaytish sahifasi: botdagi tugma shu yerga olib keladi, u ilovani ochadi. */
+function openPage() {
+  const html = '<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<meta http-equiv="refresh" content="0;url=makhsudov://pair"><title>Makhsudov AI Agent</title></head>'
+    + '<body><h2>Makhsudov AI Agent</h2><p>Ilova ochilmasa, tugmani bosing:</p>'
+    + '<p><a href="intent://pair#Intent;scheme=makhsudov;package=uz.makhsudov.agents.mobile;end"><b>Ilovani ochish</b></a></p></body></html>';
+  return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; base-uri 'none'; form-action 'none'", ...SEC } });
+}
+
 async function appAuth(req, env, now) {
   const db = env.DB;
   if (await limited(db, 'appauth:' + ipOf(req), 120, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish' });
@@ -619,6 +784,7 @@ async function sessionApi(req, env, url, now) {
   if (req.method !== 'POST') return json(404, { ok: false, error: 'topilmadi' });
   let b; try { b = await readBody(req, 32768); } catch { return json(400, { ok: false, error: 'json emas' }); }
 
+  if (p === '/api/pair/create') return pairCreate(db, s, now);
   if (p === '/api/logout') { await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(s.tokenHash).run(); return json(200, { ok: true }); }
   if (p === '/api/command') {
     const l = await myLink(b.i);
@@ -671,6 +837,13 @@ export async function accountsRoute(req, env, url, now) {
   if (p === '/api/login/start') return req.method === 'POST' ? loginStart(req, env, now) : json(405, { ok: false });
   if (p === '/api/login/confirm') return req.method === 'POST' ? loginConfirm(req, env, now) : json(405, { ok: false });
   if (p === '/api/login/poll') return req.method === 'GET' ? loginPoll(req, env, url, now) : json(405, { ok: false });
+  if (p === '/api/pair/redeem') return req.method === 'POST' ? pairRedeem(req, env, now) : json(405, { ok: false });
+  if (p === '/api/mobile/config') return req.method === 'GET' ? mobileConfig(env) : json(405, { ok: false });
+  if (p === '/api/mobile/start') return req.method === 'POST' ? mobileStart(req, env, now) : json(405, { ok: false });
+  if (p === '/api/mobile/poll') return req.method === 'GET' ? mobilePoll(req, env, url, now) : json(405, { ok: false });
+  if (p === '/api/mobile/setup') return req.method === 'POST' ? mobileSetup(req, env) : json(405, { ok: false });
+  if (p === '/api/tg/hook') return req.method === 'POST' ? mobileHook(req, env, now) : json(405, { ok: false });
+  if (p === '/open') return req.method === 'GET' ? openPage() : json(405, { ok: false });
   if (p === '/api/app/auth') return req.method === 'POST' ? appAuth(req, env, now) : json(405, { ok: false });
   if (p === '/api/live/request') return liveRequest(req, env, now);
   if (p === '/api/live/poll') return livePoll(req, env, url, now);
@@ -678,6 +851,6 @@ export async function accountsRoute(req, env, url, now) {
   if (p === '/api/live/result') return liveResult(req, env, now);
   if (p === '/api/instance/sync') return req.method === 'POST' ? instanceSync(req, env, now) : json(405, { ok: false });
   if (p === '/api/instance/ws') return req.method === 'GET' ? instanceWs(req, env, url, now) : json(405, { ok: false });
-  if (['/api/me', '/api/state', '/api/logout', '/api/command', '/api/profile', '/api/memory'].includes(p)) return sessionApi(req, env, url, now);
+  if (['/api/me', '/api/state', '/api/logout', '/api/command', '/api/profile', '/api/memory', '/api/pair/create'].includes(p)) return sessionApi(req, env, url, now);
   return null;
 }

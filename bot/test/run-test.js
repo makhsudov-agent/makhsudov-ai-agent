@@ -483,6 +483,8 @@ async function sidecarGuardTests() {
     const r = await g.ensure({ wait: 60, step: 10 });
     assert(!r.ok && /internet/.test(r.reason), r.reason);
     assert.strictEqual(spawned.length, 0);
+    fs.writeFileSync(logFile, 'Cannot send requests while disconnected\n');
+    assert(/internet/.test(g.lastProblem()), 'disconnected xatosi ham internet sababi deb ko‘rsatiladi');
     fs.writeFileSync(logFile, 'Agent Telegram akkaunti ulanmagan (sessiya chiqib ketgan).\n2026-12-18T10:00:00 sidecar to\'xtadi (kod 4)\n');
     assert(/Sozlash ustasi.*Agent hisobi/.test(g.lastProblem()), g.lastProblem());
   });
@@ -1092,7 +1094,7 @@ async function mainScenario() {
     await S.waitDone(24);
     await sleep(1200);
     assert.strictEqual(S.mock.state.voices.length, base + 1, 'TTS xatosida ovoz yuborilmaydi');
-    assert(S.output.includes('TTS xato') || fs.readdirSync(S.dirs.logs).map((f) => fs.readFileSync(path.join(S.dirs.logs, f), 'utf8')).join('').includes('TTS xato'), 'xato logga yozilishi kerak');
+    await waitFor(() => S.output.includes('TTS xato') || fs.readdirSync(S.dirs.logs).map((f) => fs.readFileSync(path.join(S.dirs.logs, f), 'utf8')).join('').includes('TTS xato'), 'TTS xato logga yozilishi');
     await S.owner('/holat');
     await S.waitText((t) => t.includes('🔊 Ovozli javob: har doim') || t.includes('🔊 Ovozli javob: on'), '/holat da ovozli javob holati');
     await S.owner('/ovoz auto');
@@ -1496,7 +1498,8 @@ async function callScenario() {
   let failed = false;
   const c = async (n, f) => { const before = anyFail; await check(n, f); if (anyFail && !before) failed = true; };
   const base = `http://127.0.0.1:${callPort}`;
-  const post = (p, body, headers = {}) => req(base + p, { method: 'POST', headers: { 'x-call-secret': SECRET, ...headers }, body });
+  // x-call-user: bot egasini (111) taniydi; bu sarlavhasiz suhbatdosh «mehmon» hisoblanadi (test/calls-test.js)
+  const post = (p, body, headers = {}) => req(base + p, { method: 'POST', headers: { 'x-call-secret': SECRET, 'x-call-user': '111', ...headers }, body });
   const wav = Buffer.alloc(4000, 1);
 
   await c('qo\'ng\'iroq: /qongiroq sidecar\'ga sir bilan so\'rov yuboradi; ko\'prik sirsiz so\'rovni rad etadi', async () => {
@@ -1510,7 +1513,7 @@ async function callScenario() {
   });
 
   await c('qo\'ng\'iroq: gap -> STT -> miya (Gemini) -> TTS -> PCM; TASK jamoaga topshiriladi', async () => {
-    assert.strictEqual((await post('/event', JSON.stringify({ event: 'started' }))).status, 200);
+    assert.strictEqual((await post('/event', JSON.stringify({ event: 'started', user_id: 111 }))).status, 200);
     await S.waitText((t) => t.includes('Qo\'ng\'iroq ulandi'), 'ulandi xabari');
     const gr = await post('/greet', '');
     assert.strictEqual(gr.status, 200);
@@ -1603,7 +1606,7 @@ async function callScenario() {
     await waitFor(() => sidecarReqs.some((x) => x.url === '/call'), '/call so\'rovi');
     assert(!S.texts().join('\n').includes('CALL:'), 'CALL: qatori Telegramga chiqmasligi kerak');
     // sidecar qo'ng'iroq ulanganini aytadi: salomlashish savolni o'z ichiga oladi
-    await post('/event', JSON.stringify({ event: 'started' }));
+    await post('/event', JSON.stringify({ event: 'started', user_id: 111 }));
     const gr = await post('/greet', '');
     assert.strictEqual(gr.status, 200);
     const said = decodeURIComponent(gr.headers['x-reply']);

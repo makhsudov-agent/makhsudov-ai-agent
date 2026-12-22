@@ -35,18 +35,21 @@ const TOOLS = [{
   ],
 }];
 
+/** Mehmon (egasidan boshqa odam) bilan suhbat: faqat qo'ng'iroqni tugatish vositasi. Xotira, holat va topshiriqlar berilmaydi. */
+const GUEST_TOOLS = [{ functionDeclarations: TOOLS[0].functionDeclarations.filter((f) => f.name === 'qongiroqni_tugat').map((f) => ({ ...f, description: 'Suhbat tugasa yoki suhbatdosh xayrlashsa, xayrlashib bo\'lgach qo\'ng\'iroqni tugatadi.' })) }];
+
 function frame(type, payload = Buffer.alloc(0)) {
   const h = Buffer.alloc(5); h[0] = type; h.writeUInt32BE(payload.length, 1);
   return Buffer.concat([h, payload]);
 }
 
 /** Setup xabari. optional=true: sessionResumption (+handle) va contextWindowCompression qo'shiladi. */
-function buildSetup({ model, voice, instruction, silenceMs, optional, handle, startSens = 'START_SENSITIVITY_LOW', endSens = 'END_SENSITIVITY_HIGH' }) {
+function buildSetup({ model, voice, instruction, silenceMs, optional, handle, guest = false, startSens = 'START_SENSITIVITY_LOW', endSens = 'END_SENSITIVITY_HIGH' }) {
   const setup = {
     model: `models/${model}`,
     generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
     systemInstruction: { parts: [{ text: instruction }] },
-    tools: TOOLS,
+    tools: guest ? GUEST_TOOLS : TOOLS,
     // START LOW: telefon shovqini va aks-sado agentning gapini bo'lib qo'ymaydi (HIGH da ovoz o'z-o'zidan uzilib qolardi)
     realtimeInputConfig: { automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: startSens, endOfSpeechSensitivity: endSens, prefixPaddingMs: 200, silenceDurationMs: silenceMs } },
     inputAudioTranscription: {}, outputAudioTranscription: {},
@@ -96,7 +99,7 @@ function createLive({ cfg, log = console, onTask, onTurn, onTool = null, WebSock
       const fail = (e) => { if (ready) return; clearTimeout(timer); try { ws.close(); } catch { /* yopilgan */ } reject(e); };
       timer = setTimeout(() => fail(new Error('Live ulanish vaqti tugadi')), CONNECT_MS);
       ws.onopen = () => {
-        try { ws.send(JSON.stringify(buildSetup({ model: s.model, voice: s.voice, instruction: s.instruction, silenceMs: s.silenceMs, optional: s.optional, handle: s.handle, startSens: s.startSens, endSens: s.endSens }))); }
+        try { ws.send(JSON.stringify(buildSetup({ model: s.model, voice: s.voice, instruction: s.instruction, silenceMs: s.silenceMs, optional: s.optional, handle: s.handle, guest: s.guest, startSens: s.startSens, endSens: s.endSens }))); }
         catch (e) { fail(e); }
       };
       ws.onmessage = async (e) => {
@@ -119,12 +122,12 @@ function createLive({ cfg, log = console, onTask, onTurn, onTool = null, WebSock
   }
 
   /** Yangi Live sessiyasi. { id, model, resumable } yoki xato tashlaydi (sidecar oddiy rejimga o'tadi). */
-  async function start({ instruction, kickoff = '', voice = cfg.CALL_LIVE_VOICE || cfg.GEMINI_TTS_VOICE || 'Aoede', stream = false }) {
+  async function start({ instruction, kickoff = '', voice = cfg.CALL_LIVE_VOICE || cfg.GEMINI_TTS_VOICE || 'Aoede', stream = false, guest = false }) {
     if (!available()) throw new Error('Live rejimi mavjud emas');
     const model = await pickModel();
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const s = {
-      id, ws: null, model, voice, instruction, silenceMs: Number(cfg.CALL_LIVE_SILENCE_MS) || 700,
+      id, ws: null, model, voice, instruction, guest: guest !== false, silenceMs: Number(cfg.CALL_LIVE_SILENCE_MS) || 700,
       optional: !optionalRejected, handle: '', resumable: false, resumes: 0, reconnecting: false,
       closed: false, events: [], waiter: null, pending: [], pendingBytes: 0, lastChunk: 0, segIdx: 0, flushTimer: null,
       inTx: '', outTx: '', endAfterTurn: false, firstAudio: false, createdAt: Date.now(),
@@ -224,6 +227,7 @@ function createLive({ cfg, log = console, onTask, onTurn, onTool = null, WebSock
     if (m.toolCall) {
       // Vositalar: topshiriq va uzish darhol; holat/xotira kabi so'rovlar bot ichida bajariladi (eng ko'pi 6 s)
       const run = async (fc) => {
+        if (s.guest && fc.name !== 'qongiroqni_tugat') return 'bu vosita bu suhbatda mavjud emas'; // model o'zi so'rasa ham server tomonda yopiq
         if (fc.name === 'jamoaga_topshir') { try { onTask?.(String(fc.args?.vazifa || '')); return 'jamoaga topshirildi'; } catch { return 'topshirib bo\'lmadi'; } }
         if (fc.name === 'qongiroqni_tugat') { s.endAfterTurn = true; return 'xayrlashib, uzaman'; }
         if (!onTool) return 'bu vosita hozir mavjud emas';

@@ -185,3 +185,8 @@ textarea { resize: vertical; min-height: 96px; }
   .toast { bottom: 28px; left: 264px; }
 }
 @media (prefers-reduced-motion: reduce) { .gate-mark { animation: none; } .q { transition: none; } }
+
+/* telefon ulash kodi */
+.pair-code{font:700 28px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;margin:12px 0 4px;user-select:all;text-align:center}
+/* Android ilovasi: tizim paneli ostida, pastki navigatsiya uchun joy */
+html.native body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}

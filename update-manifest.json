@@ -1,21 +1,24 @@
 {
-  "latestVersion": "4.0.0",
-  "currentVersion": "4.0.0",
-  "releaseName": "Makhsudov AI Agent 4.0.0",
-  "releaseDate": "2026-12-21",
+  "latestVersion": "4.5.1",
+  "currentVersion": "4.5.1",
+  "releaseName": "Makhsudov AI Agent 4.5.1",
+  "releaseDate": "2026-12-22",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v4.0.0/Makhsudov-AI-Agent-Setup-4.0.0.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v4.0.0",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v4.5.1/Makhsudov-AI-Agent-Setup-4.5.1.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v4.5.1",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
-  "assetSize": "114.1 MB",
-  "assetBytes": 119635464,
-  "sha256": "64e99f9eaa2ff61f304bd4d25ce6727abeef08b18523b62543507e080d1b427b",
+  "assetSize": "",
+  "assetBytes": 0,
+  "sha256": "",
   "urgent": false,
   "changelog": [
-    "Upgrade Studio: faqat Telegram egasi tasdig'i bilan alohida AI chat, explicit CLI engine, Safe/full upgrade confirm va MCP/plugin/skill katalogi.",
-    "Ikkinchi miya / Obsidian: vault topish va ulanish, lokal eksport import, FTS qidiruv va agent xotirasiga bog'lanish; maxfiylik va ZIP protections.",
-    "Avtonom setup: dependency tekshiruvi, rasmiy manbadan o'rnatish, retry/skip/stop, Obsidian va MCP ulanishi.",
-    "Adaptiv ish oqimi: vazifa hajmiga qarab kichik/orta/katta/account yo'nalishi, token tejamkorligi va jobb xarajat hisobi.",
-    "Renderer va release: chat/settings/brain UI upgrade, local emoji font, owner gate hardening, SHA-256 manifest va ZIP secret scan."
+    "Yangilanish: yangi versiya chiqqanda dastur o'zi xabar beradi. Bir bosishda yuklab oladi, tekshiradi, o'rnatadi va qayta ochiladi. Internet uzilsa, kelgan joyidan davom etadi.",
+    "Agent hisobi: ovozli va video qo'ng'iroq, kiruvchi qo'ng'iroqqa javob, qo'ng'iroqlar tarixi.",
+    "Xabarlar: matn bezagi, stiker va GIF, o'yinlar, ovozsiz va rejali yuborish, iqtibos bilan javob, bot tugmalari.",
+    "Suhbatlar: jildlar, guruh mavzulari, kanal izohlari, hikoyalar, sanaga o'tish, Telegramdan qidirish.",
+    "Guruh va kanal: yaratish, a'zolar va adminlar, ruxsatlar, taklif havolalari, amallar tarixi.",
+    "Bir nechta Telegram hisobi: qo'shish va almashtirish.",
+    "Upgrade Studio, Ikkinchi miya (Obsidian) va dasturlarni o'zi sozlaydigan yordamchi.",
+    "Butun dasturda yangi dizayn va ikonkalar."
   ]
 }

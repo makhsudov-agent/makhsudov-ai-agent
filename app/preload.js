@@ -65,9 +65,14 @@ contextBridge.exposeInMainWorld('desktopAPI', {
 
   // App Metadata & Updater
   getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
-  checkUpdate: (opts) => ipcRenderer.invoke('updater:check', opts),
+  checkUpdate: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
-  applyUpdate: () => ipcRenderer.invoke('updater:apply'),
+  applyUpdate: (opts) => ipcRenderer.invoke('updater:apply', { force: Boolean(opts && opts.force) }),
+  onUpdateAvailable: (cb) => {
+    const handler = (_, info) => cb(info);
+    ipcRenderer.on('updater:available', handler);
+    return () => ipcRenderer.removeListener('updater:available', handler);
+  },
   onUpdateProgress: (cb) => {
     const handler = (_, progress) => cb(progress);
     ipcRenderer.on('updater:download-progress', handler);
@@ -82,8 +87,9 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   setupStatus: () => ipcRenderer.invoke('setup:status'),
   setupRead: () => ipcRenderer.invoke('setup:read'),
   setupSave: (payload) => ipcRenderer.invoke('setup:save', payload),
-  accountStatus: () => ipcRenderer.invoke('account:status'),
-  accountLink: (apiId, apiHash) => ipcRenderer.invoke('account:link', { apiId, apiHash }),
+  accountStatus: (accountId = 'primary') => ipcRenderer.invoke('account:status', { accountId }),
+  accountLink: (apiId, apiHash, accountId = '') => ipcRenderer.invoke('account:link', { apiId, apiHash, accountId }),
+  accountLinkAdditional: (accountId) => ipcRenderer.invoke('account:link', { accountId }),
   account2faSubmit: (password) => ipcRenderer.invoke('account:2faSubmit', { password }),
   account2faCancel: () => ipcRenderer.invoke('account:2faCancel'),
   onAccount2faRequest: (cb) => {
@@ -101,6 +107,18 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   accountStageData: (dataUrl) => ipcRenderer.invoke('account:stageData', { dataUrl }),
   accountStageAudio: (dataUrl) => ipcRenderer.invoke('account:stageAudio', { dataUrl }),
   accountSaveMedia: (dataUrl, name) => ipcRenderer.invoke('account:saveMedia', { dataUrl, name }),
+  accountSaveText: (text, name, format) => ipcRenderer.invoke('account:saveText', { text, name, format }),
+  accountNotify: (note) => ipcRenderer.invoke('account:notify', note),
+  onAccountNotify: (cb) => {
+    const handler = (_, id) => cb(id);
+    ipcRenderer.on('account:notify-open', handler);
+    return () => ipcRenderer.removeListener('account:notify-open', handler);
+  },
+  onCallState: (cb) => {
+    const handler = (_, snapshot) => cb(snapshot);
+    ipcRenderer.on('call:state', handler);
+    return () => ipcRenderer.removeListener('call:state', handler);
+  },
   accountRead: (file) => ipcRenderer.invoke('account:read', { file }),
   engineStatus: () => ipcRenderer.invoke('engine:status'),
   engineInstall: (kind) => ipcRenderer.invoke('engine:install', kind),

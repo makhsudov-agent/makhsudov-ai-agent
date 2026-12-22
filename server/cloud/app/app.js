@@ -6,6 +6,9 @@
  */
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp;
+  // Android ilovasi (WebView) o'zining ko'prigini beradi: sessiya telefonda saqlanadi, Telegram kerak emas
+  const native = window.MakhsudovNative || null;
+  const nat = (fn, ...a) => { try { return native && native[fn] ? native[fn](...a) : null; } catch { return null; } };
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (v) => '$' + (Number(v) || 0).toFixed(2);
@@ -31,7 +34,7 @@
   const startParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
   const loginNonce = qs.get('login') || (startParam.startsWith('login_') ? startParam.slice(6) : '');
   let inst = (qs.get('i') || (startParam.startsWith('i_') ? startParam.slice(2) : '') || store('get', 'mk_i') || '').toLowerCase();
-  let session = store('get', 'mk_s', true) || '';
+  let session = native ? String(nat('getSession') || '') : (store('get', 'mk_s', true) || '');
   let me = null;
   let view = null;
   let kind = 'task';
@@ -81,11 +84,12 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && native && session) { nat('sessionExpired'); }
     if (res.status === 401 && !retried && inst && tg && tg.initData) { session = ''; await authByInstance(); return call(path, body, true); }
     if (!res.ok || data.ok === false) { const e = new Error(data.error || ('Xato ' + res.status)); e.status = res.status; throw e; }
     return data;
   }
-  function setSession(s) { session = s || ''; if (s) store('set', 'mk_s', true, s); else store('del', 'mk_s', true); }
+  function setSession(s) { if (native) return; session = s || ''; if (s) store('set', 'mk_s', true, s); else store('del', 'mk_s', true); }
   function setInst(i) { inst = String(i || '').toLowerCase(); if (inst) store('set', 'mk_i', false, inst); }
 
   async function authByInstance() {
@@ -98,6 +102,11 @@
 
   // ------------------------------------------------------------------ kirish
   async function start() {
+    if (native) {
+      document.documentElement.classList.add('native');
+      if (!session) { nat('showPairing'); return gate('Telefonni hisobga ulang…'); }
+      return openApp();
+    }
     setupTelegram();
     if (!tg || !tg.initData) return gate('Bu ilova Telegram ichida ochiladi: botingizdagi «Boshqaruv» tugmasini bosing.', true);
     if (loginNonce && !store('get', 'mk_done_' + loginNonce, true)) return confirmLogin();
@@ -158,7 +167,11 @@
 
   async function openApp() {
     gate('Yuklanmoqda…');
-    try { await loadMe(); } catch (e) { return gate(e.message, true, true); }
+    try { await loadMe(); } catch (e) {
+      const c = !e.status ? readCache() : null;
+      if (!c) return gate(!e.status ? 'Internet yo\'q. Ulanishni tekshirib, qayta urinib ko\'ring.' : e.message, true, true);
+      me = c.me; if (c.view) view = c.view;
+    }
     if (!inst && me.instances.length) setInst(me.instances[0].id);
     $('gate').hidden = true; $('loginDone').hidden = true; $('app').hidden = false;
     renderAccount();
@@ -169,18 +182,25 @@
 
   async function loadMe() {
     me = await call('/api/me');
+    writeCache();
     return me;
   }
+  // Oxirgi holat telefonda saqlanadi: internet bo'lmasa ham ilova oxirgi ma'lumotni ko'rsatadi
+  function readCache() { try { const c = JSON.parse(store('get', 'mk_cache') || 'null'); return c && c.me ? c : null; } catch { return null; } }
+  function writeCache() { try { store('set', 'mk_cache', false, JSON.stringify({ me, view, at: Date.now() })); } catch { /* */ } }
 
   // ------------------------------------------------------------------ holat
   async function refresh() {
     if (!inst) { renderNoComputer(); return; }
     try {
       view = await call('/api/state?i=' + encodeURIComponent(inst));
+      writeCache();
       render();
     } catch (e) {
       if (e.status === 404) { renderNoComputer(); return; }
-      setLive(false, 'aloqa yo\'q');
+      const c = readCache();
+      if (!view && c && c.view) { view = { ...c.view, online: false }; render(); }
+      setLive(false, 'aloqa yo\'q' + (c && c.at ? ' · ' + ago(c.at) : ''));
     }
   }
   function schedule() {
@@ -468,12 +488,37 @@
   $('logout').addEventListener('click', async () => {
     if (!await confirmBox('Bu qurilmada hisobdan chiqasizmi? Kompyuterdagi agent ishlashda davom etadi.')) return;
     try { await call('/api/logout', {}); } catch { /* */ }
+    store('del', 'mk_cache');
+    if (native) { nat('logout'); return; }
     setSession(''); clearInterval(pollT);
     gate('Hisobdan chiqdingiz. Qayta kirish uchun botdagi «Boshqaruv» tugmasini bosing.', false);
     try { tg.close(); } catch { /* */ }
   });
   $('gateRetry').addEventListener('click', () => { $('gateRetry').hidden = true; start(); });
   $('live').addEventListener('click', () => { haptic(); refresh(); });
+
+  // ------------------------------------------------------------------ boshqa qurilmani ulash
+  let pairT = 0;
+  $('pairBtn').addEventListener('click', async () => {
+    $('pairBtn').disabled = true;
+    try {
+      const r = await call('/api/pair/create', {});
+      $('pairCode').textContent = r.code; $('pairBox').hidden = false; haptic('ok');
+      clearInterval(pairT);
+      const tick = () => {
+        const left = Math.max(0, Math.round((r.expiresAt - Date.now()) / 1000));
+        $('pairLeft').textContent = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} amal qiladi` : 'Kod eskirdi, yangisini oling';
+        if (!left) clearInterval(pairT);
+      };
+      tick(); pairT = setInterval(tick, 1000);
+    } catch (e) { haptic('err'); toast(e.message); }
+    finally { $('pairBtn').disabled = false; }
+  });
+  if (native) {
+    $('nativeCard').hidden = false;
+    $('nativeVer').textContent = 'Android ilova ' + (nat('appVersion') || '');
+    $('nativeUpd').addEventListener('click', () => nat('checkUpdate'));
+  }
 
   start();
 })();

@@ -11,7 +11,7 @@
  * - Fayl tizimi, audio va tashqi vositalar bilan integratsiya
  */
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Notification, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
@@ -21,6 +21,8 @@ const { panelRequest } = require('./panel-proxy');
 const setupTools = require('./setup-tools');
 const { mergeMissingEnv, migrateSession } = require('./runtime-config');
 const { normalizeDialerTarget } = require('./dialer');
+const { createCallWatch, textExport } = require('./call-watch');
+const { downloadPackage, packageProblem, isDownloaded, busyReason, createUpdateWatch, cleanOld } = require('./update-download');
 const { stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
 const { createAccount2faSignalParser, normalizeAccount2faPassword } = require('./account-auth');
 
@@ -647,6 +649,41 @@ const GHOST_KEYS = {
   deleted: ['GHOST_SAVE_DELETED', true], edits: ['GHOST_SAVE_EDITS', true], offline: ['GHOST_OFFLINE', true],
   groups: ['GHOST_GROUPS', false], voice_reply: ['GHOST_VOICE_REPLY', false],
 };
+const GHOST_VALUE_KEYS = new Set(['auto_reply', 'max_replies_minute', 'reply_cooldown_ms', 'auto_reply_rules', 'auto_reply_blocked']);
+function cleanGhostRules(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 100).map((rule, index) => ({
+    id: String(rule?.id || `rule-${index + 1}`).replace(/[\u0000-\u001f]/g, '').slice(0, 80),
+    peer: String(rule?.peer || '').trim().slice(0, 80),
+    keywords: Array.isArray(rule?.keywords)
+      ? rule.keywords.map((word) => String(word || '').trim()).filter(Boolean).slice(0, 20).map((word) => word.slice(0, 100))
+      : [],
+    text: String(rule?.text || '').slice(0, 1000),
+    mode: ['off', 'confirm', 'auto'].includes(String(rule?.mode || '').toLowerCase()) ? String(rule.mode).toLowerCase() : 'confirm',
+    enabled: rule?.enabled !== false,
+  })).filter((rule) => (!rule.peer || /^\d{5,15}$/.test(rule.peer)) && (rule.peer || rule.keywords.length));
+}
+function cleanGhostBlocked(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((id) => String(id || '').trim()).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500);
+}
+function cleanGhostValue(key, value) {
+  if (key === 'auto_reply') {
+    const mode = String(value || 'confirm').toLowerCase();
+    return ['off', 'confirm', 'auto'].includes(mode) ? mode : 'confirm';
+  }
+  if (key === 'max_replies_minute') {
+    const number = Number(value);
+    return Math.max(1, Math.min(20, Number.isFinite(number) ? Math.floor(number) : 5));
+  }
+  if (key === 'reply_cooldown_ms') {
+    const number = Number(value);
+    return Math.max(0, Math.min(300000, Number.isFinite(number) ? Math.floor(number) : 30000));
+  }
+  if (key === 'auto_reply_rules') return cleanGhostRules(value);
+  if (key === 'auto_reply_blocked') return cleanGhostBlocked(value);
+  return value;
+}
 function parseEnvText(raw) {
   const vars = {};
   for (let line of String(raw || '').split(/\r?\n/)) {
@@ -669,23 +706,29 @@ function readGhostSettings() {
   const notifyStrangers = String(vars.NOTIFY_STRANGERS ?? '1') !== '0';
   const out = {};
   for (const [k, [envKey, def]] of Object.entries(GHOST_KEYS)) out[k] = flag(envKey, def === null ? notifyStrangers : def);
-  try {
-    const file = JSON.parse(fs.readFileSync(ghostFile(), 'utf8'));
-    for (const k of Object.keys(GHOST_KEYS)) if (typeof file[k] === 'boolean') out[k] = file[k];
-  } catch { /* fayl yo'q: .env / standart */ }
+  let file = {};
+  try { file = JSON.parse(fs.readFileSync(ghostFile(), 'utf8')) || {}; } catch { /* fayl yo'q: .env / standart */ }
+  for (const k of Object.keys(GHOST_KEYS)) if (typeof file[k] === 'boolean') out[k] = file[k];
+  out.auto_reply = cleanGhostValue('auto_reply', file.auto_reply ?? vars.GHOST_AUTO_REPLY ?? 'confirm');
+  out.max_replies_minute = cleanGhostValue('max_replies_minute', file.max_replies_minute ?? vars.MAX_REPLIES_MINUTE ?? 5);
+  out.reply_cooldown_ms = cleanGhostValue('reply_cooldown_ms', file.reply_cooldown_ms ?? vars.REPLY_COOLDOWN_MS ?? 30000);
+  out.auto_reply_rules = cleanGhostRules(file.auto_reply_rules);
+  out.auto_reply_blocked = cleanGhostBlocked(file.auto_reply_blocked);
   return out;
 }
-/** Faqat ma'lum kalitlarning boolean qiymatlari yoziladi; fayldagi boshqa maydonlar (max_mb, keep_days) saqlanadi. */
+/** Faqat allowlist'dagi boolean va boshqarish maydonlari yoziladi; Fayldagi boshqa maydonlar saqlanadi. */
 function saveGhostSettings(patch = {}) {
   let cur = {};
   try { cur = JSON.parse(fs.readFileSync(ghostFile(), 'utf8')) || {}; } catch { cur = {}; }
   const next = { ...readGhostSettings(), ...cur };
   for (const k of Object.keys(GHOST_KEYS)) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+  for (const k of GHOST_VALUE_KEYS) if (patch[k] !== undefined) next[k] = cleanGhostValue(k, patch[k]);
   fs.mkdirSync(path.dirname(ghostFile()), { recursive: true });
   const tmp = ghostFile() + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
   fs.renameSync(tmp, ghostFile());
-  appendLog('system', `👻 Agent hisobi kuzatuvi sozlamalari yangilandi: ${Object.keys(patch).filter((k) => k in GHOST_KEYS).join(', ')}`);
+  const changedKeys = [...Object.keys(GHOST_KEYS), ...GHOST_VALUE_KEYS].filter((k) => k in patch);
+  appendLog('system', `👻 Agent hisobi kuzatuvi sozlamalari yangilandi: ${changedKeys.join(', ')}`);
   return readGhostSettings();
 }
 
@@ -1296,6 +1339,7 @@ ipcMain.handle('key:test', async (event, { provider, key }) => {
 });
 
 let pendingUpdate = null;
+let updateDownload = null; // bir vaqtda bitta yuklash
 
 function localUpdateManifest() {
   const currentVersion = app.getVersion();
@@ -1341,125 +1385,126 @@ async function readUpdateManifest() {
   try {
     return await updaterLib.fetchManifestWithFallback({ candidates, currentVersion: app.getVersion() });
   } catch (e) {
-    // Remote manbalar bo'lmasa, eskı lokal manifest bilan update offer qilmaymiz.
+    // Remote manbalar bo'lmasa, eski lokal manifest bilan update offer qilmaymiz.
     return { ...local, hasUpdate: false, updateConfigured: false, updateError: e.message || 'Update manifesti mavjud emas' };
   }
 }
 
-ipcMain.handle('updater:check', async (event, opts = {}) => {
-  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+const updatesDir = () => path.join(app.getPath('userData'), 'updates');
+const packageOf = (m) => ({ version: m.latestVersion, url: m.downloadUrl, sha256: m.sha256, bytes: m.assetBytes });
+
+async function checkForUpdate() {
+  const manifest = await readUpdateManifest();
+  const hasUpdate = !manifest.updateError && botLib('updater.js').isNewerVersion(manifest.latestVersion, manifest.currentVersion);
+  const updateConfigured = !manifest.updateError && !packageProblem(packageOf(manifest));
+  if (!hasUpdate && !manifest.updateError && !updateDownload) cleanOld(updatesDir(), []); // o'rnatib bo'lingan paket joy egallamasin
+  return {
+    ok: true, ...manifest, hasUpdate, updateConfigured,
+    downloaded: hasUpdate && updateConfigured && isDownloaded(updatesDir(), packageOf(manifest)),
+    downloading: Boolean(updateDownload),
+  };
+}
+
+/** O'tgan o'rnatish natijasi: yangi versiya ochilganda bir marta aytiladi. */
+function takeAppliedUpdate() {
+  const file = path.join(updatesDir(), 'last-apply.json');
+  let last;
+  try { last = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  try { fs.rmSync(file, { force: true }); } catch { /* keyingi safar */ }
+  if (!last || !last.to) return null;
+  if (last.to === app.getVersion()) return { ok: true, version: last.to };
+  let error = '';
   try {
-    const simulate = opts.simulate === true;
-    const manifest = simulate ? localUpdateManifest() : await readUpdateManifest();
-    if (simulate && opts.version) manifest.latestVersion = String(opts.version);
-    const hasUpdate = simulate
-      ? true
-      : !manifest.updateError && botLib('updater.js').isNewerVersion(manifest.latestVersion, manifest.currentVersion);
-    return {
-      ok: true,
-      ...manifest,
-      hasUpdate,
-      updateConfigured: !manifest.updateError && Boolean(manifest.downloadUrl && manifest.sha256),
-    };
-  } catch (e) { return { ok: false, error: e.message }; }
+    const line = fs.readFileSync(path.join(getRuntimeDirs().logDir, 'update-helper.log'), 'utf8').trim().split(/\r?\n/).pop() || '';
+    if (Date.parse(line.split(' ')[0]) >= Number(last.at || 0)) error = line.replace(/^\S+\s*/, '').slice(0, 200);
+  } catch { /* jurnal yo'q */ }
+  return { ok: false, version: last.to, error };
+}
+
+ipcMain.handle('updater:check', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ...await checkForUpdate(), applied: takeAppliedUpdate() }; }
+  catch (e) { return { ok: false, error: e.message }; }
 });
+
+// Yangi versiya chiqqanda: oynaga xabar, oyna yopiq yoki orqada bo'lsa Windows bildirishnomasi
+let updateNote = null;
+const updateWatch = createUpdateWatch({
+  check: checkForUpdate,
+  found: (res, isNew) => {
+    const live = mainWindow && !mainWindow.isDestroyed();
+    if (live) mainWindow.webContents.send('updater:available', { version: res.latestVersion });
+    if (!isNew) return;
+    appendLog('system', `Yangi versiya chiqdi: v${res.latestVersion}`);
+    if ((live && mainWindow.isFocused()) || !Notification.isSupported()) return;
+    updateNote = new Notification({ title: `Yangi versiya: ${res.latestVersion}`, body: 'Bosing: Yangilanishlar bo\'limi ochiladi va bir bosishda yangilanadi.', icon: ICON_PATH });
+    updateNote.on('click', () => { showMainWindow(); mainWindow?.webContents.send('updater:available', { version: res.latestVersion, open: true }); });
+    updateNote.show();
+  },
+});
+
+async function downloadUpdate(send) {
+  pendingUpdate = null; // yangisi tekshirilmaguncha eski paket o'rnatilmaydi
+  const manifest = await readUpdateManifest();
+  if (manifest.updateError) return { ok: false, error: `Yangilanish serveriga ulanib bo'lmadi: ${manifest.updateError}` };
+  if (!botLib('updater.js').isNewerVersion(manifest.latestVersion, app.getVersion())) return { ok: false, error: 'Yangi versiya yo\'q: sizda eng so\'nggisi o\'rnatilgan.' };
+  let sentAt = 0;
+  const done = await downloadPackage({
+    dir: updatesDir(), ...packageOf(manifest),
+    onProgress: (p) => {
+      const t = Date.now();
+      if (p.state === 'loading' && p.received < p.total && t - sentAt < 200) return;
+      sentAt = t; send(p);
+    },
+  });
+  pendingUpdate = { path: done.path, version: manifest.latestVersion, sha256: String(manifest.sha256).toLowerCase(), verified: true };
+  appendLog('success', `Yangilanish tayyor va SHA-256 bilan tekshirildi: v${manifest.latestVersion}${done.reused ? ' (avval yuklangan)' : ''}`);
+  return { ok: true, readyToInstall: true, version: manifest.latestVersion };
+}
 
 ipcMain.handle('updater:download', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
-  // Eski paketni yangisini yuklash xatoligida ham apply qilmaslik kerak.
-  pendingUpdate = null;
-  const manifest = await readUpdateManifest();
-  if (manifest.updateError) return { ok: false, error: `Update manifestini bo'lmadi: ${manifest.updateError}` };
-  if (!manifest.downloadUrl) return { ok: false, error: 'Avtomatik update manzili sozlanmagan. Yangi release’ni manuel yuklang.' };
-  if (!/^[0-9a-f]{64}$/i.test(String(manifest.sha256 || ''))) {
-    return { ok: false, error: 'Update paketining SHA-256 turi sozlanmagan. Xavfsizlik uchun manuel yuklang.' };
-  }
-  let url;
-  try { url = new URL(manifest.downloadUrl); } catch { return { ok: false, error: 'Update manzili noto‘g‘ri.' }; }
-  if (url.protocol !== 'https:' || !/\.exe$/i.test(url.pathname)) {
-    return { ok: false, error: 'Faqat HTTPS orqali .exe installer yuklanishini qo‘llab-quvvatlaymiz.' };
-  }
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const hardMax = 500 * 1024 * 1024;
-  const expectedBytes = Number(manifest.assetBytes) > 0 ? Number(manifest.assetBytes) : 0;
-  const maxBytes = expectedBytes ? Math.min(expectedBytes, hardMax) : hardMax;
-  if (expectedBytes > hardMax) return { ok: false, error: 'Update paketi haddan tashqari katta.' };
-  let response;
-  try { response = await fetch(url, { signal: AbortSignal.timeout(120000) }); } catch { return { ok: false, error: 'Update serveriga ulanib bo‘lmayapti.' }; }
-  if (!response.ok || !response.body) return { ok: false, error: `Update yuklanmadi (HTTP ${response.status}).` };
-  try {
-    const finalUrl = new URL(response.url || url.toString());
-    // GitHub signed asset URL'lari .exe kengaytmasiz bo'lishi mumkin.
-    // Asosiy manifest URL'i .exe va HTTPS; yakuniy manzil ham HTTPS bo'lsa yetarli,
-    // paketni SHA-256 bilan tekshiramiz.
-    if (finalUrl.protocol !== 'https:') return { ok: false, error: 'Update yuklanish manzili HTTPS emas.' };
-  } catch { return { ok: false, error: 'Update yuklanish manzili noto‘g‘ri.' }; }
-  const declared = Number(response.headers.get('content-length') || 0);
-  if (declared > maxBytes || (expectedBytes && declared && declared !== expectedBytes)) return { ok: false, error: 'Update paketining hajmi manifestga mos emas.' };
-  const dir = path.join(app.getPath('userData'), 'updates');
-  fs.mkdirSync(dir, { recursive: true });
-  const target = path.join(dir, `v${String(manifest.latestVersion).replace(/[^A-Za-z0-9._-]/g, '_')}-${path.basename(url.pathname).replace(/[^A-Za-z0-9._-]/g, '_')}`);
-  const part = `${target}.part`;
-  try { fs.rmSync(part, { force: true }); } catch { /* eski qism */ }
-  const writer = fs.createWriteStream(part);
-  let received = 0;
-  const fail = async (message) => {
-    writer.destroy();
-    try { fs.rmSync(part, { force: true }); } catch {}
-    return { ok: false, error: message };
-  };
-  try {
-    for await (const chunk of response.body) {
-      received += chunk.length;
-      if (received > maxBytes || (expectedBytes && received > expectedBytes)) return await fail('Update paketi haddan tashqari katta.');
-      if (!writer.write(chunk)) await new Promise((resolve, reject) => { writer.once('drain', resolve); writer.once('error', reject); });
-      if (win && !win.isDestroyed() && declared > 0) {
-        win.webContents.send('updater:download-progress', {
-          percent: Math.min(99, Math.round(received / declared * 100)),
-          transferredMb: +(received / 1024 / 1024).toFixed(1),
-          totalMb: +(declared / 1024 / 1024).toFixed(1),
-        });
-      }
-    }
-    writer.end();
-    await new Promise((resolve, reject) => { writer.once('finish', resolve); writer.once('error', reject); });
-  } catch {
-    return await fail('Update paketini saqlashda xato.');
-  }
-  if (expectedBytes && received !== expectedBytes) return await fail('Update paketining hajmi manifestga mos kelmadi.');
-  if (declared && received !== declared) return await fail('Update paketi to‘liq yuklanmadi.');
-  if (!await botLib('updater.js').verifyFileSha256(part, manifest.sha256)) return await fail('Update paketining SHA-256 tekshiruvi o‘tmadi. Fayl o‘chirildi.');
-  try {
-    fs.rmSync(target, { force: true });
-    fs.renameSync(part, target);
-  } catch { return await fail('Update paketini saqlab bo‘lmadi.'); }
-  if (win && !win.isDestroyed()) win.webContents.send('updater:download-progress', { percent: 100, transferredMb: +(received / 1024 / 1024).toFixed(1), totalMb: +(received / 1024 / 1024).toFixed(1) });
-  pendingUpdate = { path: target, version: manifest.latestVersion, sha256: String(manifest.sha256).toLowerCase(), verified: true };
-  appendLog('success', `Update paketi SHA-256 bilan tekshirildi: v${manifest.latestVersion}`);
-  return { ok: true, readyToInstall: true, version: manifest.latestVersion, path: target };
+  const send = (p) => { if (!event.sender.isDestroyed()) event.sender.send('updater:download-progress', p); };
+  if (!updateDownload) updateDownload = downloadUpdate(send).finally(() => { updateDownload = null; });
+  try { return await updateDownload; }
+  catch (e) { appendLog('error', `Yangilanish yuklanmadi: ${e.message}`); return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('updater:apply', async (event) => {
+/** O'rnatish qo'ng'iroq yoki vazifani uzib qo'yadimi. Bot javob bermasa, xalaqit yo'q deb olinadi. */
+async function updateBusyReason() {
+  if (!panelToken) readPanelCredentials();
+  if (!panelToken) return '';
+  const ask = (method, endpoint, body) => Promise.race([
+    panelRequest({ port: panelPort, token: panelToken, method, endpoint, body }).catch(() => null),
+    waitFor(5000).then(() => null),
+  ]);
+  const [state, calls] = await Promise.all([ask('GET', '/api/state'), ask('POST', '/api/calls', { action: 'state' })]);
+  return busyReason({ state, calls });
+}
+
+ipcMain.handle('updater:apply', async (event, { force } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!pendingUpdate || !pendingUpdate.verified || !fs.existsSync(pendingUpdate.path)) {
-    return { ok: false, error: 'Avval SHA-256 tekshirilgan update paketi yuklanmagan.' };
+    return { ok: false, error: 'Avval yangilanishni yuklab oling.' };
   }
   try {
+    const reason = force === true ? '' : await updateBusyReason();
+    if (reason) return { ok: false, busy: true, error: reason };
     if (!await botLib('updater.js').verifyFileSha256(pendingUpdate.path, pendingUpdate.sha256)) {
       pendingUpdate = null;
-      return { ok: false, error: 'Update paketi o‘zgardi; qayta yuklab oling.' };
+      return { ok: false, error: 'Yangilanish fayli o\'zgargan. Qayta yuklab oling.' };
     }
     // Faqat o'rnatilgan Windows nusxasida silent in-place upgrade ishlaydi.
-    // Develop/portable nusxada eskı interaktiv installer oqimi saqlanadi.
+    // Develop/portable nusxada eski interaktiv installer oqimi saqlanadi.
     if (!app.isPackaged || process.platform !== 'win32' || process.env.PORTABLE_EXECUTABLE_DIR) {
       const child = spawn(pendingUpdate.path, [], { detached: true, stdio: 'ignore', windowsHide: true });
       child.on('error', (err) => appendLog('error', `Installer ochilmadi: ${err.message}`));
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       child.unref();
-      return { ok: true, message: 'Installer ochildi. O‘rnatishni tamamlang.' };
+      return { ok: true, message: 'O\'rnatuvchi ochildi. O\'rnatishni tamamlang.' };
     }
     if (externalBot || findExternalBot()) {
-      return { ok: false, error: "Tashqi fon boti ishlamoqda. Uni to'xtating va update'ni qayta urinib ko'ring." };
+      return { ok: false, error: "Bot dasturdan tashqarida alohida ishlab turibdi. Uni to'xtatib, qayta urining." };
     }
     const installDir = path.dirname(process.execPath);
     const currentExe = process.execPath;
@@ -1479,15 +1524,17 @@ ipcMain.handle('updater:apply', async (event) => {
       currentExe,
       targetExe,
       sha256: pendingUpdate.sha256,
+      expectedVersion: String(pendingUpdate.version || ''),
       logFile,
     };
     fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+    fs.writeFileSync(path.join(updateDir, 'last-apply.json'), JSON.stringify({ from: app.getVersion(), to: config.expectedVersion, at: Date.now() }));
     isQuitting = true;
     const stopped = await stopBotAndWait();
     if (!stopped) {
       isQuitting = false;
       if (!botProcess && !externalBot) startBot();
-      return { ok: false, error: "Bot to'xtatilmadi. Update bekor qilindi." };
+      return { ok: false, error: "Bot to'xtamadi, shuning uchun yangilanish o'rnatilmadi. Qayta urining." };
     }
     const child = spawn('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
@@ -1503,7 +1550,9 @@ ipcMain.handle('updater:apply', async (event) => {
     appendLog('system', `Update v${pendingUpdate.version} fon rejimida o'rnatiladi. Ilova avtomatik qayta ochiladi.`);
     // IPC javobi rendererga yetib borgach ilova yopiladi; helper PID exit'ni kutadi.
     setTimeout(() => app.quit(), 750);
-    return { ok: true, message: "Update avtomatik o'rnatiladi va ilova qayta ochiladi." };
+    // Biror oyna yopilishni ushlab qolsa ham helper kutib qolmasin
+    setTimeout(() => app.exit(0), 8000);
+    return { ok: true, message: "O'rnatilmoqda. Dastur bir daqiqacha ichida o'zi qayta ochiladi." };
   } catch (err) {
     const shouldRestartBot = isQuitting && !botProcess && !externalBot;
     isQuitting = false;
@@ -1685,22 +1734,40 @@ function agentAccountSession() {
   };
 }
 
-ipcMain.handle('account:status', async (event) => {
+function telegramAccountRegistry() {
+  const dirs = getRuntimeDirs();
+  return botLib('account-registry').createAccountRegistry({ dataDir: dirs.dataDir, cfg: readEnvVars() });
+}
+
+ipcMain.handle('account:status', async (event, { accountId = '' } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
-  const state = agentAccountSession();
-  const vars = readEnvVars();
+  const registry = telegramAccountRegistry();
+  const selected = String(accountId || 'primary');
+  let row;
+  try { row = registry.resolve({ accountId: selected }); }
+  catch (e) { return { ok: false, error: e.message, code: e.code || '' }; }
+  const hasSession = registry.hasSession(row);
+  const state = {
+    configured: !!row.configured,
+    hasSession,
+    accountId: row.id,
+    primary: !!row.primary,
+  };
   let sidecar = false;
   let account = {};
   try {
-    const base = String(vars.CALL_SIDECAR_URL || 'http://127.0.0.1:8791').replace(/\/+$/, '');
-    const r = await fetch(base + '/health', { headers: { 'x-call-secret': vars.CALL_SECRET || '' }, signal: AbortSignal.timeout(4000) });
+    const r = await fetch(`${row.sidecarUrl}/health`, { headers: { 'x-call-secret': row.secret }, signal: AbortSignal.timeout(4000) });
     if (r.ok) {
       const j = await r.json();
       sidecar = j.ok !== false;
-      if (j.name) account = { name: String(j.name).slice(0, 64), username: String(j.username || '').slice(0, 64) };
+      if (j.name || j.account?.name) account = {
+        name: String(j.name || j.account.name).slice(0, 64),
+        username: String(j.username || j.account?.username || '').slice(0, 64),
+      };
     }
   } catch { /* sidecar offline bo'lishi mumkin */ }
-  return { ok: true, ...state, sidecar, account };
+  // Session yo'li, sidecar URL va secret renderer'ga berilmaydi.
+  return { ok: true, ...state, sidecar, account, accounts: registry.list() };
 });
 
 function requestAccount2fa() {
@@ -1747,32 +1814,54 @@ ipcMain.handle('account:2faCancel', async (event) => {
   return { ok: true };
 });
 
-ipcMain.handle('account:link', async (event, { apiId, apiHash } = {}) => {
+ipcMain.handle('account:link', async (event, { apiId, apiHash, accountId = '' } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const vars = readEnvVars();
-  const id = String(apiId || vars.TG_API_ID || '').trim();
-  const hash = String(apiHash || vars.TG_API_HASH || '').trim();
+  const dirs = getRuntimeDirs();
+  const additionalId = String(accountId || '').trim();
+  let registry = null;
+  let row = null;
+  let id;
+  let hash;
+  let session;
+  let label = 'Telegram agent hisobini ulash';
+  if (additionalId) {
+    // Additional account uchun renderer session/API sirini yubormaydi:
+    // registry o'zining trusted lokal session yo'lini va existing API kalitlarini ishlatadi.
+    registry = telegramAccountRegistry();
+    row = registry.get(additionalId);
+    if (!row || row.primary) return { ok: false, error: 'Additional Telegram account topilmadi' };
+    id = String(vars.TG_API_ID || '').trim();
+    hash = String(vars.TG_API_HASH || '').trim();
+    session = row.session;
+    label = `Telegram hisobini ulash: ${row.name}`;
+  } else {
+    id = String(apiId || vars.TG_API_ID || '').trim();
+    hash = String(apiHash || vars.TG_API_HASH || '').trim();
+    session = agentAccountSession().session;
+  }
   if (!/^\d{1,10}$/.test(id)) return { ok: false, error: 'Telegram API ID faqat raqamlardan iborat bo\'lishi kerak' };
   if (hash.length < 16) return { ok: false, error: 'Telegram API hashni kiriting' };
-  const saved = writeEnvUpdates({ TG_API_ID: id, TG_API_HASH: hash });
-  if (!saved.ok) return saved;
+  if (!additionalId) {
+    const saved = writeEnvUpdates({ TG_API_ID: id, TG_API_HASH: hash });
+    if (!saved.ok) return saved;
+  }
   const script = path.join(BOT_DIR, 'call', 'link-account.ps1');
   if (!fs.existsSync(script)) return { ok: false, error: 'call/link-account.ps1 topilmadi' };
-  const dirs = getRuntimeDirs();
   const parse2faSignal = createAccount2faSignalParser(requestAccount2fa);
   return runSetupProcess({
-    id: 'account:link', label: 'Telegram agent hisobini ulash',
+    id: 'account:link', label,
     command: 'powershell.exe',
     args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script],
     cwd: path.dirname(script),
-    env: { BOT_ENV_FILE: dirs.envFile, BOT_DATA_DIR: dirs.dataDir, BOT_LOG_DIR: dirs.logDir, LOGIN_MODE: '1', LOGIN_QR_ONLY: '1', LOGIN_BROKER: '1' },
+    env: { BOT_ENV_FILE: dirs.envFile, BOT_DATA_DIR: dirs.dataDir, BOT_LOG_DIR: dirs.logDir, CALL_SESSION: session, LOGIN_MODE: '1', LOGIN_QR_ONLY: '1', LOGIN_BROKER: '1' },
     redactOutput: true,
     interactiveStdin: true,
     onSafeOutput: parse2faSignal,
     onDone: closeAccount2faPrompt,
     verify: async () => {
-      const s = agentAccountSession();
-      return s.hasSession ? { ok: true } : { ok: false, error: 'Sessiya hali yaratilmadi. QR-kodni skanerlab ko\'ring.' };
+      const linked = additionalId ? registry.hasSession(row) : agentAccountSession().hasSession;
+      return linked ? { ok: true } : { ok: false, error: 'Sessiya hali yaratilmadi. QR-kodni skanerlab ko\'ring.' };
     },
   });
 });
@@ -1826,6 +1915,64 @@ ipcMain.handle('account:saveMedia', async (event, { dataUrl, name } = {}) => {
     fs.writeFileSync(picked.filePath, decoded.buffer);
     return { ok: true, path: picked.filePath, name: path.basename(picked.filePath), size: decoded.buffer.length };
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:saveText', async (event, payload = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const out = textExport(payload || {});
+    const picked = await dialog.showSaveDialog(mainWindow, {
+      title: 'Suhbatni saqlang', defaultPath: path.join(app.getPath('downloads'), out.file), filters: [out.filter],
+    });
+    if (picked.canceled || !picked.filePath) return { ok: true, canceled: true };
+    fs.writeFileSync(picked.filePath, out.buffer);
+    return { ok: true, name: path.basename(picked.filePath), size: out.buffer.length };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// ---- Kiruvchi qo'ng'iroq: oyna yopiq yoki orqada bo'lsa ham bildirishnoma chiqadi ----
+let callNotice = null;
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+// Eslatma vaqti kelganda Windows bildirishnomasi; bosilsa oyna ochilib, o'sha suhbatga o'tiladi
+const accountNotes = new Set();
+ipcMain.handle('account:notify', (event, { id, title, body } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (!Notification.isSupported()) return { ok: false, error: 'Bildirishnoma ishlamaydi' };
+  const note = new Notification({ title: String(title || 'Eslatma').slice(0, 100), body: String(body || '').slice(0, 240), icon: ICON_PATH });
+  accountNotes.add(note); // havola saqlanmasa, bosish hodisasi yo'qolishi mumkin
+  const drop = () => accountNotes.delete(note);
+  note.on('click', () => { drop(); showMainWindow(); mainWindow?.webContents.send('account:notify-open', String(id || '').slice(0, 40)); });
+  note.on('close', drop);
+  note.show();
+  return { ok: true };
+});
+const callWatch = createCallWatch({
+  ask: () => {
+    if (!panelToken) readPanelCredentials();
+    return panelRequest({ port: panelPort, token: panelToken, method: 'POST', endpoint: '/api/calls', body: { action: 'state' } });
+  },
+  send: (snapshot) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('call:state', snapshot); },
+  ring: (call) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+    if (!Notification.isSupported() || (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())) return;
+    callNotice = new Notification({
+      title: call.video ? 'Kiruvchi video qo\'ng\'iroq' : 'Kiruvchi qo\'ng\'iroq',
+      body: `${String(call.name || 'Telegram').slice(0, 80)} qo'ng'iroq qilmoqda. Javob berish uchun bosing.`,
+      icon: ICON_PATH, timeoutType: 'never', urgency: 'critical',
+    });
+    callNotice.on('click', showMainWindow);
+    callNotice.show();
+  },
+  quiet: () => {
+    try { callNotice?.close(); } catch { /* allaqachon yopilgan */ }
+    callNotice = null;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.flashFrame(false);
+  },
 });
 
 ipcMain.handle('account:read', async (event, { file } = {}) => {
@@ -2205,6 +2352,9 @@ app.whenReady().then(() => {
 
   // Dastur ishga tushishi bilan fon serverini avtomatik yurgazish!
   startBot();
+  callWatch.start();
+  updateWatch.start();
+  powerMonitor.on('resume', () => updateWatch.soon());
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

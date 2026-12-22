@@ -38,7 +38,8 @@ body { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 .view-header h2 { display: flex; align-items: center; gap: 12px; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -0.015em; }
 
 /* ikonkalar */
-.si { width: 100%; height: 100%; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.si { width: 1em; height: 1em; flex: none; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.si-box > .si { width: 100%; height: 100%; }
 .si .si-w { stroke: currentColor; }
 .si .si-c { stroke: var(--tt-cyan); }
 .si .si-r { stroke: var(--tt-red); }

@@ -28,6 +28,8 @@ sys.path.insert(0, str(HERE))
 from vad import IN_RATE, OUT_RATE, Utterances, pcm_to_wav, rms  # noqa: E402
 from frames import Inbox, Playout, SpeechClock, parse_frames  # noqa: E402
 from live_actions import LiveActionError, LiveActions  # noqa: E402
+from desk import CallDesk, DeskError, TgHooks, merge_history  # noqa: E402
+from account_tools import AccountTools, ToolError  # noqa: E402
 
 def load_env():
     """BOT_ENV_FILE yoki bot/.env dan o'qiydi; muhit o'zgaruvchilari ustun."""
@@ -91,10 +93,15 @@ def selftest():
         from pytgcalls.types import (AudioQuality, CallConfig, ChatUpdate, Device, Direction, ExternalMedia,  # noqa: F401
                                      Frame, MediaStream, RecordStream)
         from pytgcalls.types.raw import AudioParameters  # noqa: F401
-        for name in ("play", "record", "send_frame", "leave_call", "start", "on_update"):
+        for name in ("play", "record", "send_frame", "leave_call", "start", "on_update", "mute", "unmute"):
             has = hasattr(PyTgCalls, name)
             ok = ok and has
             print(f"  PyTgCalls.{name}: {'bor' if has else 'YO`Q'}")
+        import ntgcalls
+        for name in ("calls", "stop", "get_emojis_fingerprint", "get_media_devices"):  # desk.py ishlatadigan ichki qism
+            has = hasattr(ntgcalls.NTgCalls, name)
+            ok = ok and has
+            print(f"  NTgCalls.{name}: {'bor' if has else 'YO`Q'}")
         for name in ("stream_frame", "chat_update", "stream_end"):
             has = hasattr(filters, name)
             ok = ok and has
@@ -138,7 +145,20 @@ def explain(e):
                           "Qo'ng'iroqni oxirigacha qabul qilib turing; muammo takrorlansa Firewall/VPN ni tekshiring.")
     if "FloodWait" in n or "FLOOD" in m:
         return "flood", "Telegram qisqa vaqtga cheklov qo'ydi (juda ko'p urinish). Bir necha daqiqa kuting."
+    lowered = m.lower()
+    if (isinstance(e, (ConnectionError, TimeoutError)) or "disconnected" in lowered
+            or "network" in lowered or "connection" in lowered or "timed out" in lowered):
+        return "offline", ("Telegram ulanishi uzildi yoki sidecar qayta ulanmoqda. "
+                           "Internet/VPN ni tekshiring; sidecar avtomatik qayta ulanib, outbox xabarlarni tiklaydi.")
     return "other", f"{n}: {m}"[:200]
+
+
+def ring_seconds(data_dir=None):
+    """Ruxsatli odam qo'ng'iroq qilganda agent javob berishidan oldin necha soniya kutadi (siz ilovada o'zingiz olishga ulgurasiz)."""
+    try:
+        return max(0, min(40, int(_json_object((DATA_DIR if data_dir is None else Path(data_dir)) / "ghost.json").get("call_ring_s") or 0)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def flood_wait_seconds(error):
@@ -148,6 +168,13 @@ def flood_wait_seconds(error):
         return max(0, int(value)) if value is not None else 0
     except (TypeError, ValueError):
         return 0
+
+
+async def ensure_client_connected(client):
+    """Telethon klientini talab qilinganda qayta ulaydi; test obyektlarida metod bo'lmasa o'tkazib yuboradi."""
+    check = getattr(client, "is_connected", None)
+    if callable(check) and not check():
+        await client.connect()
 
 
 def http_post(path, data=b"", headers=None, timeout=60):
@@ -230,6 +257,18 @@ async def main():
     me = await client.get_me()
     print(f"Sidecar akkaunti: {me.first_name} (id {me.id}). OWNER_ID={OWNER_ID}; boshqa kontaktlar auto_call qoidasi bilan.")
     print("Egasi shu akkauntga qo'ng'iroq qilsa avtomatik javob beriladi; ruxsatsiz qo'ng'iroqlar egasiga xabarlanadi.")
+
+    from telethon import events
+    from telethon.tl.types import PhoneCallDiscarded, PhoneCallDiscardReasonDisconnect, PhoneCallRequested, UpdatePhoneCall
+    # Kutubxona kiruvchi qo'ng'iroqning video belgisini bermaydi: o'zimiz, undan oldin o'qiymiz (desk pastda yaratiladi)
+
+    @client.on(events.Raw(UpdatePhoneCall))
+    async def on_phone_call(update):
+        if isinstance(update.phone_call, PhoneCallRequested):
+            desk.set_ring_video(update.phone_call.admin_id, update.phone_call.video)
+        elif isinstance(update.phone_call, PhoneCallDiscarded) and isinstance(update.phone_call.reason, PhoneCallDiscardReasonDisconnect) and desk.c:
+            desk.mark_dropped(desk.c["peer"])  # suhbatdosh tomonda aloqa uzilgan
+
     calls = PyTgCalls(client)
     loop = asyncio.get_running_loop()
 
@@ -239,7 +278,7 @@ async def main():
          "txq": asyncio.Queue(), "segq": asyncio.Queue(),
          "clock": SpeechClock(base_threshold=380), "resp_first": True,
          "utt": Utterances(silence_ms=750, base_threshold=380),
-         "out": Playout(rate=OUT_RATE), "ext": False}
+         "out": Playout(rate=OUT_RATE), "ext": False, "gen": 0, "ctx": {}}
     out_params = AudioParameters(OUT_RATE, 1)
     in_params = AudioParameters(IN_RATE, 1)
     DEBUG.mkdir(parents=True, exist_ok=True)
@@ -349,7 +388,7 @@ async def main():
     import aiohttp
 
     def live_headers():
-        return {"x-call-secret": SECRET}
+        return {"x-call-secret": SECRET, "x-call-user": str(S["user"] or 0)}
 
     def drain(q):
         while not q.empty():
@@ -522,7 +561,7 @@ async def main():
         try:
             # stream=1: ko'prik Gemini ovozini yig'masdan darhol beradi (bufer endi shu yerda, Playout'da)
             url = f"{BRIDGE}/live/start" + ("?stream=1" if S["ext"] else "")
-            async with S["http"].post(url, headers=live_headers(), timeout=aiohttp.ClientTimeout(total=25)) as r:
+            async with S["http"].post(url, headers=live_headers(), json=S["ctx"], timeout=aiohttp.ClientTimeout(total=25)) as r:
                 if r.status != 200:
                     print("Live mavjud emas, oddiy rejim:", r.status, (await r.text())[:120])
                     await S["http"].close()
@@ -544,16 +583,8 @@ async def main():
         print(f"Live suhbat boshlandi: {j.get('model')}")
         return True
 
-    async def hangup(notify_end=True):
-        await live_stop()
-        uid, S["user"] = S["user"], None
-        if uid is not None:
-            try:
-                await calls.leave_call(uid)
-            except Exception as e:  # noqa: BLE001
-                print("leave_call:", e)
-            if notify_end:
-                notify("ended")
+    async def hangup():
+        await desk.hangup()
 
     async def legacy_turn(wav: bytes):
         """Eski bot (oqimli /turn/stream yo'q): hamma ovoz tayyor bo'lgach bitta javob."""
@@ -685,90 +716,107 @@ async def main():
         if S["user"] is not None and update.chat_id == S["user"]:
             S["ended"].set()
 
+    @calls.on_update(filters.stream_frame(Direction.INCOMING, Device.CAMERA | Device.SCREEN))
+    async def on_video(_, update):
+        fr = update.frames[-1]  # ulgurmasak oraliq kadrlar kerak emas: oxirgisi ko'rsatiladi
+        await desk.on_remote_frame(update.chat_id, fr.frame, fr.info.width, fr.info.height, fr.info.rotation)
+
     @calls.on_update(filters.chat_update(ChatUpdate.Status.LEFT_CALL))
     async def on_left(_, update):
-        if S["user"] is not None and update.chat_id == S["user"]:
-            uid = int(S["user"])
-            incoming = bool(S.get("incoming"))
-            S["user"] = None
-            S["utt"].reset()
-            await live_stop()
-            notify("ended", user_id=uid, incoming=incoming)
+        await desk.on_left(update.chat_id)
 
-    async def cleanup_call(user_id: int, keep_incoming=False):
-        """py-tgcalls p2p holatini xatodan keyin tozalamaydi: eski g_a_hash qolib, KEYINGI chiquvchi urinish 'kiruvchi' deb
-        qabul qilinadi va Telegram DH_G_A_HASH_INVALID qaytaradi (haqiqiy sabab shu edi). Shuning uchun har urinishdan oldin/keyin tozalaymiz."""
-        if not keep_incoming:
-            calls._p2p_configs.pop(user_id, None)
-        try:
-            await calls._binding.stop(user_id)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            calls._clear_cache(user_id)
-        except Exception:  # noqa: BLE001
-            pass
+    # ---- agent (sun'iy intellekt) ovozini qo'ng'iroqqa ulash: desk.py shu uchtasini chaqiradi ----
+    def ai_stream():
+        """Uzluksiz oqim: tashqi manba, kadrlarni pacer() beradi. CALL_STREAM=0 da eski usul (WAV + ffmpeg)."""
+        if STREAM_OUT:
+            return MediaStream(ExternalMedia.AUDIO, audio_parameters=out_params, video_flags=MediaStream.Flags.IGNORE)
+        return media(silence_path)
 
-    async def start_session(user_id: int, incoming=False):
-        allowed, why = telegram_call_allowed(user_id, ENV, DATA_DIR, OWNER_ID)
-        if not allowed:
-            raise PermissionError(why or "bu qo'ng'iroqqa ruxsat yo'q")
-        if not incoming:
-            await cleanup_call(user_id)  # oldingi muvaffaqiyatsiz urinishdan qolgan eski holatni o'chirish
-        S["user"] = user_id
-        S["incoming"] = bool(incoming)
+    async def ai_stop():
+        S["gen"] += 1
+        S["user"], S["ext"] = None, False
+        S["utt"].reset()
+        await live_stop()
+
+    async def ai_attach(c):
+        uid = c["peer"]
+        S["gen"] += 1
+        gen = S["gen"]
         S["utt"].reset()
         S["clock"].reset()
         S["resp_first"] = True
+        S["loud_ms"], S["barge"], S["busy"] = 0, False, False
         S["rx_bytes"] = S["rx_frames"] = 0
         S["rx_t0"], S["rx_logged"] = 0.0, False
         S["out"] = Playout(rate=OUT_RATE)
-        S["ext"] = False
-        # chaqiruv shu yerda boshlanadi va u qabul qilinguncha kutadi. Uzluksiz oqim: tashqi manba, kadrlarni pacer() beradi
-        try:
-            if STREAM_OUT:
-                await calls.play(user_id, MediaStream(ExternalMedia.AUDIO, audio_parameters=out_params, video_flags=MediaStream.Flags.IGNORE))
-                S["ext"] = True
-            else:
-                await calls.play(user_id, media(silence_path))
-        except Exception as e:  # noqa: BLE001
-            S["user"] = None
-            S["ext"] = False
-            notify_error(e, "qo'ng'iroq ulanmadi: ")
-            await cleanup_call(user_id)
-            return
+        S["ext"], S["user"] = STREAM_OUT, uid
+        incoming = c["direction"] == "in"
+        # Egadan boshqa hamma «mehmon»: agent unga egasining xotirasi va vositalarini ochmaydi (bot/lib/brain.js)
+        S["ctx"] = {"user_id": uid, "name": c["name"], "incoming": incoming, "guest": not OWNER_ID or uid != OWNER_ID, "purpose": c["purpose"], "handover": bool(c.get("handover"))}
         if S["ext"]:
-            asyncio.create_task(pacer(user_id))
+            asyncio.create_task(pacer(uid))
             print("Ovoz chiqishi: uzluksiz oqim (10 ms kadrlar, jitter bufer)")
-        # kiruvchi audio: tashqi manba, kadrlar stream_frame orqali keladi
-        await calls.record(user_id, RecordStream(audio=True, audio_parameters=in_params))
-        notify("started", kind="incoming" if incoming else "outgoing", user_id=int(user_id), incoming=bool(incoming))
-        if await live_start():  # Gemini Live: model o'zi salomlashadi va suhbatni olib boradi
+        await calls.record(uid, RecordStream(audio=True, audio_parameters=in_params))
+        started = json.dumps({"event": "started", "kind": "incoming" if incoming else "outgoing", "mode": "ai", **S["ctx"]}).encode()
+        try:  # bot kim bilan gaplashayotganini suhbat boshlanishidan OLDIN bilishi shart
+            await bridge("/event", started, {"content-type": "application/json"}, 10)
+        except Exception as e:  # noqa: BLE001
+            print("event yuborilmadi:", e)
+        if S["gen"] != gen:
+            return
+        ok = await live_start()  # Gemini Live: model o'zi salomlashadi va suhbatni olib boradi
+        if S["gen"] != gen:  # shu orada qo'ng'iroq tugadi yoki egasi suhbatni o'ziga oldi
+            await live_stop()
+            return
+        if ok:
             return
         try:  # oddiy rejim: salomlashish
-            status, _, body = await bridge("/greet", b"", {}, 30)
-            if status == 200 and body:
+            status, _, body = await bridge("/greet", json.dumps(S["ctx"]).encode(), {"content-type": "application/json"}, 30)
+            if status == 200 and body and S["gen"] == gen:
                 await speak(body)
         except Exception as e:  # noqa: BLE001
             print("salomlashish olinmadi:", e)
 
+    hooks = TgHooks(calls, notify, explain, ai_stream, ai_attach, ai_stop)
+    desk = CallDesk(calls, hooks, DATA_DIR, ffmpeg=ENV.get("FFMPEG_BIN") or "ffmpeg")
+    hooks.on_drop, hooks.on_dropped = desk.mark_dropped, desk.link_lost
+
+    async def person_name(uid):
+        try:
+            e = await client.get_entity(int(uid))
+            return " ".join(x for x in [getattr(e, "first_name", ""), getattr(e, "last_name", "")] if x).strip() or getattr(e, "username", "") or str(uid)
+        except Exception:  # noqa: BLE001
+            return str(uid)
+
     @calls.on_update(filters.chat_update(ChatUpdate.Status.INCOMING_CALL))
     async def on_incoming(_, update):
-        # Egasi har doim, boshqalar faqat auto_call + known/all qoidasi bilan.
-        # Ruxsat bo'lmasa qo'ng'iroqni avtomatik qabul qilmaymiz va egasiga sababni yuboramiz.
+        # Har bir kiruvchi qo'ng'iroq ilovada ko'rinadi. Agent o'zi faqat egasiga va auto_call qoidasidagilarga javob beradi.
         uid = int(update.chat_id or 0)
-        if S["user"] is not None:
-            if uid != int(S["user"]):
+        if desk.busy():
+            if uid != desk.c["peer"]:
                 notify("call_blocked", "Boshqa qo'ng'iroq hozircha davom etmoqda.", "busy", user_id=uid, incoming=True)
             return
-        allowed, why = telegram_call_allowed(uid, ENV, DATA_DIR, OWNER_ID)
-        if not allowed:
-            notify("call_blocked", why or "Bu qo'ng'iroqqa ruxsat yo'q.", "permission", user_id=uid, incoming=True)
+        c = desk.ring(uid)
+        if c is None:
             return
-        try:
-            await start_session(uid, incoming=True)
-        except Exception as e:  # noqa: BLE001
-            notify_error(e, "kiruvchi qo'ng'iroq xatosi: ")
+        asyncio.create_task(ring_flow(c, uid))
+
+    async def ring_flow(c, uid):
+        name = c["name"] = await person_name(uid)
+        allowed, why = telegram_call_allowed(uid, ENV, DATA_DIR, OWNER_ID)
+        wait = ring_seconds() if allowed else 0
+        if not allowed or wait:
+            notify("ringing", "" if allowed else why, "auto" if allowed else "permission", user_id=uid, name=name, incoming=True,
+                   video=desk._ring_video(uid), auto_in=wait)
+        if not allowed:
+            return
+        if wait:
+            await asyncio.sleep(wait)
+        if desk.c is c and c["phase"] == "incoming":
+            try:
+                await desk.answer("ai")
+            except DeskError as e:
+                notify("error", e.message, e.kind)
 
     # ---- agent akkauntining arvoh kuzatuvi: kim yozsa, nima yozsa, o'chirsa, tahrirlasa -> egasiga (lokal) ----
     from ghost import Ghost
@@ -787,21 +835,19 @@ async def main():
         if not authed(request):
             return web.Response(status=401)
         body = await request.json()
-        if S["user"] is not None:
+        if desk.busy():
             return web.Response(status=409, text="qo'ng'iroq allaqachon davom etmoqda")
         uid = int(body.get("user_id", 0) or 0)
         allowed, why = telegram_call_allowed(uid, ENV, DATA_DIR, OWNER_ID)
         if not allowed:
             return web.json_response({"ok": False, "reason": "permission", "error": why}, status=403)
-
-        async def run():
-            try:
-                await start_session(uid)
-            except Exception as e:  # noqa: BLE001  (javob bermadi, band, rad etdi...)
-                S["user"] = None
-                notify_error(e, "qo'ng'iroq xatosi: ")
-
-        asyncio.create_task(run())
+        try:
+            await ensure_client_connected(client)
+            await desk.start(uid, await person_name(uid), "ai", purpose=str(body.get("purpose") or ""))
+        except DeskError as e:
+            return web.json_response({"ok": False, "reason": e.kind, "error": e.message}, status=e.status)
+        except Exception as e:  # noqa: BLE001
+            notify_error(e, "qo'ng'iroq xatosi: ")
         return web.Response(text="ok")
 
     async def http_hangup(request):
@@ -814,6 +860,7 @@ async def main():
     RELAY_DIR = (DATA_DIR / "tmp" / "relay").resolve()
 
     async def resolve_peer(peer):
+        await ensure_client_connected(client)
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
         try:
@@ -827,6 +874,87 @@ async def main():
             await client(UpdateStatusRequest(offline=True))
         except Exception:  # noqa: BLE001
             pass
+
+    tools = AccountTools(client, ghost, resolve_peer=resolve_peer, stay_offline=stay_offline, data_dir=DATA_DIR)
+
+    async def desk_start(b):
+        """Ilovadagi «Qo'ng'iroq» tugmasi: egasi o'zi bosgani uchun auto_call qoidasi tekshirilmaydi, lekin odam ekani tekshiriladi."""
+        await ensure_client_connected(client)
+        person = await tools.callable_person(b.get("peer"), bool(b.get("source")))
+        if person["id"] == me.id:
+            raise DeskError("O'zingizga qo'ng'iroq qilib bo'lmaydi.")
+        await desk.start(person["id"], person["name"], str(b.get("mode") or "human"), **desk_options(b))
+
+    def desk_options(b):
+        return {k: b.get(k) for k in ("source", "quality", "mic", "speaker", "purpose") if b.get(k) is not None}
+
+    async def desk_history(b):
+        rows, next_id = await tools.call_history(b.get("peer") or None, int(b.get("limit") or 50), int(b.get("offset_id") or 0), bool(b.get("missed")))
+        return {"ok": True, "calls": merge_history(rows, desk.read_log()), "next": next_id}
+
+    async def desk_act(b):
+        act = str(b.get("action") or "state")
+        if act == "state":
+            return desk.snapshot()
+        if act == "frame":
+            return await desk.frame(int(b.get("remote") or 0), int(b.get("local") or 0), float(b.get("wait") or 0))
+        if act == "devices":
+            return desk.devices()
+        if act == "history":
+            return await desk_history(b)
+        if act == "start":
+            await desk_start(b)
+        elif act == "answer":
+            await desk.answer(str(b.get("mode") or "human"), **desk_options(b))
+        elif act == "hangup":
+            await desk.hangup()
+        elif act == "mute":
+            await desk.mute(b.get("on") is True)
+        elif act == "deafen":
+            await desk.deafen(b.get("on") is True)
+        elif act == "video":
+            await desk.set_video(b.get("source") or None, b.get("quality"))
+        elif act == "set_devices":
+            await desk.set_devices(b.get("mic"), b.get("speaker"))
+        elif act == "switch":
+            await desk.switch(str(b.get("mode") or ""), str(b.get("purpose") or ""))
+        elif act == "note":
+            desk.note(str(b.get("id") or ""), b.get("text"))
+        elif act == "preview":
+            await desk.start_preview(b.get("source") or None, str(b.get("mic") or ""), str(b.get("quality") or "sd"))
+        elif act == "preview_stop":
+            await desk.stop_preview()
+        else:
+            raise DeskError("Noma'lum amal.")
+        return desk.snapshot()
+
+    async def guarded(request, run):
+        """Umumiy qobiq: maxfiy kalit, JSON va tushunarli xato."""
+        if not authed(request):
+            return web.Response(status=401)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "JSON so'rov noto'g'ri"}, status=400)
+        try:
+            return web.json_response(await run(body))
+        except (DeskError, ToolError) as e:
+            return web.json_response({"ok": False, "error": e.message, "kind": e.kind}, status=e.status)
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "So'rovdagi qiymat noto'g'ri"}, status=400)
+        except Exception as e:  # noqa: BLE001
+            kind, friendly = explain(e)
+            print("so'rov xatosi:", repr(e))
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
+                                     status=503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500)
+
+    async def http_desk(request):
+        return await guarded(request, desk_act)
+
+    async def http_tools(request):
+        return await guarded(request, tools.dispatch)
 
     live_actions = LiveActions(
         client, RELAY_DIR, resolve_peer=resolve_peer,
@@ -865,7 +993,9 @@ async def main():
         try:
             entity = await resolve_peer(b.get("peer"))
         except Exception as e:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": f"qabul qiluvchi topilmadi: {e}"}, status=404)
+            kind, friendly = explain(e)
+            status = 503 if kind in ("offline", "server", "flood") else 404
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind}, status=status)
 
         async def do(rt):
             if file:
@@ -896,7 +1026,7 @@ async def main():
             return web.json_response({"ok": True, "id": sid})
         except Exception as e:  # noqa: BLE001
             kind, friendly = explain(e)
-            status = 503 if kind in ("flood", "privacy", "blocked") else 500
+            status = 503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500
             return web.json_response({"ok": False, "error": friendly[:300], "kind": kind}, status=status)
 
     async def http_edit(request):
@@ -910,7 +1040,7 @@ async def main():
             return web.json_response({"ok": True})
         except Exception as e:  # noqa: BLE001
             kind, friendly = explain(e)
-            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind}, status=503 if kind in ("flood", "privacy", "blocked") else 500)
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind}, status=503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500)
 
     async def http_inbox(request):
         if not authed(request):
@@ -929,7 +1059,9 @@ async def main():
         try:
             return web.json_response({"ok": True, "dialogs": await ghost.dialogs(limit=int(b.get("limit") or 20))})
         except Exception as e:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
+            kind, friendly = explain(e)
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
+                                     status=503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500)
 
     async def http_read_chat(request):
         if not authed(request):
@@ -947,7 +1079,9 @@ async def main():
                 before_id=int(b.get("beforeId") or 0),
             )})
         except Exception as e:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
+            kind, friendly = explain(e)
+            return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
+                                     status=503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500)
 
     async def http_media(request):
         if not authed(request):
@@ -970,7 +1104,7 @@ async def main():
         except Exception as e:  # noqa: BLE001
             kind, friendly = explain(e)
             return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
-                                     status=503 if kind in ("flood", "privacy", "blocked") else 500)
+                                     status=503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500)
 
     async def http_avatar(request):
         if not authed(request):
@@ -990,20 +1124,20 @@ async def main():
         except Exception as e:  # noqa: BLE001
             kind, friendly = explain(e)
             return web.json_response({"ok": False, "error": friendly[:300], "kind": kind},
-                                     status=503 if kind in ("flood", "privacy", "blocked") else 500)
+                                     status=503 if kind in ("flood", "privacy", "blocked", "offline", "server") else 500)
 
     async def http_health(request):
         if not authed(request):
             return web.Response(status=401)
         name = " ".join(x for x in [me.first_name, me.last_name] if x).strip()
-        return web.json_response({"ok": client.is_connected(), "in_call": S["user"] is not None,
+        return web.json_response({"ok": client.is_connected(), "in_call": desk.busy(),
                                   "name": name, "username": me.username or ""})
 
     precise_timers()
     app = web.Application()
     app.add_routes([web.post("/call", http_call), web.post("/hangup", http_hangup), web.get("/health", http_health),
                     web.post("/send", http_send), web.post("/edit", http_edit),
-                    web.post("/live", http_live),
+                    web.post("/live", http_live), web.post("/desk", http_desk), web.post("/tools", http_tools),
                     web.post("/inbox", http_inbox), web.post("/dialogs", http_dialogs), web.post("/read", http_read_chat),
                     web.post("/media", http_media), web.post("/avatar", http_avatar)])
     runner = web.AppRunner(app)

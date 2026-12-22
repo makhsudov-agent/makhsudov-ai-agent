@@ -87,6 +87,58 @@ async function main() {
   assert.strictEqual(fromIntent({ kind: 'call', target: 'Ali' }).action, 'call');
   assert.strictEqual(fromIntent({ kind: 'call' }).action, 'call_me');
   assert.strictEqual(notices.length, 0);
+
+  // Disconnected HTTP metadata outbox retry'ga yetib borishi va audio fayli saqlanishi kerak.
+  const voiceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-voice-retry-'));
+  const voiceSettings = { ...settings, auto_reply: 'auto', voice_reply: true };
+  let failVoice = true;
+  const voicePayloads = [];
+  const recoveredVoice = [];
+  const voiceCall = {
+    sendAs: async (payload) => {
+      voicePayloads.push(payload);
+      if (failVoice) throw Object.assign(new Error('Cannot send requests while disconnected'), { status: 503, kind: 'offline' });
+      return { id: 555 };
+    },
+  };
+  const voiceTts = {
+    status: () => ({ ok: true }),
+    synthesize: async () => {
+      const file = path.join(voiceDir, 'voice.ogg');
+      fs.writeFileSync(file, 'fake-voice-retry');
+      return { path: file, format: 'ogg' };
+    },
+  };
+  const voiceAutomation = createTelegramAutomation({
+    cfg: { DATA_DIR: voiceDir, OWNER_ID: 111 }, call: voiceCall, llm, tts: voiceTts,
+    getSettings: () => voiceSettings, getKnownContacts: () => [], sleepFn: async () => {},
+    onSent: async (event) => recoveredVoice.push(event),
+  });
+  await voiceAutomation.handle({ ...msg, msgId: 77 });
+  const voiceState = JSON.parse(fs.readFileSync(path.join(voiceDir, 'telegram-automation-state.json'), 'utf8'));
+  assert.strictEqual(voiceState.outbox.length, 1, "disconnected voice outbox'da saqlanadi");
+  const savedVoice = voiceState.outbox[0].file;
+  assert(savedVoice && fs.existsSync(savedVoice), "retry uchun audio fayli o'chirilmaydi");
+  failVoice = false;
+  await voiceAutomation.flushOutbox();
+  assert.strictEqual(voicePayloads.at(-1).file, savedVoice, 'tiklanganda asl audio fayli yuboriladi');
+  assert.strictEqual(voicePayloads.at(-1).kind, 'voice');
+  assert.strictEqual(fs.existsSync(savedVoice), false, "yuvarilgandan so'ng audio tozalanadi");
+  assert.strictEqual(recoveredVoice.at(-1).voice, true, 'recovered event voice belgisini saqlaydi');
+
+  const dnsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-dns-retry-'));
+  const dnsAutomation = createTelegramAutomation({
+    cfg: { DATA_DIR: dnsDir, OWNER_ID: 111 },
+    call: { sendAs: async () => { throw new Error('fetch failed (ENOTFOUND)'); } },
+    llm, getSettings: () => ({ ...settings, auto_reply: 'auto', voice_reply: false }), sleepFn: async () => {},
+  });
+  await dnsAutomation.handle({ ...msg, msgId: 88 });
+  const dnsState = JSON.parse(fs.readFileSync(path.join(dnsDir, 'telegram-automation-state.json'), 'utf8'));
+  assert.strictEqual(dnsState.outbox.length, 1, 'DNS transient error outbox ga tushadi');
+  fs.rmSync(dnsDir, { recursive: true, force: true });
+
+  fs.rmSync(voiceDir, { recursive: true, force: true });
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('telegram-automation-test: OK');
 }

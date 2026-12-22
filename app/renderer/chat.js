@@ -105,7 +105,7 @@ const Chat = (() => {
       <div class="ch-job-head"><span class="ch-job-ico">${ico}</span><div><b>${esc(clip(it.text, 140))}</b><small class="ch-job-sub">${esc(label)}${it.plan ? ` · ${esc(it.plan)}` : ''}</small></div>
         ${live ? `<span class="ch-job-clock" data-start="${it.startedAt || ''}">${it.startedAt ? mmss(Date.now() - it.startedAt) : ''}</span><button type="button" class="btn small danger" data-act="stop" data-job="${esc(it.jobId)}">To'xtatish</button>` : ''}</div>
       ${live ? `<div class="ch-steps">${stepsHtml(it.steps)}</div>` : ''}
-      ${r && r.text ? `<div class="ch-job-text cm-md">${formatMarkdown(r.text)}</div>` : r && !fl.length ? '<div class="ch-job-text ch-dim">Matnli javob qolmagan, batafsili Faoliyat bo\'limida.</div>' : ''}
+      ${r && r.text ? `<div class="ch-job-text cm-md" data-raw-emoji>${formatMarkdown(r.text)}</div>` : r && !fl.length ? '<div class="ch-job-text ch-dim">Matnli javob qolmagan, batafsili Faoliyat bo\'limida.</div>' : ''}
       ${fl.length ? `<div class="ch-files">${fl.map((f) => `<button type="button" class="ch-file" data-open="${esc(f)}" title="${esc(f)}">${fileIcon(f)} ${esc(base(f))}</button>`).join('')}</div>` : ''}
       ${meta.length ? `<div class="ch-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}</div>` : ''}</div>`;
   }
@@ -120,9 +120,9 @@ const Chat = (() => {
   }
 
   function rowHtml(it) {
-    if (it.role === 'user') return `<div class="cm-content"><div class="cm-body">${formatMarkdown(it.text)}</div>${it.files?.length ? `<div class="ch-files">${it.files.map((f) => `<span class="ch-file">${fileIcon(f)} ${esc(base(f))}</span>`).join('')}</div>` : ''}<span class="cm-time">${hhmm(it.at)}</span></div>`;
+    if (it.role === 'user') return `<div class="cm-content"><div class="cm-body" data-raw-emoji>${formatMarkdown(it.text)}</div>${it.files?.length ? `<div class="ch-files">${it.files.map((f) => `<span class="ch-file">${fileIcon(f)} ${esc(base(f))}</span>`).join('')}</div>` : ''}<span class="cm-time">${hhmm(it.at)}</span></div>`;
     const who = it.role === 'job' ? manager() : { name: it.agentName || manager().name, role: it.agentRole || '', icon: it.icon || manager().icon };
-    const body = it.role === 'job' ? jobHtml(it) : `<div class="cm-body cm-md">${formatMarkdown(it.text)}</div>
+    const body = it.role === 'job' ? jobHtml(it) : `<div class="cm-body cm-md" data-raw-emoji>${formatMarkdown(it.text)}</div>
       <div class="ch-row-tools">${it.suggest ? '<button type="button" class="btn small" data-act="promote">🚀 Buni vazifa qilib ber</button>' : ''}${it.failed ? '<button type="button" class="btn small" data-act="retry">🔄 Qayta urinish</button>' : ''}<button type="button" class="ch-tool" data-act="copy" title="Nusxa olish" aria-label="Nusxa olish">📋</button><button type="button" class="ch-tool" data-act="speak" title="Ovozda eshitish" aria-label="Ovozda eshitish">🔊</button></div>`;
     return `<div class="cm-avatar" aria-hidden="true">${esc(who.icon)}</div><div class="cm-content"><div class="cm-header"><b>${esc(who.name)}</b>${who.role ? `<span>${esc(who.role)}</span>` : ''}<span class="cm-time">${hhmm(it.at)}</span></div>${body}</div>`;
   }

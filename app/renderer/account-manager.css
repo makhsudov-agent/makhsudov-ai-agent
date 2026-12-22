@@ -1,0 +1,123 @@
+.tg-account-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+.tg-account-switch select {
+  max-width: 190px;
+  min-width: 130px;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  color: var(--text, #e8eaf0);
+  background: var(--surface-2, #171b24);
+  border: 1px solid var(--border, #2a303d);
+  border-radius: 9px;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tg-account-switch select:focus { border-color: var(--accent, #7c5cff); }
+.tg-account-switch .tg-icon-btn { flex: 0 0 auto; }
+.tg-account-identity { min-width: 0; }
+.tg-account-identity-text { min-width: 0; }
+.tg-account-manager-note {
+  margin: 0 0 14px;
+  color: var(--muted, #949cab);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.tg-account-manager-list { display: grid; gap: 8px; }
+.tg-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border, #2a303d);
+  border-radius: 12px;
+  background: var(--surface-2, #171b24);
+}
+.tg-account-row.active { border-color: var(--accent, #7c5cff); }
+.tg-account-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.tg-account-row-main > span:last-child { min-width: 0; }
+.tg-account-row-main b, .tg-account-row-main small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-account-row-main small { margin-top: 3px; color: var(--muted, #949cab); font-size: 11px; }
+.tg-account-row-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(135deg, #7c5cff, #36a9e1);
+  font-weight: 700;
+}
+.tg-account-row-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.tg-account-row-actions .tg-btn.small { padding: 5px 8px; font-size: 11px; }
+.tg-account-row-actions .danger { color: var(--rose, #ff6b81); }
+.tg-account-manager-empty { padding: 20px; color: var(--muted, #949cab); text-align: center; }
+.tg-account-add {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, #2a303d);
+}
+.tg-account-add label, .tg-account-settings label { display: grid; gap: 6px; color: var(--muted, #949cab); font-size: 12px; }
+.tg-account-add input, .tg-account-settings input:not([type="checkbox"]) {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 10px;
+  color: var(--text, #e8eaf0);
+  background: var(--surface-2, #171b24);
+  border: 1px solid var(--border, #2a303d);
+  border-radius: 8px;
+  outline: none;
+  font: inherit;
+}
+.tg-account-settings { display: grid; gap: 14px; }
+.tg-account-settings .tg-check { display: flex; align-items: center; gap: 8px; color: var(--text, #e8eaf0); }
+.tg-account-settings input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent, #7c5cff); }
+.tg-account-settings select, .tg-rule-row input, .tg-rule-row select {
+  min-height: 34px;
+  padding: 6px 8px;
+  color: var(--text, #e8eaf0);
+  background: var(--surface-2, #171b24);
+  border: 1px solid var(--border, #2a303d);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+}
+.tg-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tg-settings-grid .tg-check { min-height: 34px; }
+.tg-rules-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.tg-rules-list { display: grid; gap: 8px; }
+.tg-rule-row { display: grid; grid-template-columns: 110px 1fr 1fr 105px auto auto; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--border, #2a303d); border-radius: 10px; }
+.tg-rule-row .tg-check { white-space: nowrap; font-size: 11px; }
+.tg-rule-row .danger { color: var(--rose, #ff6b81); }
+@media (max-width: 1100px) {
+  .tg-rule-row { grid-template-columns: 1fr 1fr; }
+  .tg-settings-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 1100px) {
+  .tg-account-switch select { max-width: 135px; min-width: 105px; }
+  .tg-account-add { grid-template-columns: 1fr; }
+}

@@ -16,17 +16,20 @@ Xavfsizlik qoidalari:
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
 import random
+import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 
 ACTIONS = frozenset({
     "send", "media", "schedule", "reply", "forward", "copy", "edit", "delete", "reaction",
-    "poll", "contact", "location", "pin", "unpin",
+    "poll", "poll_vote", "poll_stop", "contact", "location", "invite_link", "invite_revoke",
+    "chat_invite", "chat_ban", "chat_unban", "chat_admin", "pin", "unpin",
     "stories", "story_views", "story_send", "story_edit", "story_delete",
     "story_repost", "story_reaction",
 })
@@ -42,8 +45,16 @@ ALIASES = {
     "o'chir": "delete",
     "reaksiya": "reaction",
     "so'rovnoma": "poll",
+    "so'rovnoma_ovoz": "poll_vote",
+    "so'rovnoma_to'xtatish": "poll_stop",
     "kontakt": "contact",
     "joylashuv": "location",
+    "invit_link": "invite_link",
+    "invit_ochir": "invite_revoke",
+    "azo_qoshish": "chat_invite",
+    "ban": "chat_ban",
+    "ban_ochish": "chat_unban",
+    "admin": "chat_admin",
     "tepish": "pin",
     "tepishni_ochish": "unpin",
     "istoriyalar": "stories",
@@ -148,6 +159,21 @@ def _protected_message(message: Any) -> bool:
     return False
 
 
+def _poll_media(message: Any) -> Any:
+    """MessageMediaPoll ni custom Message.poll va oddiy media orqali topadi."""
+    candidate = getattr(message, "poll", None)
+    if candidate is not None and (hasattr(candidate, "poll") or hasattr(candidate, "answers")):
+        return candidate
+    media = getattr(message, "media", None)
+    if media is not None and hasattr(media, "poll") and type(media).__name__ == "MessageMediaPoll":
+        return media
+    return None
+
+
+def _poll_text(value: Any) -> str:
+    return str(getattr(value, "text", value) or "")
+
+
 def _sent_result(sent: Any, scheduled: bool = False) -> dict[str, Any]:
     rows = sent if isinstance(sent, (list, tuple)) else [sent]
     ids = [int(getattr(row, "id", 0) or 0) for row in rows]
@@ -178,6 +204,10 @@ class LiveActions:
                 return await self._resolve_peer(peer)
             return await self.client.get_input_entity(peer)
         except Exception as exc:  # noqa: BLE001 - Telethon entity xatolari
+            if self._explain:
+                kind, friendly = self._explain(exc)
+                if kind in {"offline", "server", "flood"}:
+                    raise LiveActionError(friendly, status=503, kind=kind) from None
             raise LiveActionError(f"Suhbat topilmadi ({type(exc).__name__})", status=404, kind="peer") from None
 
     def _file(self, value: Any) -> str:
@@ -274,7 +304,7 @@ class LiveActions:
                 kind, friendly = self._explain(exc)
             else:
                 kind, friendly = "other", str(exc)[:200]
-            status = 503 if kind in {"flood", "privacy", "blocked"} else 500
+            status = 503 if kind in {"flood", "privacy", "blocked", "offline", "server"} else 500
             raise LiveActionError(friendly, status=status, kind=kind) from None
 
     async def _do_send(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
@@ -371,11 +401,11 @@ class LiveActions:
             )
         return _sent_result(sent, scheduled)
 
-    async def _source_and_message(self, body: dict[str, Any], entity: Any) -> tuple[Any, int, Any]:
+    async def _source_and_message(self, body: dict[str, Any], entity: Any) -> tuple[Any, list[int], Any]:
         source_value = body.get("fromPeer", body.get("from_peer")) or body.get("peer")
         source = await self._resolve(source_value)
-        message_id = _message_ids(body.get("msgId", body.get("messageId", body.get("id"))))[0]
-        return source, message_id, entity
+        message_ids = _message_ids(body.get("msgIds", body.get("msgId", body.get("messageId", body.get("id")))))
+        return source, message_ids, entity
 
     async def _do_forward(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
         return await self._forward(body, entity, copy=False)
@@ -384,22 +414,29 @@ class LiveActions:
         return await self._forward(body, entity, copy=True)
 
     async def _forward(self, body: dict[str, Any], entity: Any, *, copy: bool) -> dict[str, Any]:
-        source, message_id, _ = await self._source_and_message(body, entity)
-        original = await self.client.get_messages(source, ids=message_id)
-        if original is None:
-            raise LiveActionError("Manba xabari topilmadi", status=404, kind="message")
-        if _protected_message(original):
-            raise LiveActionError("Noforwards/view-once xabari forward yoki copy qilinmaydi", kind="privacy")
+        source, message_ids, _ = await self._source_and_message(body, entity)
+        originals = []
+        # Hamma manba xabari tekshirilguncha hech narsa yuborilmaydi: partial privacy leak bo‘lmasin.
+        for message_id in message_ids:
+            original = await self.client.get_messages(source, ids=message_id)
+            if original is None:
+                raise LiveActionError("Manba xabari topilmadi", status=404, kind="message")
+            if _protected_message(original):
+                raise LiveActionError("Noforwards/view-once xabari forward yoki copy qilinmaydi", kind="privacy")
+            originals.append(original)
         common = self._common(body)
         scheduled = common["schedule"] is not None
         if copy:
-            # Telethon docs: forward header'siz nusxa uchun original Message
-            # obyektini send_message'ga berish. Maxfiylik check'i yuqorida.
-            sent = await self.client.send_message(entity, original, **common)
+            # Telethon send_message bir Message obyektini qabul qiladi; ko'p nusxa uchun har biriga separately yuboramiz.
+            sent_rows = []
+            for original in originals:
+                sent = await self.client.send_message(entity, original, **common)
+                sent_rows.extend(sent if isinstance(sent, (list, tuple)) else [sent])
+            sent = sent_rows
         else:
             sent = await self.client.forward_messages(
-                entity, message_id, from_peer=source, noforwards=_bool(body.get("noforwards"), False),
-                **common,
+                entity, message_ids if len(message_ids) > 1 else message_ids[0], from_peer=source,
+                noforwards=_bool(body.get("noforwards"), False), **common,
             )
         return _sent_result(sent, scheduled)
 
@@ -499,6 +536,123 @@ class LiveActions:
         )
         return _sent_result(sent, common["schedule"] is not None)
 
+    async def _poll_for_action(self, body: dict[str, Any], entity: Any) -> tuple[int, Any, Any, Any]:
+        message_id = _message_ids(body.get("msgId", body.get("messageId", body.get("id"))))[0]
+        message = await self.client.get_messages(entity, ids=message_id)
+        if message is None:
+            raise LiveActionError("Xabar topilmadi", status=404, kind="message")
+        media = _poll_media(message)
+        poll = getattr(media, "poll", media) if media is not None else None
+        if poll is None or not hasattr(poll, "answers"):
+            raise LiveActionError("Bu xabarda so'rovnoma topilmadi", status=404, kind="poll")
+        return message_id, message, media, poll
+
+    async def _do_poll_vote(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        from telethon import functions
+
+        message_id, _message, _media, poll = await self._poll_for_action(body, entity)
+        if bool(getattr(poll, "closed", False)):
+            raise LiveActionError("Bu so'rovnoma yopilgan", kind="poll_closed")
+        answers = list(getattr(poll, "answers", None) or [])
+        if not answers:
+            raise LiveActionError("So'rovnoma variantlari topilmadi", kind="poll")
+        raw = body.get("options", body.get("option", body.get("answers", [])))
+        if raw in (None, ""):
+            raw = []
+        if not isinstance(raw, (list, tuple)):
+            raw = [raw]
+        if len(raw) > len(answers):
+            raise LiveActionError("Tanlangan variantlar soni noto'g'ri")
+        indexes: list[int] = []
+        for value in raw:
+            index = _integer(value, "variant indeksi", minimum=0, maximum=len(answers) - 1)
+            if index in indexes:
+                raise LiveActionError("Bir variant bir necha marta tanlanmasligi kerak")
+            indexes.append(index)
+        if not bool(getattr(poll, "multiple_choice", False)) and len(indexes) > 1:
+            raise LiveActionError("Bu so'rovnomada bitta variantni tanlash mumkin")
+        if bool(getattr(poll, "revoting_disabled", False)):
+            results_object = getattr(_media, "results", None)
+            results = list(getattr(results_object, "results", None) or [])
+            if any(bool(getattr(row, "chosen", False)) for row in results):
+                raise LiveActionError("Bu so'rovnomada ovozni o'zgartirish taqiqlangan", kind="poll_closed")
+        selected = [answers[index].option for index in indexes]
+        await self.client(functions.messages.SendVoteRequest(peer=entity, msg_id=message_id, options=selected))
+        return {"ok": True, "id": message_id, "options": indexes}
+
+    async def _do_poll_stop(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        from telethon import functions, types, utils
+
+        message_id, message, media, poll = await self._poll_for_action(body, entity)
+        if not bool(getattr(message, "out", False)) or not bool(getattr(poll, "creator", True)):
+            raise LiveActionError("Faqat o'zingiz yaratgan so'rovnomani to'xtatishingiz mumkin", status=403, kind="ownership")
+        if bool(getattr(poll, "closed", False)):
+            return {"ok": True, "id": message_id, "closed": True}
+        closed_poll = copy.copy(poll)
+        closed_poll.closed = True
+        closed_poll.close_date = None
+        closed_poll.close_period = None
+        try:
+            input_media = utils.get_input_media(media)
+        except (TypeError, ValueError):
+            raise LiveActionError("Bu poll mediani xavfsiz rekonstrukcija qilib bo'lmaydi; quiz javobi/kontenti tekshiring", kind="poll") from None
+        if not isinstance(input_media, types.InputMediaPoll):
+            raise LiveActionError("Bu xabarda poll media topilmadi", kind="poll")
+        input_media.poll = closed_poll
+        request = functions.messages.EditMessageRequest(peer=entity, id=message_id, media=input_media)
+        await self.client(request)
+        return {"ok": True, "id": message_id, "closed": True}
+
+    @staticmethod
+    def _invite_date(body: dict[str, Any]) -> datetime | None:
+        days = body.get("expireDays", body.get("expire_days"))
+        raw = body.get("expireDate", body.get("expire_date"))
+        if days in (None, "") and raw in (None, ""):
+            return None
+        try:
+            if days not in (None, ""):
+                amount = _integer(days, "expireDays", minimum=1, maximum=365)
+                return datetime.now(timezone.utc) + timedelta(days=amount)
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                seconds = float(raw) / 1000 if float(raw) > 1e12 else float(raw)
+                result = datetime.fromtimestamp(seconds, timezone.utc)
+            else:
+                result = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+                if result.tzinfo is None:
+                    result = result.replace(tzinfo=timezone.utc)
+                result = result.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            raise LiveActionError("Invite-link muddati noto'g'ri") from None
+        if result <= datetime.now(timezone.utc):
+            raise LiveActionError("Invite-link muddati kelajakda bo'lishi kerak")
+        return result
+
+    async def _do_invite_link(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        from telethon import functions
+
+        usage = body.get("usageLimit", body.get("usage_limit"))
+        request = functions.messages.ExportChatInviteRequest(
+            peer=entity,
+            request_needed=_bool(body.get("requestNeeded", body.get("request_needed")), False),
+            expire_date=self._invite_date(body),
+            usage_limit=_integer(usage, "usageLimit", minimum=1, maximum=1000000) if usage not in (None, "") else None,
+            title=_text(body.get("title"), "Invite nomi", maximum=255) or None,
+        )
+        result = await self.client(request)
+        link = str(getattr(result, "link", "") or "").strip()
+        if not link:
+            raise LiveActionError("Telegram invite-link qaytarmadi; guruh/admin huquqini tekshiring", status=403, kind="invite")
+        return {"ok": True, "link": link, "revoked": False}
+
+    async def _do_invite_revoke(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        from telethon import functions
+
+        link = _text(body.get("link"), "Invite link", maximum=300, required=True).strip()
+        if not re.fullmatch(r"https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]+", link):
+            raise LiveActionError("Faqat https://t.me/+... yoki /joinchat/... link qabul qilinadi")
+        await self.client(functions.messages.EditExportedChatInviteRequest(peer=entity, link=link, revoked=True))
+        return {"ok": True, "link": link, "revoked": True}
+
     async def _do_contact(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
         from telethon import types
 
@@ -528,6 +682,95 @@ class LiveActions:
         common = self._common(body)
         sent = await self.client.send_file(entity, media, caption=None, **common)
         return _sent_result(sent, common["schedule"] is not None)
+
+    async def _chat_target(self, body: dict[str, Any]) -> Any:
+        value = body.get("user", body.get("userId", body.get("user_id")))
+        if value in (None, ""):
+            raise LiveActionError("Foydalanuvchi (user yoki @username) kerak")
+        user = await self._resolve(value)
+        if type(user).__name__ == "InputPeerSelf":
+            raise LiveActionError("O'z akkauningiz ustidan bu amalni bajarib bo'lmaydi", status=403, kind="ownership")
+        return user
+
+    async def _chat_kind(self, entity: Any) -> tuple[str, Any]:
+        actual = await self.client.get_entity(entity)
+        return type(actual).__name__, actual
+
+    async def _do_chat_invite(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        from telethon import functions
+
+        kind, actual = await self._chat_kind(entity)
+        user = await self._chat_target(body)
+        if kind == "Channel":
+            request = functions.channels.InviteToChannelRequest(channel=entity, users=[user])
+        elif kind == "Chat":
+            request = functions.messages.AddChatUserRequest(chat_id=actual.id, user_id=user, fwd_limit=100)
+        else:
+            raise LiveActionError("Faqat guruh yoki kanalga a'zo qo'shish mumkin", kind="chat")
+        await self.client(request)
+        return {"ok": True, "user": str(body.get("user", body.get("userId", body.get("user_id"))))[:80], "invited": True}
+
+    async def _do_chat_admin(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        kind, _actual = await self._chat_kind(entity)
+        if kind not in {"Channel", "Chat"}:
+            raise LiveActionError("Faqat guruh yoki kanal admin huquqlarini o'zgartirish mumkin", kind="chat")
+        user = await self._chat_target(body)
+        allowed = {"change_info", "post_messages", "edit_messages", "delete_messages", "ban_users", "invite_users", "pin_messages", "add_admins", "manage_call", "anonymous"}
+        raw = body.get("adminRights", body.get("admin_rights", body.get("rights")))
+        revoke = _bool(body.get("revoke"), False)
+        if isinstance(raw, str):
+            value = raw.strip().lower()
+            if value in {"all", "admin"}:
+                rights: dict[str, bool] = {}
+                is_admin = not revoke
+            elif value in {"none", "revoke"}:
+                rights = {}
+                is_admin = False
+                revoke = True
+            else:
+                names = [part.strip() for part in value.split(",") if part.strip()]
+                if not names or any(name not in allowed for name in names):
+                    raise LiveActionError("Admin huquqlari noto'g'ri")
+                rights = {name: True for name in names}
+                is_admin = False if revoke else None
+        elif isinstance(raw, (list, tuple)):
+            if not raw or any(name not in allowed for name in raw):
+                raise LiveActionError("Admin huquqlari noto'g'ri")
+            rights = {str(name): True for name in raw}
+            is_admin = False if revoke else None
+        elif isinstance(raw, dict):
+            if any(name not in allowed or not isinstance(value, bool) for name, value in raw.items()):
+                raise LiveActionError("Admin huquqlari noto'g'ri")
+            rights = dict(raw)
+            is_admin = False if revoke else None
+        elif revoke:
+            rights = {}
+            is_admin = False
+        else:
+            raise LiveActionError("adminRights: all, none yoki huquqlar ro'yxatini kiriting")
+        rank = _text(body.get("rank"), "Admin unvoni", maximum=32) or None
+        await self.client.edit_admin(entity, user, is_admin=is_admin, title=rank, **rights)
+        return {"ok": True, "user": str(body.get("user", body.get("userId", body.get("user_id"))))[:80], "admin": not revoke}
+
+    async def _do_chat_ban(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        kind, _actual = await self._chat_kind(entity)
+        if kind != "Channel":
+            raise LiveActionError("Ban/unban faqat kanal yoki megagroup uchun; basic group'da kick alohida amal", kind="chat")
+        user = await self._chat_target(body)
+        until = self._invite_date({
+            "expireDays": body.get("banDays", body.get("ban_days")),
+            "expireDate": body.get("untilDate", body.get("until_date")),
+        })
+        await self.client.edit_permissions(entity, user, until_date=until, view_messages=False)
+        return {"ok": True, "user": str(body.get("user", body.get("userId", body.get("user_id"))))[:80], "banned": True}
+
+    async def _do_chat_unban(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
+        kind, _actual = await self._chat_kind(entity)
+        if kind != "Channel":
+            raise LiveActionError("Ban/unban faqat kanal yoki megagroup uchun", kind="chat")
+        user = await self._chat_target(body)
+        await self.client.edit_permissions(entity, user, until_date=None)
+        return {"ok": True, "user": str(body.get("user", body.get("userId", body.get("user_id"))))[:80], "banned": False}
 
     async def _do_pin(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
         message_id = _message_ids(body.get("msgId", body.get("messageId", body.get("id"))))[0]

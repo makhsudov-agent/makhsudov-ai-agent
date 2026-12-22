@@ -32,7 +32,9 @@ const ALLOWED_ROUTES = {
     /^\/api\/engine$/,   // AI dvigateli
     /^\/api\/openbot$/,  // OpenBot agentini tanlash / ulanish sinovi
     /^\/api\/brain$/,    // ikkinchi miya: import, xulosa, qidiruv, xotira yozuvlari
+    /^\/api\/accounts$/, // Telegram multi-account ro'yxati va xavfsiz mahalliy boshqaruv
     /^\/api\/account$/,  // agent hisobini o'qish: tekshir / suhbatlar / o'qi (yubormaydi)
+    /^\/api\/calls$/,    // qo'ng'iroq pulti: ovozli/video qo'ng'iroq (bot source=desktop + main siri bilan tekshiradi)
     /^\/api\/live$/,     // desktop Live amallari: bot source=desktop + confirm=true check qiladi
     /^\/api\/chat-message$/,
     /^\/api\/job-result$/, // tugagan ishning javobi va fayllari
@@ -109,7 +111,8 @@ function panelRequest({ port, token, desktopConfirmToken = '', method = 'GET', e
       authorization: `Bearer ${token}`,
       'x-panel': '1', // panel CSRF tekshiruvi (Origin yo'q + to'g'ri Bearer)
     };
-    const desktopConfirmation = endpoint === '/api/live'
+    const desktopConfirmation = endpoint === '/api/live' || endpoint === '/api/calls'
+      || (endpoint === '/api/accounts' && body?.source === 'desktop')
       || (endpoint === '/api/account' && body?.source === 'desktop' && body?.confirm === true);
     if (desktopConfirmToken && desktopConfirmation) headers['x-desktop-confirm'] = desktopConfirmToken;
     if (payload) {

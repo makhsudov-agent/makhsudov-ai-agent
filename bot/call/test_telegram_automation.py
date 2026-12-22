@@ -46,6 +46,31 @@ class CallPermissionTest(unittest.TestCase):
         self.assertFalse(sidecar.telegram_call_allowed(30, env, self.data, 10)[0])
 
 
+class SidecarConnectionTest(unittest.TestCase):
+    def test_explain_disconnected_as_offline(self):
+        kind, message = sidecar.explain(ConnectionError("Cannot send requests while disconnected"))
+        self.assertEqual(kind, "offline")
+        self.assertIn("outbox", message)
+
+    def test_ensure_client_connected_reconnects_once(self):
+        class Client:
+            def __init__(self):
+                self.connected = False
+                self.connects = 0
+
+            def is_connected(self):
+                return self.connected
+
+            async def connect(self):
+                self.connects += 1
+                self.connected = True
+
+        client = Client()
+        asyncio.run(sidecar.ensure_client_connected(client))
+        asyncio.run(sidecar.ensure_client_connected(client))
+        self.assertEqual(client.connects, 1)
+
+
 class GhostSettingsTest(unittest.TestCase):
     def test_defaults_and_file_override(self):
         with tempfile.TemporaryDirectory() as tmp:

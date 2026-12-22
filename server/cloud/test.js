@@ -444,6 +444,95 @@ await t('WebSocket fallbak kaliti bo‘lmasa chipta bermaydi', async () => {
   assert.strictEqual(forged.status, 403);
 });
 
+await t('telefon ilovasi: Telegramdagi sessiya kod yaratadi, Android kodni bir marta almashtirib, o\'sha hisobga 1 yillik sessiya oladi', async () => {
+  const st = await (await postA('/api/login/start', { botId: BOT })).json();
+  const c = await (await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, OWNER) })).json();
+  const H = { authorization: 'Bearer ' + c.session };
+  assert.strictEqual((await postA('/api/pair/create', {})).status, 401, 'kirmasdan kod yo\'q');
+  const made = await (await postA('/api/pair/create', {}, H)).json();
+  assert(made.ok && /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(made.code) && made.expiresAt > Date.now(), JSON.stringify(made));
+  assert.strictEqual((await postA('/api/pair/redeem', { code: 'ABCDE-FGHJK' })).status, 410, 'noto\'g\'ri kod');
+  assert.strictEqual((await postA('/api/pair/redeem', { code: 'qisqa' })).status, 400);
+  const r = await (await postA('/api/pair/redeem', { code: made.code.toLowerCase() })).json();
+  assert(r.ok && r.session && r.account.tgId === String(OWNER.id) && Array.isArray(r.instances), JSON.stringify(r));
+  assert.strictEqual((await postA('/api/pair/redeem', { code: made.code })).status, 409, 'kod bir martalik');
+  assert.strictEqual((await (await getA('/api/me', { authorization: 'Bearer ' + r.session })).json()).account.tgId, String(OWNER.id));
+  const row = envA.DB.raw.prepare("SELECT kind, expires_at - created_at AS ttl FROM sessions WHERE kind = 'mobile'").get();
+  assert(row && row.ttl > 300 * 86400000, 'mobil sessiya uzoq muddatli');
+  // telefon buyrug'i kompyuter navbatiga tushadi (ikki tomonlama ish)
+  assert.strictEqual((await postA('/api/pair/create', {}, { authorization: 'Bearer ' + r.session })).status, 200, 'telefondan ham boshqa qurilma ulash mumkin');
+  // kod eskirsa ishlamaydi
+  const old = await (await postA('/api/pair/create', {}, H)).json();
+  envA.DB.raw.exec("UPDATE logins SET expires_at = 1 WHERE bot_id = 'pair' AND status = 'pair'");
+  assert.strictEqual((await postA('/api/pair/redeem', { code: old.code })).status, 410, 'eskirgan kod');
+  // kod login kaliti sifatida ishlamasligi kerak
+  assert.notStrictEqual((await postA('/api/login/confirm', { nonce: 'pair:' + made.code.replace('-', ''), initData: await initData(BOT, OWNER) })).status, 200);
+});
+
+await t('telefon: Telegram boti orqali avtomatik kirish (tasdiqlash, bir martalik, soxta so\'rov yo\'q)', async () => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, init) => {
+    if (!String(u).startsWith('https://tg.test/bot')) return realFetch(u, init);
+    const method = String(u).split('/').pop();
+    sent.push({ method, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, result: method === 'getMe' ? { username: 'MkLoginBot' } : true }), { headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const envM = { ...envA, LOGIN_BOT_TOKEN: '123456:TESTTOKEN', TG_API_BASE: 'https://tg.test' };
+    const cm = (path, init = {}) => worker.fetch(new Request(BASE + path, init), envM);
+    const hook = async (update, secret) => cm('/api/tg/hook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret }, body: JSON.stringify(update) });
+    // bot sozlanmagan bo'lsa: ilova kod bilan ulanishga o'tadi
+    assert.strictEqual((await (await getA('/api/mobile/config')).json()).bot, null);
+    assert.strictEqual((await postA('/api/mobile/start', {})).status, 503);
+    // sozlash faqat admin uchun
+    assert.strictEqual((await cm('/api/mobile/setup', { method: 'POST' })).status, 401);
+    const setup = await (await cm('/api/mobile/setup', { method: 'POST', headers: { authorization: 'Bearer ' + TOKEN } })).json();
+    assert(setup.ok && setup.bot === 'MkLoginBot', JSON.stringify(setup));
+    const sw = sent.find((x) => x.method === 'setWebhook').body;
+    assert(sw.url === BASE + '/api/tg/hook' && /^[0-9a-f]{48}$/.test(sw.secret_token));
+    assert.strictEqual((await (await cm('/api/mobile/config')).json()).bot, 'MkLoginBot');
+    // 1) ilova boshlaydi
+    const st = await (await cm('/api/mobile/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
+    assert(st.ok && st.url === `https://t.me/MkLoginBot?start=m_${st.nonce}` && /^[0-9A-F]{4}$/.test(st.check), JSON.stringify(st));
+    assert(('m_' + st.nonce).length <= 64 && /^[A-Za-z0-9_-]+$/.test(st.nonce), 'Telegram start parametri');
+    assert.strictEqual((await (await cm('/api/mobile/poll?nonce=' + st.nonce)).json()).status, 'wait');
+    // 2) webhook: noto'g'ri maxfiy so'z rad etiladi
+    assert.strictEqual((await hook({ message: {} }, 'x')).status, 403);
+    const secret = sw.secret_token;
+    sent.length = 0;
+    // 3) foydalanuvchi botda /start m_<nonce> bosadi: bot tasdiq so'raydi, hali kirish yo'q
+    const U = { id: 777001, first_name: 'Vali', username: 'vali_u' };
+    await hook({ message: { chat: { id: 777001, type: 'private' }, from: U, text: `/start m_${st.nonce}` } }, secret);
+    const ask = sent.find((x) => x.method === 'sendMessage');
+    assert(ask && ask.body.text.includes(st.check) && ask.body.reply_markup.inline_keyboard[0].length === 2, 'tasdiq so\'raladi');
+    assert.strictEqual((await (await cm('/api/mobile/poll?nonce=' + st.nonce)).json()).status, 'wait', 'tasdiqsiz sessiya yo\'q');
+    // 4) tasdiqlash: bu odamning kompyuteri ham ulanadi
+    envA.DB.raw.prepare("INSERT OR REPLACE INTO links (instance_id, bot_id, owner_tg, tg_id, state, state_at, seen_at, watch_until, linked_at) VALUES (?, ?, ?, NULL, '{}', 1, 1, 0, NULL)").run('9f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c77', BOT, '777001');
+    sent.length = 0;
+    await hook({ callback_query: { id: 'cb1', from: U, data: 'mc:' + st.nonce, message: { chat: { id: 777001 }, message_id: 5 } } }, secret);
+    assert(sent.some((x) => x.method === 'editMessageText' && /\/open$/.test(x.body.reply_markup.inline_keyboard[0][0].url)), 'ilovaga qaytish tugmasi');
+    const done = await (await cm('/api/mobile/poll?nonce=' + st.nonce)).json();
+    assert(done.ok && done.status === 'ok' && done.isNew && done.session && done.account.tgId === '777001', JSON.stringify(done));
+    assert.strictEqual(done.instances.length, 1, 'egasi bo\'lgan kompyuter ulangan');
+    assert.strictEqual((await (await getA('/api/me', { authorization: 'Bearer ' + done.session })).json()).account.tgId, '777001');
+    assert.strictEqual((await cm('/api/mobile/poll?nonce=' + st.nonce)).status, 410, 'sessiya bir marta beriladi');
+    // qayta tasdiqlab bo'lmaydi
+    sent.length = 0;
+    await hook({ callback_query: { id: 'cb2', from: U, data: 'mc:' + st.nonce, message: { chat: { id: 777001 }, message_id: 5 } } }, secret);
+    assert(!sent.some((x) => x.method === 'editMessageText'), 'ikkinchi tasdiq e\'tiborsiz');
+    // 5) rad etish: sessiya berilmaydi
+    const st2 = await (await cm('/api/mobile/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
+    await hook({ callback_query: { id: 'cb3', from: U, data: 'mx:' + st2.nonce, message: { chat: { id: 777001 }, message_id: 6 } } }, secret);
+    assert.strictEqual((await cm('/api/mobile/poll?nonce=' + st2.nonce)).status, 403);
+    // 6) eskirgan va noma'lum kalit
+    assert.strictEqual((await cm('/api/mobile/poll?nonce=' + 'z'.repeat(32))).status, 410);
+    // /open sahifasi ilovani ochadi
+    const open = await cm('/open');
+    assert(open.status === 200 && (await open.text()).includes('makhsudov://pair'));
+  } finally { globalThis.fetch = realFetch; }
+});
+
 await t('live request: per-instance 60/daqiqa rate limit', async () => {
   const limitedInstance = '6f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c44';
   const limitedRequest = '7f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c55';

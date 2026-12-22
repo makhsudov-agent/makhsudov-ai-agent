@@ -1789,6 +1789,8 @@ canvas#pix {
   gap: 8px;
   pointer-events: none;
 }
+.toast-item.toast-action { cursor: pointer; }
+.toast-item.toast-action:hover, .toast-item.toast-action:focus { border-color: var(--accent); outline: none; }
 .toast-item {
   pointer-events: auto;
   background: var(--bg-surface-elevated);

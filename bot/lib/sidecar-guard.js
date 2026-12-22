@@ -108,7 +108,7 @@ function createSidecarGuard({ callDir, logFile, ping, log = console, enabled = t
     if (/akkaunt\w* ulanmagan|sessiya chiqib ketgan|kod 4\)/i.test(last)) return 'agent Telegram hisobidan chiqib ketilgan: Sozlash ustasi → Agent hisobi orqali qayta ulang';
     if (/ModuleNotFoundError|ImportError|DLL load failed/i.test(last)) return 'qo\'ng\'iroq kutubxonalari buzilgan: Sozlash ustasi → Avtomatik sozlash ni qayta ishga tushiring';
     if (/database is locked/i.test(last)) return 'agent sessiyasi band (ikkinchi nusxa): 1 daqiqadan keyin qayta urining';
-    if (/network location cannot be reached|connecting failed|TimeoutError|ConnectionAborted|ConnectionReset|getaddrinfo|Server closed the connection/i.test(last)) {
+    if (/network location cannot be reached|connecting failed|TimeoutError|ConnectionAborted|ConnectionReset|getaddrinfo|Server closed the connection|Cannot send requests while disconnected|reconnect/i.test(last)) {
       return 'Telegram serverlariga ulanib bo\'lmayapti: internet (yoki VPN/proksi) ni tekshiring';
     }
     return '';

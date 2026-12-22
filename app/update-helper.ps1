@@ -32,18 +32,39 @@ try {
   $actual = (Get-FileHash -LiteralPath $config.installer -Algorithm SHA256).Hash.ToLower()
   if ($actual -ne $config.sha256.ToLower()) { throw 'Installer SHA-256 o‘zgardi; o‘rnatish bekor qilindi' }
 
-  # NSIS /D parametrini oxirgi argument sifatida, bo'sh joie'larsiz beramiz.
+  # NSIS /D parametri oxirgi bo'lishi va yo'l tirnoqsiz yoziladi (bo'sh joy bo'lsa ham).
+  # Faqat to'liq Windows backslash yo'li ishlatiladi.
+  $installDir = [System.IO.Path]::GetFullPath($config.installDir)
+  $targetExe = [System.IO.Path]::GetFullPath($config.targetExe)
+  # Qo'ng'iroq xizmati botdan mustaqil ishlaydi: to'xtatilmasa, papkani band qiladi va eski kodda qoladi.
+  # Faqat shu o'rnatilgan nusxaning kuzatuvchisi va uning bolalari to'xtatiladi; yangi bot uni o'zi yoqadi.
+  $watchScript = Join-Path $installDir 'resources\app.asar.unpacked\bot\call\run-sidecar.ps1'
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($watchScript, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } |
+    ForEach-Object { try { Start-Process -FilePath taskkill.exe -ArgumentList "/PID $($_.ProcessId) /T /F" -WindowStyle Hidden -Wait } catch { } }
+
   $startInfo = New-Object System.Diagnostics.ProcessStartInfo
   $startInfo.FileName = $config.installer
-  $startInfo.Arguments = "/S /D=$($config.installDir)"
+  # /D qiymati tirnoqsiz va eng oxirida turadi: tirnoq bilan NSIS yo'lni buzadi (C:\Users -> C\Users).
+  # Rejim aniq beriladi: aks holda eski "barcha foydalanuvchilar" yozuvi o'rnatishni boshqa joyga buradi.
+  $perUser = $installDir.StartsWith($env:LOCALAPPDATA, [System.StringComparison]::OrdinalIgnoreCase)
+  $modeArg = if ($perUser) { '/currentuser' } else { '/allusers' }
+  $startInfo.Arguments = '/S ' + $modeArg + ' /D=' + $installDir
   $startInfo.UseShellExecute = $false
   $startInfo.CreateNoWindow = $true
   $installer = [System.Diagnostics.Process]::Start($startInfo)
   $installer.WaitForExit()
   if ($installer.ExitCode -ne 0) { throw "NSIS installer kodi $($installer.ExitCode)" }
-  if (-not (Test-Path -LiteralPath $config.targetExe)) { throw "Yangilangan EXE topilmadi: $($config.targetExe)" }
+  if (-not (Test-Path -LiteralPath $targetExe)) { throw "Yangilangan EXE topilmadi: $targetExe" }
+  $expectedVersion = [string]$config.expectedVersion
+  if ($expectedVersion) {
+    $actualVersion = (Get-Item -LiteralPath $targetExe).VersionInfo.ProductVersion
+    if ($actualVersion -notmatch ('^' + [regex]::Escape($expectedVersion) + '(?:\.0)?$')) {
+      throw "Update versiyasi tekshirilmadi: kutilgan $expectedVersion, actual $actualVersion"
+    }
+  }
 
-  Write-UpdateLog "Update muvaffaqiyatli o‘rnatildi: $($config.targetExe)"
+  Write-UpdateLog "Update muvaffaqiyatli o‘rnatildi: $targetExe (versiya $expectedVersion)"
   $installed = $true
 } catch {
   if ($null -ne $config) { Write-UpdateLog "Update xatosi: $($_.Exception.Message)" }
@@ -52,8 +73,8 @@ try {
 # Muvaffaqiyatda yangi exe, xato yoki timeout’da eskı nusxa ochiladi.
 # NSIS runAfterFinish ham ochishi mumkin; single-instance lock ikki nusxani oldini oladi.
 $fallbackExe = if ($null -ne $config) { $config.currentExe } else { $CurrentExe }
-if ($null -ne $config -and $installed -and (Test-Path -LiteralPath $config.targetExe)) {
-  Start-Process -FilePath $config.targetExe -WorkingDirectory $config.installDir
+if ($null -ne $config -and $installed -and (Test-Path -LiteralPath $targetExe)) {
+  Start-Process -FilePath $targetExe -WorkingDirectory $installDir
 } elseif ($fallbackExe -and (Test-Path -LiteralPath $fallbackExe)) {
   Start-Process -FilePath $fallbackExe -WorkingDirectory (Split-Path -Parent $fallbackExe)
 }

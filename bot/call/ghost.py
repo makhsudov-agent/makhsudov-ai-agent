@@ -25,7 +25,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from live_actions import LiveActionError, _protected_message
+from account_tools import call_outcome
+from live_actions import LiveActionError, _poll_media, _poll_text, _protected_message
+from message_extras import dialog_extras, message_extras
 
 DEFAULTS = {
     "enabled": True,        # butun kuzatuv
@@ -126,6 +128,12 @@ class Ghost:
             pass
         return c
 
+    async def _ensure_connected(self):
+        """Telegram uzilganda so'rov oldidan klientni qayta ulash."""
+        check = getattr(self.client, "is_connected", None)
+        if callable(check) and not check():
+            await self.client.connect()
+
     # ---------- yordamchilar ----------
     def _save_outbox(self):
         try:
@@ -200,6 +208,56 @@ class Ghost:
         if m.poll:
             return "so'rovnoma"
         return "matn"
+
+    @staticmethod
+    def _poll(m):
+        """Renderer uchun raw TL obyektlarsiz, xavfsiz poll DTO'si."""
+        media = _poll_media(m)
+        if media is None:
+            return None
+        poll = getattr(media, "poll", media)
+        if not hasattr(poll, "answers"):
+            return None
+        if _protected_message(m):
+            return {"protected": True}
+        results_object = getattr(media, "results", None)
+        result_rows = list(getattr(results_object, "results", None) or [])
+        answers = []
+        for index, answer in enumerate(list(getattr(poll, "answers", None) or [])[:10]):
+            option = getattr(answer, "option", None)
+            result = next((row for row in result_rows if getattr(row, "option", None) == option), None)
+            answers.append({
+                "index": index,
+                "text": _poll_text(getattr(answer, "text", ""))[:300],
+                "voters": int(getattr(result, "voters", 0) or 0),
+                "chosen": bool(getattr(result, "chosen", False)),
+                "correct": bool(getattr(result, "correct", False)),
+            })
+        return {
+            "id": int(getattr(poll, "id", 0) or 0),
+            "question": _poll_text(getattr(poll, "question", ""))[:300],
+            "answers": answers,
+            "closed": bool(getattr(poll, "closed", False)),
+            "multiple_choice": bool(getattr(poll, "multiple_choice", False)),
+            "quiz": bool(getattr(poll, "quiz", False)),
+            "creator": bool(getattr(poll, "creator", False)),
+            "revoting_disabled": bool(getattr(poll, "revoting_disabled", False)),
+            "total_voters": int(getattr(results_object, "total_voters", 0) or 0),
+            "can_view_stats": bool(getattr(results_object, "can_view_stats", False)),
+        }
+
+    @staticmethod
+    def _service(m):
+        """Xizmat xabari (matnsiz): qo'ng'iroq bo'lsa tafsiloti bilan. Oddiy xabarda ("", None)."""
+        action = getattr(m, "action", None)
+        name = type(action).__name__
+        if not name.startswith("MessageAction") or name == "MessageActionEmpty":
+            return "", None
+        if name != "MessageActionPhoneCall":
+            return "xizmat xabari", None
+        outcome, seconds = call_outcome(action, bool(getattr(m, "out", False)))
+        video = bool(getattr(action, "video", False))
+        return ("video qo'ng'iroq" if video else "qo'ng'iroq"), {"video": video, "outcome": outcome, "seconds": seconds}
 
     @staticmethod
     def _media_key(m):
@@ -365,6 +423,7 @@ class Ghost:
 
     async def dialogs(self, limit=20):
         """So'nggi suhbatlar (o'qilmaganlar soni bilan). O'qilgan deb belgilamaydi."""
+        await self._ensure_connected()
         out = []
         async for d in self.client.iter_dialogs(limit=max(1, min(int(limit), 100))):
             e = d.entity
@@ -378,6 +437,8 @@ class Ghost:
                     last_kind = self._kind(last_message)
                 except Exception:  # noqa: BLE001
                     last_kind = "media"
+            elif last_message is not None and not last_text:
+                last_kind = self._service(last_message)[0]
             out.append({"id": d.id, "name": name[:80], "username": (getattr(e, "username", "") or "")[:40],
                         "unread": int(getattr(d, "unread_count", 0) or 0), "is_user": bool(getattr(d, "is_user", False)),
                         "is_group": bool(getattr(d, "is_group", False)), "is_channel": bool(getattr(d, "is_channel", False)),
@@ -387,11 +448,13 @@ class Ghost:
                         "pinned": bool(getattr(d, "pinned", False)), "archived": bool(getattr(d, "archived", False)),
                         "muted": self._muted(d), "mentions": int(getattr(d, "unread_mentions_count", 0) or 0),
                         "is_bot": bool(getattr(e, "bot", False)), "verified": bool(getattr(e, "verified", False)),
-                        "has_photo": bool(getattr(e, "photo", None)) and type(getattr(e, "photo", None)).__name__ not in ("ChatPhotoEmpty", "UserProfilePhotoEmpty")})
+                        "has_photo": bool(getattr(e, "photo", None)) and type(getattr(e, "photo", None)).__name__ not in ("ChatPhotoEmpty", "UserProfilePhotoEmpty"),
+                        **dialog_extras(d)})
         return out
 
     async def avatar(self, peer):
         """Kichik profil rasmi (bytes yoki None). Xotirada 6 soat saqlanadi; o'qilgan deb belgilamaydi."""
+        await self._ensure_connected()
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
         key = str(peer)
@@ -493,6 +556,50 @@ class Ghost:
             "reply_protected": bool(_protected_message(reply)) if reply is not None else False,
         }
 
+    async def message_row(self, m):
+        """Bitta xabarning UI uchun xavfsiz ko'rinishi (media bayti va lokal yo'lsiz)."""
+        _sender, from_name, username = await self._who(m)
+        text = (m.raw_text or "")[:4096]
+        media = getattr(m, "media", None)
+        file = getattr(m, "file", None)
+        item = {"msg_id": m.id, "out": bool(m.out), "from_id": int(m.sender_id or 0),
+                "from_name": from_name, "username": username,
+                "date": int(m.date.timestamp()) if m.date else 0, "text": text,
+                "kind": self._kind(m), "ttl": self._ttl(m),
+                "ttl_period": int(getattr(m, "ttl_period", 0) or 0),
+                "noforwards": bool(getattr(m, "noforwards", False)),
+                "pinned": bool(getattr(m, "pinned", False)),
+                "scheduled": bool(getattr(m, "from_scheduled", False)),
+                "has_media": bool(media), "protected": bool(_protected_message(m))}
+        reactions = self._reactions(m)
+        if reactions:
+            item["reactions"] = reactions
+        poll = self._poll(m)
+        if poll is not None:
+            item["poll"] = poll
+        if getattr(m, "edit_date", None) and not getattr(m, "edit_hide", False):
+            item["edited"] = True
+        forward_name = self._forward_name(m)
+        if forward_name is not None:
+            item["forwarded"] = True
+            item["fwd_name"] = forward_name
+        views = getattr(m, "views", None)
+        if isinstance(views, int) and views > 0:
+            item["views"] = views
+        if media:
+            item.update({
+                "media_kind": self._kind(m), "mime": self._media_mime(m),
+                "file_name": self._media_name(m), "media_size": int(getattr(file, "size", 0) or 0),
+            })
+        service, phone_call = self._service(m)
+        if service:
+            item["kind"] = service
+            if phone_call:
+                item["call"] = phone_call
+        item.update(self._reply_metadata(m))
+        item.update(message_extras(m))
+        return item
+
     async def read_chat(self, peer, limit=20, query="", before_id=0):
         """Chatdagi so'nggi xabarlar (o'qilgan deb BELGILAMAYDI).
 
@@ -500,6 +607,7 @@ class Ghost:
         berilmaydi. Query faqat shu lokal, chegaralangan chat history ichida izlaydi.
         before_id > 0 bo'lsa shu ID dan eskiroq xabarlar keladi (yuqoriga scroll).
         """
+        await self._ensure_connected()
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
         ent = await self.client.get_entity(peer)
@@ -515,39 +623,9 @@ class Ghost:
         if before > 0:
             options["offset_id"] = before
         async for m in self.client.iter_messages(ent, **options):
-            _sender, from_name, username = await self._who(m)
-            text = (m.raw_text or "")[:1500]
-            if q and q not in f"{text} {from_name} {username}".casefold():
+            item = await self.message_row(m)
+            if q and q not in f"{item['text']} {item['from_name']} {item['username']}".casefold():
                 continue
-            media = getattr(m, "media", None)
-            file = getattr(m, "file", None)
-            item = {"msg_id": m.id, "out": bool(m.out), "from_id": int(m.sender_id or 0),
-                    "from_name": from_name, "username": username,
-                    "date": int(m.date.timestamp()) if m.date else 0, "text": text,
-                    "kind": self._kind(m), "ttl": self._ttl(m),
-                    "ttl_period": int(getattr(m, "ttl_period", 0) or 0),
-                    "noforwards": bool(getattr(m, "noforwards", False)),
-                    "pinned": bool(getattr(m, "pinned", False)),
-                    "scheduled": bool(getattr(m, "from_scheduled", False)),
-                    "has_media": bool(media), "protected": bool(_protected_message(m))}
-            reactions = self._reactions(m)
-            if reactions:
-                item["reactions"] = reactions
-            if getattr(m, "edit_date", None) and not getattr(m, "edit_hide", False):
-                item["edited"] = True
-            forward_name = self._forward_name(m)
-            if forward_name is not None:
-                item["forwarded"] = True
-                item["fwd_name"] = forward_name
-            views = getattr(m, "views", None)
-            if isinstance(views, int) and views > 0:
-                item["views"] = views
-            if media:
-                item.update({
-                    "media_kind": self._kind(m), "mime": self._media_mime(m),
-                    "file_name": self._media_name(m), "media_size": int(getattr(file, "size", 0) or 0),
-                })
-            item.update(self._reply_metadata(m))
             out.append(item)
             if len(out) >= result_limit:
                 break
@@ -574,6 +652,7 @@ class Ghost:
         qilinmaydi. download_media(file=bytes) read receipt yubormaydi.
         thumb=True: faqat rasm/video kichik nusxasi (chat ichida ko'rsatish uchun).
         """
+        await self._ensure_connected()
         if isinstance(peer, str) and peer.lstrip("-").isdigit():
             peer = int(peer)
         if isinstance(message_id, bool):
@@ -651,6 +730,7 @@ class Ghost:
             return
         self._reconciling = True
         try:
+            await self._ensure_connected()
             since = int(self.last_reconcile)
             now = int(time.time())
             if now - since < 60:

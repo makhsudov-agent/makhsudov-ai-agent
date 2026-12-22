@@ -96,6 +96,28 @@ async function main() {
   const html = fs.readFileSync(path.join(__dirname, '../../app/renderer/index.html'), 'utf8');
   assert(renderer.includes('ActivityDashboard') && !renderer.includes('fetch('), 'renderer bevosita network qilmaydi');
   assert(html.includes('data-view="activity"') && html.includes('activity.css'), "vizual bo'lim ulandi");
+  // sendAs sidecar HTTP status/kind metadata'sini outbox retry'ga yetkazishi kerak.
+  const callDir = fs.mkdtempSync(path.join(os.tmpdir(), 'call-sendas-'));
+  const { createCall } = require('../lib/call');
+  const call = createCall({
+    cfg: { DATA_DIR: callDir, CALL_SIDECAR_URL: 'http://127.0.0.1:1', CALL_SECRET: 'x', CALL_PORT: 0 },
+    log: { warn() {} },
+  });
+  const originalFetch = global.fetch;
+  global.fetch = async () => new Response(JSON.stringify({ ok: false, error: 'Cannot send requests while disconnected', kind: 'offline' }), {
+    status: 503, headers: { 'content-type': 'application/json' },
+  });
+  try {
+    await assert.rejects(call.sendAs({ peer: 1, text: 'x' }), (error) => {
+      assert.strictEqual(error.status, 503);
+      assert.strictEqual(error.kind, 'offline');
+      return true;
+    });
+  } finally {
+    global.fetch = originalFetch;
+    fs.rmSync(callDir, { recursive: true, force: true });
+  }
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('activity-test: OK');
 }

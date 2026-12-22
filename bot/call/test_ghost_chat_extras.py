@@ -124,6 +124,35 @@ class GhostChatExtrasTest(unittest.IsolatedAsyncioTestCase):
         for key in ("reactions", "edited", "forwarded", "fwd_name", "views"):
             self.assertNotIn(key, second)
 
+    async def test_read_chat_exposes_safe_poll_dto(self):
+        answers = [
+            SimpleNamespace(text=SimpleNamespace(text="Ha"), option=b"\x01"),
+            SimpleNamespace(text=SimpleNamespace(text="Yo'q"), option=b"\x02"),
+        ]
+        poll = SimpleNamespace(
+            id=44, question=SimpleNamespace(text="Savol"), answers=answers, closed=False,
+            multiple_choice=False, quiz=False, creator=True, revoting_disabled=False,
+        )
+        results = SimpleNamespace(
+            results=[SimpleNamespace(option=b"\x01", voters=2, chosen=True, correct=False)],
+            total_voters=2, can_view_stats=True,
+        )
+        media = SimpleNamespace(poll=poll, results=results)
+        row = message(6, "Savol", media=False)
+        row.poll = media
+        row.media = media
+        self.use(row)
+        rows = await self.ghost.read_chat(123, limit=10)
+        dto = rows[0]["poll"]
+        self.assertEqual(dto["question"], "Savol")
+        self.assertEqual(dto["answers"][0]["text"], "Ha")
+        self.assertEqual(dto["answers"][0]["voters"], 2)
+        self.assertTrue(dto["answers"][0]["chosen"])
+        self.assertNotIn("option", dto["answers"][0])
+        row.noforwards = True
+        rows = await self.ghost.read_chat(123, limit=10)
+        self.assertEqual(rows[0]["poll"], {"protected": True})
+
     async def test_hidden_edit_is_not_marked_edited(self):
         row = message(5, "bot tugmasi", media=False)
         row.edit_date = datetime.now(timezone.utc)
@@ -166,6 +195,19 @@ class GhostChatExtrasTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.profile_calls, 1)
         self.client.profile_payload = b"x" * (512 * 1024 + 1)
         self.assertIsNone(await self.ghost.avatar(77))
+
+    async def test_calls_are_described_instead_of_an_empty_bubble(self):
+        from telethon.tl import types as t
+        rows = [message(3, "", media=False), message(2, "", media=False), message(1, "salom")]
+        rows[0].action = t.MessageActionPhoneCall(call_id=1, video=True, duration=18)
+        rows[0].out = True
+        rows[1].action = t.MessageActionContactSignUp()
+        self.client.rows = rows
+        items = await self.ghost.read_chat(7, 10)
+        self.assertEqual(items[0]["call"], {"video": True, "outcome": "done", "seconds": 18})
+        self.assertEqual([i["kind"] for i in items], ["video qo'ng'iroq", "xizmat xabari", "rasm"])
+        self.client.dialog_rows = [dialog(7, "Ali", last=rows[0])]
+        self.assertEqual((await self.ghost.dialogs())[0]["last_kind"], "video qo'ng'iroq")
 
     async def test_dialogs_report_photo_mute_pin_and_archive(self):
         last = message(1, "oxirgi xabar", media=False)

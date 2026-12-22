@@ -21,7 +21,7 @@ const { createMetrics } = require('./metrics');
 
 const MAX_BODY = 8 * 1024 * 1024;
 
-function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd, notify, onMessage = null, memory = null, metrics = null, onTool = null, onActivity = null }) {
+function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd, notify, onMessage = null, memory = null, metrics = null, onTool = null, onActivity = null, accountRegistry = null, accountProcesses = null }) {
   metrics = metrics || createMetrics({ file: cfg.DATA_DIR ? path.join(cfg.DATA_DIR, 'call-metrics.jsonl') : '', log });
   let server = null;
   let session = null;
@@ -31,7 +31,26 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   const apologies = new Map();      // uzr gaplari ovozi (keshda)
   let chain = Promise.resolve(); // gaplar ketma-ket qayta ishlanadi
   let greeting = null;           // standart salomlashish ovozi (bir marta yaratiladi)
-  let account = null;            // agent akkauntining ko'rinadigan nomi (sidecar /health dan)
+  let account = null;            // primary agent akkauntining ko'rinadigan nomi (sidecar /health dan)
+  const accountProfiles = new Map();
+
+  const isOwner = (id) => Number(id) > 0 && Number(id) === Number(cfg.OWNER_ID);
+  /**
+   * Yangi suhbat holati. Kim bilan gaplashilayotgani aniq bo'lmasa ham «mehmon» hisoblanadi: egasining xotirasi,
+   * vositalari va topshiriq berish huquqi faqat Telegram ID si OWNER_ID ga teng odamga ochiladi.
+   */
+  function openSession(ctx = {}, reason = '') {
+    const callerId = Number(ctx.user_id) || 0;
+    const guest = isOwner(callerId) && ctx.guest !== true ? null : {
+      name: String(ctx.name || '').replace(/\s+/g, ' ').trim().slice(0, 80), purpose: String(ctx.purpose || '').slice(0, 600), incoming: !!ctx.incoming, handover: !!ctx.handover,
+    };
+    if (session?.timer) clearTimeout(session.timer);
+    session = { id: Date.now(), startedAt: Date.now(), history: [], turns: 0, reason: guest ? '' : (reason || String(ctx.purpose || '').slice(0, 500)), callerId, incoming: !!ctx.incoming, guest };
+    session.timer = setTimeout(() => { hangup().catch(() => {}); }, (Number(cfg.CALL_MAX_MIN) || 10) * 60000);
+    session.timer.unref?.();
+    return session;
+  }
+  const readCtx = async (req) => { try { const v = JSON.parse((await readBody(req)).toString() || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
 
   const enc = (s) => encodeURIComponent(String(s || '').slice(0, 400));
   const activityEvent = (event) => {
@@ -74,6 +93,14 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     let team = 'jamoa';
     try { team = require('./settings').getSettings().team_name || team; } catch { /* standart */ }
     return `Assalomu alaykum! Men ${team} yordamchisiman. Ishni davom ettirish uchun sizdan bitta narsani so'rashim kerak. ${reason}`;
+  }
+
+  /** Oddiy (Live'siz) rejimda mehmonga birinchi gap: agent o'zini ochiq tanishtiradi. */
+  function guestGreeting({ purpose = '', handover = false }) {
+    const boss = brain.ownerWord?.() || 'egam';
+    const me = `Assalomu alaykum! Men ${boss}ning sun'iy intellekt yordamchisiman.`;
+    if (purpose) return `${me} ${handover ? 'Suhbatni men davom ettiraman.' : `${boss} topshirig'i bilan qo'ng'iroq qilyapman.`} Hozir gaplasha olasizmi?`;
+    return `${me} ${handover ? 'Suhbatni men davom ettiraman.' : ''} Sizga qanday yordam bera olaman?`.replace(/\s+/g, ' ');
   }
 
   /** Bitta bo'lak matn -> PCM 48 kHz mono (TTS + dekodlash + balandlikni tekislash). */
@@ -139,13 +166,14 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** 2-bosqich: suhbat tarixi + miya + topshiriqlar. Aytiladigan matn va xayrlashuv belgisini qaytaradi. */
-  async function ponder({ heard, tStt, t0 }) {
-    if (!session) session = { id: Date.now(), startedAt: Date.now(), history: [], turns: 0 };
+  async function ponder({ heard, tStt, t0 }, caller = 0) {
+    if (!session) openSession({ user_id: caller });
     const sess = session; // gap davomida qo'ng'iroq tugab session null bo'lib qolishi mumkin: mahalliy havola
     sess.turns++;
     sess.history.push({ role: 'user', text: heard });
     if (sess.history.length > 20) sess.history.splice(0, sess.history.length - 20);
-    const r = await brain.reply(sess.history, { memory: memory ? memory.contextBlock(heard, 1800) : '', reason: sess.reason });
+    const r = await brain.reply(sess.history, sess.guest ? { guest: sess.guest } : { memory: memory ? memory.contextBlock(heard, 1800) : '', reason: sess.reason });
+    if (sess.guest) r.tasks = [];
     const tBrain = Date.now() - t0 - tStt;
     sess.history.push({ role: 'model', text: r.text });
     for (const t of r.tasks.slice(0, 2)) { try { await onTask?.(t); } catch (e) { log.warn?.('qo\'ng\'iroqdan topshiriq xatosi:', e.message); } }
@@ -159,10 +187,10 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** Bufer rejimi (eski /turn): hamma ovoz tayyor bo'lgach bitta javob. */
-  async function turn(wav) {
+  async function turn(wav, caller = 0) {
     const h = await hear(wav);
     if (h.empty) return h;
-    const p = await ponder(h);
+    const p = await ponder(h, caller);
     const pcm = await speechPcm(p.speech);
     const total = Date.now() - h.t0;
     logTurn(h, p, { total, ttsMs: total - h.tStt - p.tBrain, seconds: pcm.length / 96000 });
@@ -170,10 +198,10 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** Oqimli rejim: tayyor bo'lgan ovoz bo'laklari darhol write(1, pcm) bilan yuboriladi; oxirida write(3, JSON). */
-  async function turnStream(wav, write) {
+  async function turnStream(wav, write, caller = 0) {
     const h = await hear(wav);
     if (h.empty) return h;
-    const p = await ponder(h);
+    const p = await ponder(h, caller);
     const tTts0 = Date.now();
     let firstMs = null; let bytes = 0;
     await speechStream(p.speech, (pcm) => {
@@ -202,17 +230,61 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
 
     if (req.method === 'POST' && req.url === '/event') {
       let ev; try { ev = JSON.parse((await readBody(req)).toString() || '{}'); } catch { return send(400, 'bad json'); }
-      if (ev.event === 'started') {
-        const reason = pending && Date.now() - pending.at < 3 * 60000 ? pending.reason : '';
-        pending = null;
+      const rawAccount = String(ev.account || 'primary');
+      const eventAccountId = rawAccount === 'agent' || rawAccount === 'primary' ? 'primary' : rawAccount;
+      if (eventAccountId !== 'primary') {
+        let target;
+        try { target = accountRegistry?.resolve({ accountId: eventAccountId }); }
+        catch { return send(403, 'unknown account'); }
+        // Additional sidecar faqat inbox event'larini yuboradi. Call/session
+        // event'lari primary bridge'ga ta’sir qilmasligi uchun fail-closed.
+        if (!target || target.primary || !['message', 'edited', 'deleted'].includes(ev.event)) return send(200, '{"ok":true}');
+        const who = `${String(ev.from_name || 'Noma\'lum').slice(0, 80)}${ev.username ? ` (@${String(ev.username).slice(0, 40)})` : ''}, ID ${Number(ev.from_id) || '?'}`;
+        const msg = {
+          source: 'agent', accountId: eventAccountId, event: ev.event, who,
+          fromId: Number(ev.from_id) || 0, kind: String(ev.kind || 'matn'),
+          text: String(ev.text || '').trim(), oldText: String(ev.old_text || '').trim(), file: String(ev.file || ''),
+          ttl: Number(ev.ttl) || 0, sentAt: Number(ev.sent_at) || 0, chat: String(ev.chat || ''), edits: Number(ev.edits) || 0,
+          mediaChanged: !!ev.media_changed, chatId: Number(ev.chat_id) || Number(ev.from_id) || 0, msgId: Number(ev.msg_id) || 0,
+          private: ev.private === undefined ? true : !!ev.private, backfill: !!ev.backfill,
+        };
+        if (onMessage) await onMessage(msg);
+        else notify?.(`📨 ${target.name || eventAccountId} account’idan yangi ${ev.event}`);
+        activityEvent({ type: 'telegram', action: ev.event === 'edited' ? 'message_edited' : ev.event === 'deleted' ? 'message_deleted' : 'message_received', status: 'info', title: 'Additional Telegram account xabari', detail: String(msg.text || msg.oldText || '').slice(0, 240), peer: String(msg.chatId || msg.fromId || ''), direction: 'in', accountId: eventAccountId });
+        return send(200, '{"ok":true}', { 'content-type': 'application/json' });
+      }
+      const evName = String(ev.name || '').replace(/\s+/g, ' ').trim().slice(0, 80) || (Number(ev.user_id) ? `ID ${Number(ev.user_id)}` : 'Noma\'lum');
+      const evPeer = Number(ev.user_id) ? String(Number(ev.user_id)) : '';
+      if (ev.mode === 'human' && (ev.event === 'started' || ev.event === 'ended')) {
+        // Egasi ilovada O'ZI gaplashmoqda: AI sessiyasi ochilmaydi va yopilmaydi, faqat jurnalga yoziladi
+        const began = ev.event === 'started';
+        if (!ev.handover) {
+          const mins = Math.max(1, Math.round((Number(ev.seconds) || 0) / 60));
+          audit?.add('call', began ? `egasi suhbatlashmoqda: ${evName}` : `suhbat tugadi: ${evName} (${mins} daq)`);
+          activityEvent({ type: 'call', action: began ? 'call_started' : 'call_ended', status: began ? 'success' : 'info', title: began ? (ev.video ? 'Video qo\'ng\'iroq ulandi' : 'Qo\'ng\'iroq ulandi') : 'Qo\'ng\'iroq tugadi', detail: began ? evName : `${evName} · ${mins} daqiqa`, peer: evPeer, direction: ev.incoming ? 'in' : 'out' });
+        }
+      } else if (ev.event === 'ringing') { // kimdir agent hisobiga qo'ng'iroq qilmoqda: ilovada javob berish mumkin
+        const what = ev.video ? 'Video qo\'ng\'iroq' : 'Qo\'ng\'iroq';
+        audit?.add('call', `kiruvchi ${what.toLowerCase()}: ${evName}`);
+        notify?.(`📞 ${what}: ${evName}.\nJavob berish: ilovadagi «Agent hisobi» bo'limi.${ev.kind === 'auto' && Number(ev.auto_in) > 0 ? ` ${Number(ev.auto_in)} soniyada olmasangiz, agent javob beradi.` : ''}`);
+        activityEvent({ type: 'call', action: 'call_ringing', status: 'pending', title: `Kiruvchi ${what.toLowerCase()}`, detail: evName, peer: evPeer, direction: 'in' });
+      } else if (ev.event === 'missed') {
+        audit?.add('call', `javobsiz qo'ng'iroq: ${evName}`);
+        notify?.(`📵 Javobsiz qo'ng'iroq: ${evName}`);
+        activityEvent({ type: 'call', action: 'call_missed', status: 'warning', title: 'Javobsiz qo\'ng\'iroq', detail: evName, peer: evPeer, direction: 'in' });
+      } else if (ev.event === 'error' && ev.mode === 'human') { // natija ilovada ko'rinib turibdi: Telegramga yozilmaydi
+        audit?.add('call', `qo'ng'iroq ulanmadi: ${evName} (${String(ev.detail || '').slice(0, 160)})`);
+        activityEvent({ type: 'call', action: 'call_error', status: 'warning', title: 'Qo\'ng\'iroq ulanmadi', detail: `${evName} · ${String(ev.detail || '').slice(0, 200)}`, peer: evPeer, direction: ev.incoming ? 'in' : 'out' });
+      } else if (ev.event === 'started') {
         const callerId = Number(ev.user_id) || 0;
+        const asked = pending && isOwner(callerId) && Date.now() - pending.at < 3 * 60000 ? pending.reason : ''; // agent savoli faqat egasiga beriladi
+        pending = null;
         const incoming = !!ev.incoming;
-        session = { id: Date.now(), startedAt: Date.now(), history: [], turns: 0, reason, callerId, incoming };
-        session.timer = setTimeout(() => { hangup().catch(() => {}); }, cfg.CALL_MAX_MIN * 60000);
+        const { reason, guest } = openSession(ev, asked);
         const direction = incoming ? 'kiruvchi' : 'chiquvchi';
         const who = callerId ? ` (ID ${callerId})` : '';
         audit?.add('call', `${direction} qo'ng'iroq boshlandi${who}${reason ? ` (agent so'radi: ${reason.slice(0, 100)})` : ''}`);
-        notify?.(reason ? '📞 Qo\'ng\'iroq ulandi. Men savolimni aytaman.' : `📞 Qo\'ng\'iroq ulandi${who} (${incoming ? 'kiruvchi' : 'chiquvchi'}). Gapiring, men tinglayapman.`);
+        notify?.(guest ? `📞 Agent ${evName} bilan gaplashmoqda (${incoming ? 'kiruvchi' : 'chiquvchi'}).` : reason ? '📞 Qo\'ng\'iroq ulandi. Men savolimni aytaman.' : `📞 Qo\'ng\'iroq ulandi${who} (${incoming ? 'kiruvchi' : 'chiquvchi'}). Gapiring, men tinglayapman.`);
         activityEvent({ type: 'call', action: incoming ? 'call_incoming' : 'call_started', status: 'success', title: incoming ? 'Kiruvchi qo\'ng\'iroq ulandi' : 'Qo\'ng\'iroq ulandi', detail: reason || (callerId ? `Telegram ID: ${callerId}` : ''), peer: callerId ? String(callerId) : '', direction: incoming ? 'in' : 'out' });
       } else if (ev.event === 'ended') {
         const mins = session ? Math.max(1, Math.round((Date.now() - session.startedAt) / 60000)) : 0;
@@ -220,16 +292,18 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         if (session?.timer) clearTimeout(session.timer);
         const ended = session;
         if (ended?.liveId) live.close(ended.liveId);
-        if (ended && ended.turns > 0 && memory) {
+        if (ended && !ended.guest && ended.turns > 0 && memory) {
           const lines = ended.history.filter((m) => m.role === 'user' && !m.seed).slice(0, 10).map((m) => `- ${String(m.text).slice(0, 120)}`);
           memory.callNote(`${ended.reason ? `Agent so'radi: ${ended.reason}\n` : ''}Egasi nima haqida gaplashdi:\n${lines.join('\n')}`, { minutes: mins, turns });
         }
         const endedCaller = ended?.callerId || Number(ev.user_id) || 0;
         session = null;
         audit?.add('call', `qo'ng'iroq tugadi (${mins} daq, ${turns} gap${endedCaller ? `, ID ${endedCaller}` : ''})`);
-        notify?.(`📞 Qo'ng'iroq tugadi (${mins} daqiqa, ${turns} ta gap).`);
+        const guestSaid = ended?.guest ? ended.history.filter((m) => !m.seed).slice(-12).map((m) => `${m.role === 'user' ? evName : 'Agent'}: ${String(m.text).slice(0, 220)}`) : [];
+        if (guestSaid.length) notify?.(`📞 Agent va ${evName} suhbati${ev.handover ? 'ni siz davom ettiryapsiz' : ' tugadi'} (${mins} daqiqa).\n\n${guestSaid.join('\n')}`.slice(0, 3500));
+        else if (!ev.handover) notify?.(`📞 Qo'ng'iroq tugadi (${mins} daqiqa, ${turns} ta gap).`);
         activityEvent({ type: 'call', action: 'call_ended', status: 'info', title: 'Qo\'ng\'iroq tugadi', detail: `${mins} daqiqa · ${turns} ta gap`, peer: endedCaller ? String(endedCaller) : '', direction: ended?.incoming ? 'in' : 'out' });
-        if (ended?.reason && onEnd) { // agent so'ragan bo'lsa, egasining javoblari ishni davom ettirish uchun qaytariladi
+        if (ended?.reason && !ended.guest && onEnd) { // agent so'ragan bo'lsa, egasining javoblari ishni davom ettirish uchun qaytariladi
           const answers = ended.history.filter((m) => m.role === 'user' && !m.seed).map((m) => String(m.text).slice(0, 300));
           Promise.resolve(onEnd({ reason: ended.reason, answers, turns: ended.turns, transcript: ended.history.slice(-14) })).catch((e) => log.warn?.('qo\'ng\'iroq yakuni xatosi:', e.message));
         }
@@ -265,15 +339,17 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         if (session?.liveId) { live.close(session.liveId); session.liveId = null; }
         notify?.('ℹ️ Jonli (Live) rejim uzildi: suhbat oddiy rejimda davom etadi.');
       } else if (ev.event === 'error' && ev.kind === 'auth') { // agent akkaunti sessiyasi chiqib ketgan
-        authError = { msg: String(ev.detail || '').slice(0, 300), at: Date.now() };
+        const authMessage = String(ev.detail || '').slice(0, 300);
+        authErrors.set('primary', { msg: authMessage, at: Date.now() });
         audit?.add('call', 'agent akkaunti ulanmagan');
-        if (!(lastErr.msg === authError.msg && Date.now() - lastErr.at < 6 * 3600000)) notify?.(`⚠️ ${authError.msg}`);
-        activityEvent({ type: 'call', action: 'sidecar_auth_error', status: 'error', title: 'Telegram akkounti ulanmagan', detail: authError.msg, peer: '', direction: '' });
-        lastErr = { msg: authError.msg, at: Date.now() };
+        if (!(lastErr.msg === authMessage && Date.now() - lastErr.at < 6 * 3600000)) notify?.(`⚠️ ${authMessage}`);
+        activityEvent({ type: 'call', action: 'sidecar_auth_error', status: 'error', title: 'Telegram akkounti ulanmagan', detail: authMessage, peer: '', direction: '' });
+        lastErr = { msg: authMessage, at: Date.now() };
       } else if (ev.event === 'error') {
         audit?.add('call', `sidecar xatosi: ${ev.detail || ''}`);
+        const cancelled = ev.outcome === 'cancelled';
         const unanswered = ev.kind === 'unanswered' || /TimedOut|timeout|javob bermadi|BUSY|DECLINED|DISCARD/i.test(String(ev.detail || ''));
-        const msg = unanswered ? '📞 Qo\'ng\'iroqqa javob berilmadi.' : `⚠️ Qo'ng'iroq xatosi: ${String(ev.detail || '').slice(0, 400)}`;
+        const msg = cancelled ? '📞 Qo\'ng\'iroq bekor qilindi.' : unanswered ? '📞 Qo\'ng\'iroqqa javob berilmadi.' : `⚠️ Qo'ng'iroq xatosi: ${String(ev.detail || '').slice(0, 400)}`;
         if (!(lastErr.msg === msg && Date.now() - lastErr.at < 60000)) notify?.(msg); // bir xil xato 1 daqiqada bir marta
         lastErr = { msg, at: Date.now() };
         activityEvent({ type: 'call', action: 'call_error', status: 'error', title: 'Qo\'ng\'iroq xatosi', detail: msg, peer: '', direction: '' });
@@ -292,14 +368,20 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
       if (req.method === 'POST' && u.pathname === '/live/start') {
         if (!live.available()) return send(503, 'live mavjud emas');
         try {
-          if (!session) session = { id: Date.now(), startedAt: Date.now(), history: [], turns: 0 };
-          const reason = session.reason || '';
-          const memText = memory ? memory.contextBlock(reason || 'qo\'ng\'iroq', 1500) : '';
-          const kickoff = reason
+          const ctx = await readCtx(req);
+          if (!session) openSession(ctx);
+          const sess = session;
+          const { guest } = sess;
+          const reason = sess.reason || '';
+          const memText = !guest && memory ? memory.contextBlock(reason || 'qo\'ng\'iroq', 1500) : '';
+          const kickoff = guest
+            ? (guest.handover ? 'Suhbat senga topshirildi. Salomlashib, o\'zingni qisqa tanishtir va vazifangni davom ettir.' : `Qo'ng'iroq ulandi. Qisqa salom ber, o'zingni tanishtir va ${guest.purpose ? 'vazifangni bir jumlada ayt' : 'qanday yordam kerakligini so\'ra'}.`)
+            : reason
             ? `Qo'ng'iroq ulandi. Qo'ng'iroqni SEN boshlading. Egasiga qisqa salom ber (bir jumla) va shu savolni o'z so'zlaring bilan ayt: ${reason}`
             : 'Qo\'ng\'iroq ulandi. Egasiga qisqa salom ber (bir jumla) va qanday yordam kerakligini so\'ra.';
-          const r = await live.start({ instruction: brain.liveInstruction(reason, memText), kickoff, stream: u.searchParams.get('stream') === '1' });
-          session.liveId = r.id;
+          const r = await live.start({ instruction: guest ? brain.guestInstruction(guest) : brain.liveInstruction(reason, memText), guest: !!guest, kickoff, stream: u.searchParams.get('stream') === '1' });
+          if (session !== sess) { live.close(r.id); return send(410, 'qo\'ng\'iroq tugagan'); } // ulanish cho'zilguncha qo'ng'iroq tugagan
+          sess.liveId = r.id;
           log.info?.(`Live qo'ng'iroq boshlandi: ${r.model}`);
           return send(200, JSON.stringify(r), { 'content-type': 'application/json' });
         } catch (e) {
@@ -321,12 +403,14 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
 
     if (req.method === 'POST' && req.url === '/greet') { // qo'ng'iroq ulanganda bot birinchi salomlashadi
       try {
-        const reason = session?.reason || '';
-        const text = greetingText(reason);
-        let pcm = reason ? null : greeting;
+        const ctx = await readCtx(req);
+        if (!session) openSession(ctx);
+        const reason = session.reason || '';
+        const text = session.guest ? guestGreeting(session.guest) : greetingText(reason);
+        let pcm = reason || session.guest ? null : greeting;
         if (!pcm) {
           pcm = await speechPcm(text);
-          if (!reason) greeting = pcm;
+          if (!reason && !session?.guest) greeting = pcm;
         }
         if (session && !session.history.length) { // suhbat tarixi salomlashishdan boshlanadi: miya o'zi nima deganini biladi
           session.history.push({ role: 'user', text: '(qo\'ng\'iroq ulandi)', seed: true }, { role: 'model', text });
@@ -343,7 +427,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         if (!started) { started = true; res.writeHead(200, { 'cache-control': 'no-store', 'content-type': 'application/octet-stream', 'x-stream': '1' }); }
         if (!res.destroyed) res.write(frame(type, payload));
       };
-      const job = chain.then(() => turnStream(wav, write));
+      const job = chain.then(() => turnStream(wav, write, req.headers['x-call-user']));
       chain = job.catch(() => {});
       try {
         const r = await job;
@@ -368,7 +452,7 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     if (req.method === 'POST' && req.url === '/turn') {
       let wav; try { wav = await readBody(req); } catch { return send(413, 'too large'); }
       if (wav.length < 1000) return send(204, '');
-      const job = chain.then(() => turn(wav));
+      const job = chain.then(() => turn(wav, req.headers['x-call-user']));
       chain = job.catch(() => {});
       try {
         const r = await job;
@@ -390,9 +474,45 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     return send(404, 'yo\'q');
   }
 
+  function accountBody(body, accountId) {
+    const id = String(accountId || '');
+    // Eski primary sidecar kontrakti o'zgarmasin: accountId faqat additional
+    // account uchun yuboriladi. Noma'lum/id formatidagi qiymatlarni olib
+    // tashlash kerak emas: registry ularni fail-closed rad etadi.
+    const clean = { ...body };
+    delete clean.accountId;
+    return id && id !== 'primary' ? { ...clean, accountId: id } : clean;
+  }
+
+  function sidecarTarget(body = {}) {
+    if (!accountRegistry) return { id: 'primary', sidecarUrl: cfg.CALL_SIDECAR_URL, secret: cfg.CALL_SECRET, primary: true };
+    const account = accountRegistry.resolve(body);
+    if (account.enabled === false) {
+      const error = new Error(`Telegram account o'chirilgan: ${account.id}`);
+      error.code = 'account_disabled';
+      throw error;
+    }
+    return account;
+  }
+
   async function sidecar(pathname, body, timeoutMs = 20000) {
-    const res = await fetch(`${cfg.CALL_SIDECAR_URL}${pathname}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-call-secret': cfg.CALL_SECRET }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(timeoutMs),
+    const target = sidecarTarget(body || {});
+    const callOnly = new Set(['/call', '/hangup', '/desk']);
+    if (!target.primary && callOnly.has(pathname)) {
+      const error = new Error('Multi-account qo\'ng\'iroqlari hozircha primary account’da qo\'llab-quvvatlanadi');
+      error.code = 'account_call_unsupported';
+      throw error;
+    }
+    if (!target.primary && accountProcesses) {
+      const ready = await accountProcesses.ensure(target);
+      if (!ready?.ok) {
+        const error = new Error(ready?.reason || `account ${target.id} sidecar tayyor emas`);
+        error.code = 'account_offline';
+        throw error;
+      }
+    }
+    const res = await fetch(`${target.sidecarUrl}${pathname}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-call-secret': target.secret }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(timeoutMs),
     });
     const t = await res.text();
     if (!res.ok) {
@@ -410,40 +530,43 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** Agent akkaunti NOMIDAN xabar yuboradi (egasining botdagi javobi). { ok, id } yoki xato. */
-  async function sendAs({ peer, text = '', file = '', kind = '', replyTo = 0 }) {
-    const res = await fetch(`${cfg.CALL_SIDECAR_URL}/send`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-call-secret': cfg.CALL_SECRET },
-      body: JSON.stringify({ peer, text, file, kind, reply_to: replyTo || 0 }), signal: AbortSignal.timeout(180000),
-    });
-    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-    if (!data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  async function sendAs({ peer, text = '', file = '', kind = '', replyTo = 0, accountId = '' }) {
+    // sidecar() helper HTTP status va kind metadata'sini ham saqlaydi.
+    // sendAs'ni alohida fetch bilan qilish outbox retry'ini buzardi:
+    // "disconnected" xatosi statusisiz qolib, transient error deb tan olinmasdi.
+    const data = JSON.parse(await sidecar('/send', accountBody({ peer, text, file, kind, reply_to: replyTo || 0 }, accountId), 180000) || '{}');
+    if (!data.ok) {
+      const error = new Error(data.error || 'sidecar.send xatosi');
+      error.kind = String(data.kind || '').slice(0, 40);
+      throw error;
+    }
     audit?.add('inbox', `agent akkaunti orqali javob yuborildi (${kind || 'matn'})`);
     activityEvent({ type: 'telegram', action: 'message_sent', status: 'success', title: 'Agent akkountidan xabar yuborildi', detail: String(text || kind || '').slice(0, 240), peer: String(peer), direction: 'out' });
     return data;
   }
   /** Agent akkaunti orqali yuborilgan xabarni tahrirlaydi. */
-  async function editAs({ peer, id, text }) {
-    const data = JSON.parse(await sidecar('/edit', { peer, id, text }) || '{}');
+  async function editAs({ peer, id, text, accountId = '' }) {
+    const data = JSON.parse(await sidecar('/edit', accountBody({ peer, id, text }, accountId)) || '{}');
     if (!data.ok) throw new Error(data.error || 'tahrirlanmadi');
     activityEvent({ type: 'telegram', action: 'message_edited', status: 'success', title: 'Agent akkounti xabari tahrirlandi', detail: String(text || '').slice(0, 240), peer: String(peer), direction: 'out' });
     return data;
   }
 
   /** Agent hisobidagi so'nggi kiruvchi xabarlar (lokal arxiv). */
-  async function inbox({ since = 0, limit = 50 } = {}) {
-    const d = JSON.parse(await sidecar('/inbox', { since, limit }) || '{}');
+  async function inbox({ since = 0, limit = 50, accountId = '' } = {}) {
+    const d = JSON.parse(await sidecar('/inbox', accountBody({ since, limit }, accountId)) || '{}');
     if (!d.ok) throw new Error(d.error || 'inbox xato');
     return d.messages || [];
   }
   /** Agent hisobidagi so'nggi suhbatlar (o'qilmaganlar soni bilan). */
-  async function dialogs({ limit = 20 } = {}) {
-    const d = JSON.parse(await sidecar('/dialogs', { limit }) || '{}');
+  async function dialogs({ limit = 20, accountId = '' } = {}) {
+    const d = JSON.parse(await sidecar('/dialogs', accountBody({ limit }, accountId)) || '{}');
     if (!d.ok) throw new Error(d.error || 'dialogs xato');
     return d.dialogs || [];
   }
   /** Bitta chatdagi so'nggi xabarlar (o'qilgan deb belgilamaydi). */
-  async function readChat({ peer, limit = 20, query = '', beforeId = 0 } = {}) {
-    const body = { peer, limit, query: String(query || '').slice(0, 100) };
+  async function readChat({ peer, limit = 20, query = '', beforeId = 0, accountId = '' } = {}) {
+    const body = accountBody({ peer, limit, query: String(query || '').slice(0, 100) }, accountId);
     if (Number(beforeId) > 0) body.beforeId = Math.floor(Number(beforeId));
     const d = JSON.parse(await sidecar('/read', body) || '{}');
     if (!d.ok) throw new Error(d.error || 'read xato');
@@ -451,8 +574,8 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** Explicit lokal media so'rovi: raw archive path rendererga berilmaydi. */
-  async function media({ peer, msgId, thumb = false } = {}) {
-    const body = { peer, msgId };
+  async function media({ peer, msgId, thumb = false, accountId = '' } = {}) {
+    const body = accountBody({ peer, msgId }, accountId);
     if (thumb === true) body.thumb = true;
     const d = JSON.parse(await sidecar('/media', body, thumb === true ? 30000 : 120000) || '{}');
     if (!d.ok) {
@@ -464,15 +587,15 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** Suhbat profil rasmi (kichik). Eski sidecarda /avatar yo'q: xato qaytadi, renderer bosh harfni ko'rsatadi. */
-  async function avatar({ peer } = {}) {
-    const d = JSON.parse(await sidecar('/avatar', { peer }, 20000) || '{}');
+  async function avatar({ peer, accountId = '' } = {}) {
+    const d = JSON.parse(await sidecar('/avatar', accountBody({ peer }, accountId), 20000) || '{}');
     if (!d.ok) throw new Error(d.error || 'avatar yuklanmadi');
     return { dataUrl: /^data:image\/jpeg;base64,/.test(String(d.dataUrl || '')) ? d.dataUrl : '' };
   }
 
   /** Ruxsat etilgan Telegram Live amali: sidecar allowlist va maxfiylik check'larini bajaradi. */
   async function liveAction(body = {}) {
-    const data = JSON.parse(await sidecar('/live', body, 180000) || '{}');
+    const data = JSON.parse(await sidecar('/live', accountBody(body, body?.accountId), 180000) || '{}');
     if (!data.ok) {
       const error = new Error(data.error || 'Telegram Live amali bajarilmadi');
       error.kind = data.kind || 'live';
@@ -486,18 +609,37 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
     return data;
   }
 
+  /** Sidecar JSON so'rovi; xato matni foydalanuvchiga ko'rsatishga tayyor («sidecar HTTP 409:» old qo'shimchasisiz). */
+  async function ask(pathname, body, timeoutMs) {
+    try { return JSON.parse(await sidecar(pathname, body, timeoutMs) || '{}'); }
+    catch (e) {
+      const error = new Error(e.status === 404 && !e.kind ? 'Qo\'ng\'iroq xizmati eski versiyada: ilovani qayta ishga tushiring.'
+        : /fetch failed|ECONNREFUSED/i.test(e.message) ? 'Qo\'ng\'iroq xizmati ishlamayapti.' : /aborted|timeout/i.test(e.message) && !e.status ? 'Qo\'ng\'iroq xizmati javob bermadi.'
+          : String(e.message).replace(/^sidecar HTTP \d+: /, ''));
+      error.kind = e.kind || (e.status ? '' : 'offline'); error.status = e.status || 0;
+      throw error;
+    }
+  }
+  /** Qo'ng'iroq pulti (bot/call/desk.py): holat, qo'ng'iroq, video, qurilmalar, tarix. */
+  const desk = (body) => ask('/desk', accountBody(body, body?.accountId), ['start', 'answer', 'switch', 'video', 'history'].includes(body?.action) ? 45000 : 15000);
+  /** Hisob asboblari (bot/call/account_tools.py): profil, fayllar, arxiv, reja, sozlamalar, eksport. */
+  const tools = (body) => ask('/tools', accountBody(body, body?.accountId), body?.action === 'export' ? 180000 : 45000);
+
   /** Egasiga qo'ng'iroq qiladi (sidecar akkaunti orqali). */
-  async function place(userId, { reason = '' } = {}) {
+  async function place(userId, { reason = '', accountId = '' } = {}) {
     activityEvent({ type: 'call', action: 'call_requested', status: 'pending', title: 'Qo\'ng\'iroq so\'raldi', detail: reason.slice(0, 240), peer: String(userId), direction: 'out' });
     audit?.add('call', reason ? `agent qo'ng'iroq qilmoqda: ${reason.slice(0, 120)}` : 'qo\'ng\'iroq so\'raldi');
     pending = reason ? { reason: String(reason).slice(0, 500), at: Date.now() } : null;
-    try { return await sidecar('/call', { user_id: userId }); } catch (e) { pending = null; throw e; }
+    try { return await sidecar('/call', accountBody({ user_id: userId, purpose: reason }, accountId)); } catch (e) { pending = null; throw e; }
   }
-  async function hangup() { return sidecar('/hangup', {}); }
+  async function hangup({ accountId = '' } = {}) { return sidecar('/hangup', accountBody({}, accountId)); }
   /** Sidecar ishlayaptimi? { ok, reason } */
-  let authError = null;
+  const authErrors = new Map();
   let lastPingOk = null;
-  const lastAuthError = () => (authError && Date.now() - authError.at < 24 * 3600000 ? authError.msg : '');
+  const lastAuthError = (accountId = 'primary') => {
+    const item = authErrors.get(String(accountId || 'primary'));
+    return item && Date.now() - item.at < 24 * 3600000 ? item.msg : '';
+  };
   const pingState = (ok, reason = '') => {
     if (lastPingOk === ok) return;
     lastPingOk = ok;
@@ -505,11 +647,19 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   };
 
   /** { ok } — ok faqat sidecar tinglayotgan VA Telegram bilan ulangan bo'lsa. listening: jarayon tirikmi. */
-  async function ping() {
+  async function ping(accountId = '') {
+    let target;
+    try { target = sidecarTarget({ accountId }); }
+    catch (e) { return { ok: false, listening: false, reason: e.message, code: e.code }; }
     try {
-      const res = await fetch(`${cfg.CALL_SIDECAR_URL}/health`, { headers: { 'x-call-secret': cfg.CALL_SECRET }, signal: AbortSignal.timeout(4000) });
+      if (!target.primary && accountProcesses) {
+        const ready = await accountProcesses.ensure(target);
+        if (!ready?.ok) return { ok: false, listening: false, reason: ready?.reason || 'account sidecar tayyor emas', account: ready?.account };
+      }
+      const res = await fetch(`${target.sidecarUrl}/health`, { headers: { 'x-call-secret': target.secret }, signal: AbortSignal.timeout(4000) });
       if (res.status === 401) {
-        const reason = 'qo\'ng\'iroq xizmati kaliti (CALL_SECRET) mos emas: botni qayta ishga tushiring';
+        const reason = 'sidecar kaliti mos emas: botni qayta ishga tushiring';
+        authErrors.set(target.id, { msg: reason, at: Date.now() });
         pingState(false, reason);
         return { ok: false, listening: true, reason };
       }
@@ -520,14 +670,17 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
       }
       const j = await res.json().catch(() => ({}));
       if (j.ok === false) {
-        const reason = 'agent akkaunti Telegram bilan qayta ulanmoqda (internet uzilgan bo\'lishi mumkin)';
+        const reason = j.reason || 'agent akkaunti Telegram bilan qayta ulanmoqda';
+        authErrors.set(target.id, { msg: reason, at: Date.now() });
         pingState(false, reason);
-        return { ok: false, listening: true, reason };
+        return { ok: false, listening: true, reason, account: j.account };
       }
-      authError = null;
-      if (j.name) account = { name: String(j.name).slice(0, 64), username: String(j.username || '').slice(0, 64) };
+      authErrors.delete(target.id);
+      const profile = { name: String(j.name || j.account?.name || '').slice(0, 64), username: String(j.username || j.account?.username || '').slice(0, 64) };
+      accountProfiles.set(target.id, profile);
+      if (target.primary && j.name) account = profile;
       pingState(true);
-      return { ok: true, inCall: !!j.in_call };
+      return { ok: true, inCall: !!j.in_call, account: j.account || profile, accountId: target.id };
     } catch (e) {
       const reason = `qo'ng'iroq xizmati ishlamayapti (${e.cause?.code || e.message})`;
       pingState(false, reason);
@@ -536,9 +689,9 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
   }
 
   /** Matnli account operatsiyalari uchun STT/TTS/miya talab qilmagan alohida tekshiruv. */
-  async function accountReady() {
-    const p = await ping();
-    return p.ok ? { ok: true } : { ok: false, reason: lastAuthError() || p.reason || 'agent akkaunti xizmati ishlamayapti' };
+  async function accountReady(accountId = '') {
+    const p = await ping(accountId);
+    return p.ok ? { ok: true, account: p.account, accountId: p.accountId } : { ok: false, reason: lastAuthError(accountId) || p.reason || 'agent akkaunti xizmati ishlamayapti' };
   }
 
   function start() {
@@ -548,9 +701,9 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
       server.listen(cfg.CALL_PORT, '127.0.0.1', () => resolve(server.address().port));
     });
   }
-  function stop() { live.closeAll(); if (session?.timer) clearTimeout(session.timer); return new Promise((r) => { if (server) server.close(() => r()); else r(); }); }
+  function stop() { live.closeAll(); accountProcesses?.stopAll?.(); if (session?.timer) clearTimeout(session.timer); return new Promise((r) => { if (server) server.close(() => r()); else r(); }); }
 
-  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, media, avatar, liveAction, metrics, lastAuthError, accountInfo: () => account, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
+  return { start, stop, status, place, hangup, ping, accountReady, sendAs, editAs, inbox, dialogs, readChat, media, avatar, liveAction, desk, tools, metrics, lastAuthError, accountInfo: (accountId = 'primary') => accountId === 'primary' ? account : accountProfiles.get(accountId) || null, active: () => !!session || (!!pending && Date.now() - pending.at < 3 * 60000), greetingText };
 }
 
 module.exports = { createCall };

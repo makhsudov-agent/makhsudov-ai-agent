@@ -42,13 +42,21 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
 
 // Toast Notification
-function showToast(text, type = 'info') {
+function showToast(text, type = 'info', onClick = null) {
   const container = $('#toastContainer');
   if (!container) return;
   const item = document.createElement('div');
-  item.className = 'toast-item';
+  item.className = `toast-item${typeof onClick === 'function' ? ' toast-action' : ''}`;
   const icon = type === 'success' ? '✅' : type === 'error' ? '❌' : type === 'warn' ? '⚠️' : 'ℹ️';
   item.innerHTML = `<span>${icon}</span> <span>${escapeHtml(text)}</span>`;
+  if (typeof onClick === 'function') {
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.addEventListener('click', onClick);
+    item.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick(); }
+    });
+  }
   container.appendChild(item);
   setTimeout(() => {
     item.style.opacity = '0';
@@ -69,7 +77,8 @@ function initWindowControls() {
 
     desktopAPI.onMaximizeChange((maxed) => {
       const btn = $('#btnMaximize');
-      if (btn) btn.textContent = maxed ? '🗗' : '🗖';
+      if (btn && window.StudioIcons) btn.replaceChildren(window.StudioIcons.svg(maxed ? 'restore' : 'maximize'));
+      else if (btn) btn.textContent = maxed ? '□' : '▢';
     });
   }
 }
@@ -284,12 +293,27 @@ function updateServerUI(status) {
 // -------------------------------------------------------------
 // Renderer panelga o'zi fetch qilmaydi (CSP: connect-src 'none'): so'rovni main jarayon
 // token bilan yuboradi (app/panel-proxy.js). Token bu oynaga umuman berilmaydi.
+function selectedTelegramAccountId() {
+  try {
+    const fromManager = window.AccountManager?.selectedId?.();
+    if (fromManager) return String(fromManager);
+    const stored = window.localStorage?.getItem('telegram.accountId');
+    return stored ? String(stored) : 'primary';
+  } catch { return 'primary'; }
+}
+
 async function apiCall(endpoint, method = 'GET', body = null) {
   if (!window.desktopAPI || !desktopAPI.panelApi) {
     return { ok: false, error: 'Desktop API mavjud emas' };
   }
   try {
-    const res = await desktopAPI.panelApi(endpoint, method, body);
+    let payload = body;
+    const telegramScoped = endpoint === '/api/account' || endpoint === '/api/live' || endpoint === '/api/calls';
+    if (telegramScoped && body && typeof body === 'object' && !Array.isArray(body)
+      && body.accountId === undefined && body.account === undefined) {
+      payload = { ...body, accountId: selectedTelegramAccountId() };
+    }
+    const res = await desktopAPI.panelApi(endpoint, method, payload);
     return res || { ok: false, error: 'Bo\'sh javob' };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -1076,11 +1100,24 @@ function playChimeSound(type = 'success') {
 // -------------------------------------------------------------
 // 12. SOFTWARE UPDATER & VERSION CONTROL
 // -------------------------------------------------------------
-let updateSimulationActive = false;
 let updateReleasesUrl = '';
 let updateNoticeVersion = '';
-let updatePollTimer = null;
 let updateCheckInFlight = false;
+let updateLast = null; // oxirgi tekshiruv natijasi
+let updateStage = 'idle'; // idle | loading | busy | installing
+
+/** Tugma yoki belgi: SVG ikonka va matn. */
+function setUpdateText(el, icon, text) {
+  if (!el) return;
+  el.textContent = text;
+  const svg = icon && window.StudioIcons && StudioIcons.svg(icon);
+  if (!svg) return;
+  const box = document.createElement('span');
+  box.className = 'si-box si-inline';
+  box.setAttribute('aria-hidden', 'true');
+  box.appendChild(svg);
+  el.prepend(box);
+}
 
 function notifyUpdate(res, force = false) {
   if (!res.hasUpdate || !res.latestVersion) return;
@@ -1088,17 +1125,12 @@ function notifyUpdate(res, force = false) {
   const isNew = updateNoticeVersion !== version;
   if (isNew) updateNoticeVersion = version;
   if (!isNew && !force) return;
-  showToast(`🚀 Yangi dastur talqini topildi: v${version}!`, 'success');
+  const openUpdates = () => { if (state.activeView !== 'updates') switchView('updates'); };
+  showToast(`Yangi versiya chiqdi: v${version}. Ochish uchun bosing.`, 'success', openUpdates);
   playChimeSound('alert');
-}
-
-function startUpdatePolling() {
-  if (updatePollTimer) return;
-  updatePollTimer = setInterval(() => {
-    // Updates viewingda qo'lda tekshirish yetarli; fonda esa yangi release
-    // bildirishnomasi bir marta ko'rsatiladi.
-    if (state.activeView !== 'updates') checkUpdatesAndRender(true);
-  }, 15 * 60 * 1000);
+  // Yangi versiya topilganda bo'lim o'zi ochiladi; foydalanuvchi yozayotgan bo'lsa, xalaqit berilmaydi
+  const el = document.activeElement;
+  if (!(el && el.matches && el.matches('input, textarea, select, [contenteditable="true"]'))) openUpdates();
 }
 
 function renderUpdateChangelog(res) {
@@ -1112,18 +1144,42 @@ function renderUpdateChangelog(res) {
     : [];
   container.innerHTML = notes.length
     ? notes.map((note) => `<div class="changelog-item"><span class="ci-bullet">•</span><div><p>${escapeHtml(note)}</p></div></div>`).join('')
-    : '<div class="changelog-item"><div><p>Bu release uchun changelog manbada ko\'rsatilmagan.</p></div></div>';
+    : '<div class="changelog-item"><div><p>Bu versiya uchun yangiliklar ro\'yxati berilmagan.</p></div></div>';
 }
 
 function renderUpdateHero(res) {
   const subtitle = $('#updateHeroSubtitle');
   if (!subtitle) return;
   const parts = [`Joriy versiya: v${res.currentVersion || '—'}`];
-  if (res.hasUpdate) parts.push(`Yangi versiya: v${res.latestVersion || '—'}`);
-  if (res.releaseName) parts.push(res.releaseName);
-  if (res.releaseDate) parts.push(`Release sanasi: ${res.releaseDate}`);
-  if (res.assetSize) parts.push(`Hajmi: ${res.assetSize}`);
+  if (res.hasUpdate) {
+    parts.push(`Yangi versiya: v${res.latestVersion || '—'}`);
+    if (res.releaseDate) parts.push(`Chiqqan sana: ${res.releaseDate}`);
+    if (res.assetSize) parts.push(`Hajmi: ${res.assetSize}`);
+  } else if (!res.updateError) parts.push('Eng so\'nggi versiya o\'rnatilgan');
+  parts.push(`Tekshirildi: ${new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' })}`);
   subtitle.textContent = parts.join(' · ');
+}
+
+function renderUpdateState(res) {
+  const badge = $('#updateStateBadge');
+  const button = $('#btnStartUpdateDownload');
+  const show = (sel, value) => { const el = $(sel); if (el) el.style.display = value; };
+  show('#tbUpdateAlertChip', res.hasUpdate ? 'inline-flex' : 'none');
+  show('#navUpdateBadge', res.hasUpdate ? 'inline-block' : 'none');
+  if (res.hasUpdate && $('#tbUpdateVerText')) $('#tbUpdateVerText').textContent = `Yangi: v${res.latestVersion}`;
+  if (res.hasUpdate) {
+    if (badge) badge.className = 'key-status-badge untested';
+    setUpdateText(badge, 'download', `Yangi versiya: v${res.latestVersion}`);
+    setUpdateText(button, res.downloaded ? 'refresh' : 'download', res.downloaded ? `v${res.latestVersion} ni o'rnatish` : `v${res.latestVersion} ga yangilash`);
+  } else if (res.updateError) {
+    if (badge) badge.className = 'key-status-badge untested';
+    setUpdateText(badge, 'alert', 'Tekshirib bo\'lmadi');
+  } else {
+    if (badge) badge.className = 'key-status-badge success';
+    setUpdateText(badge, 'check', 'Eng so\'nggi versiya');
+  }
+  // Yuklash ketayotganda tugma qayta chiqmaydi
+  if (button) button.style.display = res.hasUpdate && res.updateConfigured !== false && updateStage === 'idle' ? 'inline-flex' : 'none';
 }
 
 async function checkUpdatesAndRender(silent = false) {
@@ -1132,74 +1188,31 @@ async function checkUpdatesAndRender(silent = false) {
   const btnCheck = $('#btnCheckUpdatesNow');
   if (btnCheck && !silent) {
     btnCheck.disabled = true;
-    btnCheck.textContent = 'Tekshirilmoqda...';
+    setUpdateText(btnCheck, 'refresh', 'Tekshirilmoqda...');
   }
-
   try {
-    const res = await desktopAPI.checkUpdate({ simulate: updateSimulationActive });
-    if (!res || res.ok === false) throw new Error((res && res.error) || 'Update so’rovi bajarilmadi.');
+    const res = await desktopAPI.checkUpdate();
+    if (!res || res.ok === false) throw new Error((res && res.error) || 'So\'rov bajarilmadi.');
+    updateLast = res;
     updateReleasesUrl = res.releasesUrl || '';
+    if (res.applied) {
+      if (res.applied.ok) showToast(`Dastur yangilandi: v${res.applied.version}`, 'success');
+      else showToast(`v${res.applied.version} o'rnatilmadi, eski versiya ochildi. ${res.applied.error || 'Qayta urinib ko\'ring.'}`, 'error');
+    }
     renderUpdateChangelog(res);
     renderUpdateHero(res);
-    if (res.updateError && !silent) showToast(`Update manifestini bo'lmadi: ${res.updateError}`, 'warn');
+    renderUpdateState(res);
     const releasesButton = $('#btnOpenReleasesPage');
     if (releasesButton) releasesButton.style.display = updateReleasesUrl ? 'inline-flex' : 'none';
-    const currentVerBadge = $('#currentVerBadge');
-    const updateStateBadge = $('#updateStateBadge');
-    const lastCheckTime = $('#lastCheckTime');
-    const btnDownload = $('#btnStartUpdateDownload');
-    const tbUpdateAlertChip = $('#tbUpdateAlertChip');
-    const tbUpdateVerText = $('#tbUpdateVerText');
-    const navUpdateBadge = $('#navUpdateBadge');
-    const updateHeroSubtitle = $('#updateHeroSubtitle');
-
-    if (currentVerBadge) currentVerBadge.textContent = `v${res.currentVersion || '—'}`;
+    if ($('#currentVerBadge')) $('#currentVerBadge').textContent = `v${res.currentVersion || '—'}`;
     if (res.currentVersion && $('#tbVersion')) $('#tbVersion').textContent = `v${res.currentVersion}`;
-    if (lastCheckTime) lastCheckTime.textContent = new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
 
     if (res.hasUpdate) {
-      if (tbUpdateAlertChip) {
-        tbUpdateAlertChip.style.display = 'inline-flex';
-        if (tbUpdateVerText) tbUpdateVerText.textContent = `Yangi: v${res.latestVersion || '—'}`;
-      }
-      if (navUpdateBadge) navUpdateBadge.style.display = 'inline-block';
-
-      if (updateStateBadge) {
-        updateStateBadge.className = 'key-status-badge untested';
-        updateStateBadge.textContent = `🚀 Yangi talqin: v${res.latestVersion}`;
-      }
-      if (btnDownload) {
-        btnDownload.style.display = res.updateConfigured === false ? 'none' : 'inline-flex';
-        btnDownload.textContent = `⚡ Hozir yangilash (v${res.latestVersion})`;
-      }
-      if (res.updateConfigured === false && updateHeroSubtitle) {
-        updateHeroSubtitle.textContent = 'Update manzili sozlanmagan. Yangi release’ni manuel yuklang.';
-      }
-
+      if (res.updateConfigured === false && $('#updateHeroSubtitle')) $('#updateHeroSubtitle').textContent = 'Yangi versiya bor, lekin uni avtomatik yuklab bo\'lmaydi. GitHub sahifasidan yuklab oling.';
       notifyUpdate(res, !silent);
-    } else if (res.updateError) {
-      if (tbUpdateAlertChip) tbUpdateAlertChip.style.display = 'none';
-      if (navUpdateBadge) navUpdateBadge.style.display = 'none';
-      if (updateStateBadge) {
-        updateStateBadge.className = 'key-status-badge untested';
-        updateStateBadge.textContent = '⚠️ Update tekshirilmadi';
-      }
-      if (updateHeroSubtitle) updateHeroSubtitle.textContent = 'Update serveriga ulanib bo‘lmadi. Keyingi safar qayta urinib ko‘ring.';
-      if (btnDownload) btnDownload.style.display = 'none';
-    } else {
-      if (tbUpdateAlertChip) tbUpdateAlertChip.style.display = 'none';
-      if (navUpdateBadge) navUpdateBadge.style.display = 'none';
-
-      if (updateStateBadge) {
-        updateStateBadge.className = 'key-status-badge success';
-        updateStateBadge.textContent = '🟢 Tizim yangilangan';
-      }
-      if (btnDownload) btnDownload.style.display = 'none';
-
-      if (!silent) {
-        showToast('Dastur eng so\'nggi versiyada ishlamoqda.', 'info');
-        playChimeSound('success');
-      }
+    } else if (!silent) {
+      if (res.updateError) showToast(`Tekshirib bo'lmadi: ${res.updateError}`, 'warn');
+      else { showToast('Sizda eng so\'nggi versiya o\'rnatilgan.', 'info'); playChimeSound('success'); }
     }
   } catch (err) {
     if (!silent) showToast(`Yangilanishni tekshirishda xato: ${err.message}`, 'error');
@@ -1207,78 +1220,91 @@ async function checkUpdatesAndRender(silent = false) {
     updateCheckInFlight = false;
     if (btnCheck) {
       btnCheck.disabled = false;
-      btnCheck.textContent = '🔄 Yangilanishlarni tekshirish';
+      setUpdateText(btnCheck, 'refresh', 'Yangilanishlarni tekshirish');
     }
   }
 }
 
+function updateMeta(p) {
+  const mb = (n) => (Number(n || 0) / 1048576).toFixed(1);
+  const parts = [`${mb(p.received)} / ${p.total ? mb(p.total) : '—'} MB`];
+  if (p.state === 'loading' && p.speed > 0) {
+    parts.push(`${mb(p.speed)} MB/s`);
+    const left = Math.round((p.total - p.received) / p.speed);
+    if (left > 0) parts.push(left < 60 ? `taxminan ${left} soniya qoldi` : `taxminan ${Math.ceil(left / 60)} daqiqa qoldi`);
+  }
+  return parts.join(' · ');
+}
+
+function renderUpdateProgress(p) {
+  if (updateStage !== 'loading') return;
+  if ($('#updateProgressBarFill')) $('#updateProgressBarFill').style.width = `${p.percent}%`;
+  if ($('#updateProgressPercent')) $('#updateProgressPercent').textContent = `${p.percent}%`;
+  if ($('#updateTransferMeta')) $('#updateTransferMeta').textContent = updateMeta(p);
+  const label = $('#updateProgressLabel');
+  if (label) label.textContent = p.state === 'retry' ? 'Internet uzildi, qayta ulanmoqda...' : p.state === 'done' ? 'Yuklandi, tekshirildi.' : 'Yuklab olinmoqda...';
+}
+
+/** Yuklangan paketni o'rnatadi. Qo'ng'iroq yoki vazifa ketayotgan bo'lsa, avval so'raydi. */
+async function installUpdate(force = false) {
+  const label = $('#updateProgressLabel');
+  const again = $('#btnApplyUpdateRestart');
+  updateStage = 'installing';
+  if (again) again.style.display = 'none';
+  if (label) label.textContent = 'O\'rnatishga tayyorlanmoqda...';
+  let res;
+  try { res = await desktopAPI.applyUpdate({ force }); }
+  catch (e) { res = { ok: false, error: e.message }; }
+  if (res && res.ok) {
+    if (label) label.textContent = res.message;
+    showToast(res.message, 'success');
+    return;
+  }
+  const message = (res && res.error) || 'O\'rnatib bo\'lmadi.';
+  updateStage = 'busy';
+  if (label) label.textContent = res && res.busy ? `${message} Hozir o'rnatilsa, u to'xtaydi. Tugashini kutib o'rnatsangiz ham bo'ladi.` : message;
+  if (again) {
+    again.style.display = 'inline-flex';
+    again.dataset.force = res && res.busy ? '1' : '';
+    setUpdateText(again, 'refresh', res && res.busy ? 'Baribir o\'rnatish' : 'Qayta urinish');
+  }
+  showToast(message, res && res.busy ? 'warn' : 'error');
+}
+
+/** Bitta bosish: yuklaydi, tekshiradi, o'rnatadi va dasturni qayta ochadi. */
+async function startUpdate() {
+  if (!window.desktopAPI || updateStage === 'loading' || updateStage === 'installing') return;
+  updateStage = 'loading';
+  const button = $('#btnStartUpdateDownload');
+  if (button) button.style.display = 'none';
+  if ($('#btnApplyUpdateRestart')) $('#btnApplyUpdateRestart').style.display = 'none';
+  if ($('#updateDownloadBox')) $('#updateDownloadBox').style.display = 'block';
+  renderUpdateProgress({ state: 'loading', percent: 0, received: 0, total: Number(updateLast && updateLast.assetBytes) || 0, speed: 0 });
+  let res;
+  try { res = await desktopAPI.downloadUpdate(); }
+  catch (e) { res = { ok: false, error: e.message }; }
+  if (res && res.ok) { await installUpdate(); return; }
+  updateStage = 'idle';
+  const message = (res && res.error) || 'Yuklab bo\'lmadi.';
+  if ($('#updateProgressLabel')) $('#updateProgressLabel').textContent = message;
+  if (updateLast) renderUpdateState(updateLast);
+  showToast(message, 'error');
+}
+
 function initUpdaterController() {
   $('#btnCheckUpdatesNow')?.addEventListener('click', () => checkUpdatesAndRender(false));
-
-  $('#tbUpdateAlertChip')?.addEventListener('click', () => {
-    switchView('updates');
-  });
-
-  $('#btnSimulateUpdateToggle')?.addEventListener('click', async () => {
-    updateSimulationActive = !updateSimulationActive;
-    showToast(updateSimulationActive ? 'Sinov rejimida yangi versiya koʻrinishi faollashtirildi' : 'Sinov rejimi o\'chirildi', 'info');
-    await checkUpdatesAndRender(false);
-  });
-
+  $('#tbUpdateAlertChip')?.addEventListener('click', () => switchView('updates'));
   $('#btnOpenReleasesPage')?.addEventListener('click', () => {
     if (updateReleasesUrl && window.desktopAPI) desktopAPI.openExternal(updateReleasesUrl);
-    else showToast('Release manzili hali sozlanmagan.', 'info');
   });
-
-  const btnDownload = $('#btnStartUpdateDownload');
-  const downloadBox = $('#updateDownloadBox');
-  const progressFill = $('#updateProgressBarFill');
-  const progressPercent = $('#updateProgressPercent');
-  const progressLabel = $('#updateProgressLabel');
-  const transferMeta = $('#updateTransferMeta');
-  const btnApplyRestart = $('#btnApplyUpdateRestart');
-
-  if (btnDownload) {
-    btnDownload.addEventListener('click', async () => {
-      btnDownload.style.display = 'none';
-      if (downloadBox) downloadBox.style.display = 'block';
-      if (progressFill) progressFill.style.width = '0%';
-      if (progressPercent) progressPercent.textContent = '0%';
-      if (progressLabel) progressLabel.textContent = 'Yangilanish paketi yuklab olinmoqda...';
-
-      if (window.desktopAPI) {
-        desktopAPI.onUpdateProgress((p) => {
-          if (progressFill) progressFill.style.width = `${p.percent}%`;
-          if (progressPercent) progressPercent.textContent = `${p.percent}%`;
-          if (transferMeta) transferMeta.textContent = `Yuklandi: ${p.transferredMb} MB / ${p.totalMb} MB`;
-        });
-
-        let res;
-        try { res = await desktopAPI.downloadUpdate(); }
-        catch (e) { res = { ok: false, error: e.message || 'Update so’rovi bajarilmadi.' }; }
-        if (res && res.ok) {
-          if (progressLabel) progressLabel.textContent = '✅ Yangilanish muvaffaqiyatli yuklandi!';
-          if (btnApplyRestart) btnApplyRestart.style.display = 'inline-flex';
-          showToast('Yangilanish tayyor! “O‘rnatish & Qayta ishga tushirish” tugmasini bosing.', 'success');
-          playChimeSound('success');
-        } else {
-          const message = res && res.error ? res.error : 'Update yuklanmadi.';
-          if (progressLabel) progressLabel.textContent = message;
-          if (btnDownload) btnDownload.style.display = 'inline-flex';
-          showToast(message, 'error');
-        }
-      }
-    });
-  }
-
-  if (btnApplyRestart) {
-    btnApplyRestart.addEventListener('click', async () => {
-      if (!window.desktopAPI) return;
-      let res;
-      try { res = await desktopAPI.applyUpdate(); }
-      catch (e) { res = { ok: false, error: e.message || 'Installer ochilmadi.' }; }
-      if (!res || !res.ok) showToast((res && res.error) || 'Installer ochilmadi.', 'error');
-      else showToast(res.message || 'Installer ochildi.', 'info');
+  $('#btnStartUpdateDownload')?.addEventListener('click', startUpdate);
+  $('#btnApplyUpdateRestart')?.addEventListener('click', (e) => installUpdate(e.currentTarget.dataset.force === '1'));
+  if (window.desktopAPI?.onUpdateProgress) desktopAPI.onUpdateProgress(renderUpdateProgress);
+  // Fondagi kuzatuvchi (app/main.js) yangi versiyani topganda
+  if (window.desktopAPI?.onUpdateAvailable) {
+    desktopAPI.onUpdateAvailable((info) => {
+      if (info && info.open) switchView('updates');
+      else checkUpdatesAndRender(true);
     });
   }
 }
@@ -1569,5 +1595,4 @@ window.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => {
     checkUpdatesAndRender(true);
   }, 1200);
-  startUpdatePolling();
 });

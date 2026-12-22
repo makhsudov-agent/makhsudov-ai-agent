@@ -1,0 +1,157 @@
+/* Agent hisobi 4.5: xabar bezagi, bot tugmalari, mavzular, format paneli, stikerlar va guruh boshqaruvi */
+
+/* ---------- Matn bezagi ---------- */
+.px-spoiler { border-radius: 4px; background: currentColor; cursor: pointer; user-select: none; transition: background .2s ease; }
+.px-spoiler > * { visibility: hidden; }
+.px-spoiler:not(.open) { -webkit-text-fill-color: transparent; opacity: .55; }
+.px-spoiler.open { background: color-mix(in srgb, currentColor 12%, transparent); cursor: text; user-select: text; }
+.px-spoiler.open > * { visibility: visible; }
+.px-code, .px-pre code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+.px-code { padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, currentColor 12%, transparent); cursor: copy; }
+.px-pre { display: block; margin: 6px 0; overflow: hidden; border-radius: 10px; background: rgba(0, 0, 0, .26); white-space: normal; }
+[data-theme="light"] .px-pre { background: rgba(30, 60, 90, .08); }
+.px-pre-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 6px 4px 10px; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); font-size: 11.5px; }
+.px-pre-head em { font-style: normal; opacity: .75; }
+.px-pre-head button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.px-pre-head button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.px-pre code { display: block; max-height: 420px; overflow: auto; padding: 8px 10px; white-space: pre; overflow-wrap: normal; }
+.px-quote { display: block; margin: 5px 0; padding: 4px 10px; border-left: 3px solid var(--tg-link); border-radius: 6px; background: var(--tg-quote); }
+.tg-row.out .px-quote { border-left-color: currentColor; background: var(--tg-quote-out); }
+.px-quote.cut { position: relative; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; cursor: pointer; }
+.px-quote[data-px] { cursor: pointer; }
+
+/* ---------- Xabar ichi va osti ---------- */
+.px-dice { display: inline-flex; align-items: flex-end; gap: 8px; padding: 4px 4px 0; }
+.px-dice span { font-size: 58px; line-height: 1.1; }
+.px-dice b { min-width: 26px; padding: 2px 7px; border-radius: 9px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 14px; text-align: center; }
+.px-web { display: grid; gap: 2px; margin: 6px 0 2px; padding: 6px 10px; border-left: 3px solid var(--tg-link); border-radius: 6px; background: var(--tg-quote); color: inherit; text-decoration: none; cursor: pointer; font-size: 13px; }
+.tg-row.out .px-web { border-left-color: currentColor; background: var(--tg-quote-out); }
+.px-web small { color: var(--tg-link); font-size: 12px; font-weight: 600; }
+.tg-row.out .px-web small { color: inherit; }
+.px-web span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; opacity: .85; }
+.tg-bubble.px-under { padding-bottom: 24px; }
+.px-under .tg-text::after { display: none; }
+.px-wrap { display: grid; gap: 4px; width: fit-content; max-width: min(560px, 78%); }
+.px-wrap > .tg-bubble { max-width: 100%; }
+.px-comments { display: flex; align-items: center; gap: 8px; min-width: 200px; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--tg-in); color: var(--tg-link); box-shadow: var(--tg-shadow); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.px-comments span { flex: 1; text-align: left; }
+.px-buttons, .px-keyboard { display: grid; gap: 4px; }
+.px-buttons > div, .px-keyboard > div { display: flex; gap: 4px; }
+.px-buttons button, .px-keyboard button { position: relative; flex: 1; min-width: 0; min-height: 36px; padding: 8px 18px; overflow: hidden; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--tg-in) 78%, transparent); color: var(--tg-in-ink); box-shadow: var(--tg-shadow); font: inherit; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background .15s; }
+.px-buttons button:hover, .px-keyboard button:hover, .px-comments:hover { background: color-mix(in srgb, var(--tg-in) 84%, var(--tg-accent)); }
+.px-buttons button > svg { position: absolute; top: 5px; right: 5px; width: 11px; height: 11px; opacity: .65; }
+.px-buttons button.busy { opacity: .55; cursor: progress; }
+.px-buttons button:focus-visible, .px-keyboard button:focus-visible, .px-comments:focus-visible, .px-stk:focus-visible { outline: 2px solid var(--tg-accent); outline-offset: 1px; }
+.px-read svg { width: 19px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.px-author { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Ro'yxat ---------- */
+.px-ava { position: relative; flex: none; display: inline-flex; }
+.px-online { position: absolute; right: 1px; bottom: 1px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--bg-surface); border-radius: 50%; background: #34c759; }
+.tg-dialog.active .px-online { border-color: var(--tg-active); }
+.px-typing { color: var(--tg-link); font-weight: 600; }
+.tg-dialog.active .px-typing { color: inherit; }
+.tg-badge.px-dot { min-width: 11px; width: 11px; height: 11px; padding: 0; }
+.tg-badge svg { width: 12px; height: 12px; }
+.px-verified { width: 13px; height: 13px; color: var(--tg-link); vertical-align: -2px; }
+
+/* ---------- Mavzu / tarix sarlavhasi ---------- */
+.px-top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
+.px-top[hidden], .px-join[hidden], .px-suggest[hidden], .px-fmt[hidden], .px-keyboard[hidden], .px-panel[hidden] { display: none; }
+.px-top-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--tg-accent-soft); color: var(--tg-accent); }
+.px-top-text { flex: 1; min-width: 0; display: grid; }
+.px-top-text b { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.px-top-text small { color: var(--ink-muted); font-size: 12px; }
+
+/* ---------- Yozish maydoni ---------- */
+.px-readonly .tg-composer, .px-readonly .tg-hint, .px-readonly .px-fmt { display: none; }
+.px-join { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 10px 9px 14px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-surface); color: var(--ink-secondary); font-size: 13px; }
+.px-join button { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.px-suggest { display: grid; gap: 2px; max-height: 280px; box-sizing: border-box; padding: 6px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--tg-pop); box-shadow: var(--shadow-lg); }
+.px-suggest button { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--ink-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.px-suggest button:hover, .px-suggest button:focus-visible { background: var(--tg-hover); outline: 0; }
+.px-suggest button > svg { flex: none; color: var(--tg-accent); }
+.px-suggest span { min-width: 0; display: grid; }
+.px-suggest small { overflow: hidden; color: var(--ink-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.px-fmt { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.px-format, .px-options { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.px-format { padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-surface); }
+.px-format button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink-secondary); font: 600 14px/1 inherit; font-family: inherit; cursor: pointer; }
+.px-format button:hover { background: var(--tg-hover); color: var(--ink-primary); }
+.px-format .f-bold { font-weight: 800; } .px-format .f-italic { font-style: italic; } .px-format .f-underline { text-decoration: underline; } .px-format .f-strike { text-decoration: line-through; }
+.px-options button, .px-quote-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 15px; background: var(--bg-surface); color: var(--ink-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
+.px-options button:hover { border-color: var(--tg-accent); }
+.px-options button.on { border-color: transparent; background: var(--tg-accent-soft); color: var(--tg-link); font-weight: 600; }
+.px-quote-chip { max-width: 100%; padding-right: 5px; overflow: hidden; white-space: nowrap; cursor: default; }
+.px-quote-chip button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.px-keyboard { max-height: 190px; overflow-y: auto; }
+.px-keyboard button { background: var(--bg-surface); color: var(--ink-primary); border: 1px solid var(--border); box-shadow: none; }
+.px-quote-pick, .px-edit, .ak-field > textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border); border-radius: 11px; outline: 0; resize: vertical; background: var(--bg-surface); color: var(--ink-primary); font: inherit; font-size: 14px; line-height: 1.5; user-select: text; }
+.px-quote-pick:focus, .px-edit:focus, .ak-field > textarea:focus { border-color: var(--tg-accent); }
+.px-dots path { stroke-width: 3; stroke-linecap: round; }
+
+/* ---------- Stiker paneli ---------- */
+.px-panel { left: auto; right: -90px; width: 356px; min-width: 0; padding: 8px; }
+.px-panel-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 11px; background: var(--tg-hover); }
+.px-panel-tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--ink-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
+.px-panel-tabs button.on { background: var(--bg-surface); color: var(--ink-primary); font-weight: 600; box-shadow: var(--shadow-sm); }
+.px-panel-body { height: 316px; padding-top: 6px; overflow-y: auto; }
+.px-find { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 34px; margin-bottom: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--tg-pop); color: var(--ink-muted); }
+.px-find input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink-primary); font: inherit; font-size: 13px; }
+.px-sets { display: flex; gap: 4px; margin-bottom: 6px; padding-bottom: 4px; overflow-x: auto; }
+.px-sets button { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 150px; height: 28px; padding: 0 10px; overflow: hidden; border: 0; border-radius: 14px; background: var(--tg-hover); color: var(--ink-secondary); font: inherit; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.px-sets button.on { background: var(--tg-accent-soft); color: var(--tg-link); font-weight: 600; }
+.px-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 4px; }
+.px-stk { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; padding: 4px; overflow: hidden; border: 0; border-radius: 10px; background: transparent; cursor: pointer; }
+.px-stk:hover { background: var(--tg-hover); }
+.px-stk img { width: 100%; height: 100%; object-fit: contain; }
+.px-stk span { font-size: 28px; }
+.px-stk.wait { background: var(--tg-hover); }
+.px-stk.wait span { opacity: .35; }
+.px-none { margin: 14px 8px; color: var(--ink-muted); font-size: 12.5px; text-align: center; }
+.px-dices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-top: 6px; }
+.px-dices button { display: grid; justify-items: center; gap: 4px; padding: 14px 4px 10px; border: 1px solid var(--border); border-radius: 14px; background: transparent; color: var(--ink-secondary); font: inherit; cursor: pointer; }
+.px-dices button:hover { border-color: var(--tg-accent); background: var(--tg-hover); }
+.px-dices span { font-size: 34px; line-height: 1.15; }
+
+/* ---------- Oynalar ---------- */
+.px-menu { z-index: 1200; min-width: 236px; }
+.px-menu hr { margin: 5px 8px; border: 0; border-top: 1px solid var(--border); }
+.px-warn { margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--rose, #f43f5e) 14%, transparent); color: var(--rose, #f43f5e); font-size: 13px; }
+.px-pick > i { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; box-sizing: border-box; border: 2px solid var(--border); border-radius: 50%; color: transparent; }
+.px-pick.on > i { border-color: var(--tg-accent); background: var(--tg-accent); color: #fff; }
+.px-pick > i svg { width: 13px; height: 13px; }
+.px-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 4px 12px; }
+.px-up svg { transform: rotate(90deg); }
+.px-topic { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--topic); color: #fff; font-style: normal; font-weight: 700; }
+.px-badge, .ap-link em.px-badge { flex: none; min-width: 20px; padding: 2px 6px; box-sizing: border-box; border-radius: 10px; background: var(--tg-accent); color: #fff; font-size: 11.5px; font-weight: 700; text-align: center; }
+.px-facts { display: grid; gap: 2px; margin: 0; }
+.px-facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 2px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.px-facts dt { color: var(--ink-muted); }
+.px-facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; user-select: text; }
+.px-select { user-select: text; }
+.px-kinds { margin: 10px 0; }
+.px-kinds button.on { border-color: transparent; background: var(--tg-accent-soft); color: var(--tg-link); font-weight: 600; }
+.px-role { flex: none; margin-left: auto; padding: 3px 9px; border-radius: 9px; background: var(--tg-hover); color: var(--ink-secondary); font-size: 11.5px; font-weight: 600; font-style: normal; }
+.px-role.owner { background: color-mix(in srgb, #f5a623 18%, transparent); color: #d98a0b; }
+.px-role.admin { background: var(--tg-accent-soft); color: var(--tg-link); }
+.px-role.muted, .px-role.banned { background: color-mix(in srgb, var(--rose, #f43f5e) 14%, transparent); color: var(--rose, #f43f5e); }
+.px-ring { flex: none; display: inline-flex; padding: 2px; border: 2px solid var(--border); border-radius: 50%; }
+.px-ring.new { border-color: #34c759; }
+.px-stage { display: grid; place-items: center; min-height: 340px; overflow: hidden; border-radius: 14px; background: #0b0f14; }
+.px-stage img, .px-stage video { max-width: 100%; max-height: 62vh; object-fit: contain; }
+
+@media (max-width: 1180px) { .px-panel { right: -132px; } }
+@media (prefers-reduced-motion: reduce) { .px-spoiler, .px-buttons button { transition: none; } }
+
+/* Ro'yxat sarlavhasi: 5 ta tugma nom ustiga chiqmasin */
+.tg-side-head { gap: 2px; }
+.tg-side-head > .tg-icon-btn { flex: none; width: 32px; height: 32px; }
+.tg-side-title h2 { font-size: 17px; }
+.tg-account-switch select { color: var(--ink-primary); background-color: var(--bg-elevated, var(--tg-hover)); border-color: var(--border); }
+@media (max-width: 1280px) {
+  .tg-side-head > .tg-icon-btn { width: 29px; height: 30px; }
+  .tg-side-head { padding-left: 12px; }
+  .tg-side-title h2 { font-size: 15px; }
+  #accountSyncStatus { display: none; }
+}

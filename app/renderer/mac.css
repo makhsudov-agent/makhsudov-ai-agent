@@ -126,6 +126,16 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, te
 /* Uzun ro'yxatlarda ko'rinmaydigan qatorlar chizilmaydi */
 .cc-audit-row, .act-feed-item, .tg-dialog, .log-line, .br-facts .cc-row { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 
+/* Professional SVG icon qatlami: emoji shrifti UI'da ishlatilmaydi. */
+.mac-tile .si { width: 68%; height: 68%; }
+.mac-tile.big .si { width: 62%; height: 62%; }
+.mac-tile.si-done { color: var(--tile); }
+.si .si-c, .si .si-r { opacity: .58; }
+.si .si-w { stroke: currentColor; }
+[data-theme="light"] .si-box { color: inherit; }
+[data-theme="light"] .si .si-c, [data-theme="light"] .si .si-r { opacity: .32; }
+.si-box.si-inline { flex: none; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }

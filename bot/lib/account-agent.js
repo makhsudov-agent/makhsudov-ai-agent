@@ -72,6 +72,9 @@ function lev(a, b) {
 function resolveTarget(target, dialogs = []) {
   const raw = norm(String(target || '')).trim();
   if (!raw) return { match: null, candidates: [] };
+  if (['me', 'saved', 'saqlangan', 'saqlangan xabarlar'].includes(raw.toLowerCase())) {
+    return { match: { id: 'me', name: 'Saqlangan xabarlar', username: '', is_saved: true }, candidates: [] };
+  }
   if (/^-?\d{5,}$/.test(raw)) {
     const hit = dialogs.find((d) => String(d.id) === raw);
     return { match: hit || { id: Number(raw), name: raw, username: '' }, candidates: [] };

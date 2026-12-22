@@ -12,6 +12,8 @@ from live_actions import LiveActionError, LiveActions
 class FakeClient:
     def __init__(self, original=None):
         self.calls = []
+        self.send_count = 0
+        self.originals = {}
         self.original = original or SimpleNamespace(id=7, noforwards=False, media=None, chat_id=123, out=True, is_channel=False)
 
     async def get_input_entity(self, peer):
@@ -23,7 +25,8 @@ class FakeClient:
 
     async def send_message(self, entity, message, **kwargs):
         self.calls.append(("send_message", entity, message, kwargs))
-        return SimpleNamespace(id=101)
+        self.send_count += 1
+        return SimpleNamespace(id=100 + self.send_count)
 
     async def send_file(self, entity, file, **kwargs):
         self.calls.append(("send_file", entity, file, kwargs))
@@ -31,10 +34,12 @@ class FakeClient:
 
     async def get_messages(self, entity, ids):
         self.calls.append(("get_messages", entity, ids))
-        return self.original
+        return self.originals.get(ids, self.original)
 
     async def forward_messages(self, entity, message_id, **kwargs):
         self.calls.append(("forward_messages", entity, message_id, kwargs))
+        if isinstance(message_id, (list, tuple)):
+            return [SimpleNamespace(id=103 + index) for index in range(len(message_id))]
         return [SimpleNamespace(id=103)]
 
     async def edit_message(self, entity, message_id, text):
@@ -70,6 +75,17 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
             await self.actions.dispatch({"action": "eval", "peer": 123})
         self.assertEqual(ctx.exception.kind, "allowlist")
         self.assertFalse(self.client.calls)
+
+    async def test_disconnected_resolve_is_offline_not_peer_404(self):
+        class OfflineClient(FakeClient):
+            async def get_input_entity(self, peer):
+                raise ConnectionError("Cannot send requests while disconnected")
+
+        actions = LiveActions(OfflineClient(), self.relay, explain=lambda error: ("offline", "Telegram offline"))
+        with self.assertRaises(LiveActionError) as ctx:
+            await actions.dispatch({"action": "send", "peer": 123, "text": "x"})
+        self.assertEqual(ctx.exception.status, 503)
+        self.assertEqual(ctx.exception.kind, "offline")
 
     async def test_zero_peer_is_rejected_in_all_forms(self):
         for peer in (0, "0"):
@@ -195,6 +211,30 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LiveActionError) as ctx:
             await self.actions.dispatch({"action": "delete", "peer": 123, "msgId": 7, "revoke": True})
         self.assertEqual(ctx.exception.kind, "ownership")
+
+    async def test_bulk_forward_copy_and_privacy_precheck(self):
+        self.client.originals = {
+            7: SimpleNamespace(id=7, noforwards=False, media=None, chat_id=123, out=True, is_channel=False),
+            8: SimpleNamespace(id=8, noforwards=False, media=None, chat_id=123, out=True, is_channel=False),
+        }
+        result = await self.actions.dispatch({"action": "forward", "peer": 999, "fromPeer": 123, "msgIds": [7, 8]})
+        call = next(call for call in self.client.calls if call[0] == "forward_messages")
+        self.assertEqual(call[2], [7, 8])
+        self.assertEqual(result["ids"], [103, 104])
+
+        self.client.calls.clear()
+        self.client.send_count = 0
+        result = await self.actions.dispatch({"action": "copy", "peer": 999, "fromPeer": 123, "msgIds": [7, 8]})
+        sends = [call for call in self.client.calls if call[0] == "send_message"]
+        self.assertEqual(len(sends), 2)
+        self.assertEqual(result["ids"], [101, 102])
+
+        self.client.calls.clear()
+        self.client.originals[8].noforwards = True
+        with self.assertRaises(LiveActionError) as ctx:
+            await self.actions.dispatch({"action": "forward", "peer": 999, "fromPeer": 123, "msgIds": [7, 8]})
+        self.assertEqual(ctx.exception.kind, "privacy")
+        self.assertFalse(any(call[0] in {"send_message", "forward_messages"} for call in self.client.calls))
 
     async def test_schedule_must_be_in_future(self):
         now = datetime(2026, 1, 1, tzinfo=timezone.utc)

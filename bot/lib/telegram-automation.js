@@ -18,7 +18,12 @@ function bool(v, d = false) {
 }
 
 function transientError(e) {
-  return /floodwait|retry_after|429|timeout|timed ?out|econn|etimedout|network|offline|http 500|http 502|http 503|socket/i.test(String(e?.message || e || ''));
+  const status = Number(e?.status) || 0;
+  if ([429, 500, 502, 503, 504].includes(status)) return true;
+  const kind = String(e?.kind || '').toLowerCase();
+  if (['offline', 'server', 'flood', 'timeout'].includes(kind)) return true;
+  const text = [e?.message || e || '', e?.code || '', kind].join(' ');
+  return /floodwait|retry_after|429|timeout|timed ?out|econn|etimedout|enetunreach|ehostunreach|enotfound|getaddrinfo|fetch failed|network|offline|disconnected|reconnect|connection|http 500|http 502|http 503|http 504|socket|und_err/i.test(text);
 }
 
 function retryDelay(e, attempt) {
@@ -33,8 +38,10 @@ function createTelegramAutomation({
   cfg, log = console, call, llm, tts, security = defaultSecurity,
   getSettings = () => ({}), getKnownContacts = () => [],
   onReport = async () => {}, onConfirm = async () => {}, onNotice = async () => {}, onSent = async () => {}, onEvent = async () => {},
-  now = () => Date.now(), sleepFn = sleep,
+  now = () => Date.now(), sleepFn = sleep, accountId = 'primary', allowGlobalAuto = null,
 }) {
+  accountId = String(accountId || 'primary');
+  const globalAutoAllowed = allowGlobalAuto === null ? accountId === 'primary' : allowGlobalAuto === true;
   const allowedFile = path.join(cfg.DATA_DIR, 'telegram-automation.json');
   const stateFile = path.join(cfg.DATA_DIR, 'telegram-automation-state.json');
   const saved = store.readJson(stateFile, {});
@@ -68,12 +75,31 @@ function createTelegramAutomation({
   }
 
   function emit(event) {
-    try { return Promise.resolve(onEvent(event)).catch((e) => log.warn?.('activity event xatosi:', e.message)); }
+    try { return Promise.resolve(onEvent({ ...event, accountId })).catch((e) => log.warn?.('activity event xatosi:', e.message)); }
     catch (e) { log.warn?.('activity event xatosi:', e.message); return Promise.resolve(); }
   }
 
+  function cleanRules(value) {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, 100).map((rule, index) => ({
+      id: String(rule?.id || `rule-${index + 1}`).slice(0, 80),
+      peer: String(rule?.peer || '').trim().slice(0, 80),
+      keywords: Array.isArray(rule?.keywords)
+        ? rule.keywords.map((word) => String(word || '').trim()).filter(Boolean).slice(0, 20).map((word) => word.slice(0, 100))
+        : [],
+      text: String(rule?.text || '').slice(0, 1000),
+      mode: ['off', 'confirm', 'auto'].includes(String(rule?.mode || '').toLowerCase()) ? String(rule.mode).toLowerCase() : 'confirm',
+      enabled: rule?.enabled !== false,
+    })).filter((rule) => (!rule.peer || /^\d{5,15}$/.test(rule.peer)) && (rule.peer || rule.keywords.length));
+  }
+
+  function cleanBlocked(value) {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.map((id) => String(id || '').trim()).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500);
+  }
+
   function settings() {
-    const s = getSettings() || {};
+    const s = getSettings(accountId) || {};
     const autoReply = String(s.auto_reply || 'confirm').toLowerCase();
     return {
       autoReply: ['off', 'confirm', 'auto'].includes(autoReply) ? autoReply : 'confirm',
@@ -84,11 +110,30 @@ function createTelegramAutomation({
       groups: bool(s.groups, false),
       maxPerMinute: Math.max(1, Math.min(20, Number(s.max_replies_minute) || 5)),
       cooldownMs: Math.max(0, Math.min(300000, Number(s.reply_cooldown_ms) || 30000)),
+      rules: cleanRules(s.auto_reply_rules),
+      blocked: cleanBlocked(s.auto_reply_blocked),
     };
   }
 
+  function matchingRule(peer, text, s = settings()) {
+    const uid = String(peer);
+    const body = String(text || '').toLowerCase();
+    const rules = Array.isArray(s.rules) ? s.rules : cleanRules(s.auto_reply_rules);
+    return rules.find((rule) => {
+      if (!rule.enabled) return false;
+      if (rule.peer && rule.peer !== uid) return false;
+      if (!rule.keywords.length) return !!rule.peer;
+      return rule.keywords.some((word) => body.includes(word.toLowerCase()));
+    }) || null;
+  }
+
+  function isBlocked(peer, s = settings()) {
+    const blocked = Array.isArray(s.blocked) ? s.blocked : cleanBlocked(s.auto_reply_blocked);
+    return blocked.includes(String(peer));
+  }
+
   function knownUsers() {
-    return getKnownContacts().filter((d) => d && d.is_user !== false && !d.is_group && !d.is_channel && Number.isFinite(Number(d.id)));
+    return getKnownContacts(accountId).filter((d) => d && d.is_user !== false && !d.is_group && !d.is_channel && Number.isFinite(Number(d.id)));
   }
 
   function syncKnownContacts() {
@@ -137,7 +182,7 @@ function createTelegramAutomation({
     const clean = security.maskSecrets(String(msg.text || '')).slice(0, 3000);
     let context = '';
     if (s.aiContext && call && typeof call.readChat === 'function') {
-      const rows = await call.readChat({ peer: Number(msg.chatId || msg.fromId), limit: 8 }).catch(() => []);
+      const rows = await call.readChat({ peer: Number(msg.chatId || msg.fromId), limit: 8, accountId }).catch(() => []);
       context = rows.map((x) => `${x.out ? 'agent' : 'foydalanuvchi'}: ${security.maskSecrets(String(x.text || '')).slice(0, 700)}`).join('\n');
     }
     const system = [
@@ -154,10 +199,27 @@ function createTelegramAutomation({
   }
 
   function enqueueOutbox(item) {
-    if (outbox.some((x) => x.key === item.key)) return;
+    const existing = outbox.find((x) => x.key === item.key);
+    if (existing) {
+      // Eski outbox yozuvi matn bilan qolmasin: retry'da asl audio fayli ham saqlanadi.
+      if (item.file) { existing.file = item.file; existing.kind = item.kind || ''; }
+      saveState();
+      return;
+    }
     outbox.push(item);
     if (outbox.length > 100) outbox = outbox.slice(-100);
     saveState();
+  }
+
+  function existingRelayFile(file) {
+    if (!file) return '';
+    try {
+      const base = path.resolve(cfg.RELAY_DIR || path.join(cfg.DATA_DIR, 'tmp', 'relay'));
+      const target = path.resolve(file);
+      const rel = path.relative(base, target);
+      if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return '';
+      return fs.statSync(target).isFile() ? target : '';
+    } catch { return ''; }
   }
 
   async function sendWithRetry(payload, key) {
@@ -175,13 +237,13 @@ function createTelegramAutomation({
 
   async function sendAuto(text, msg, s, key) {
     const peer = Number(msg.chatId || msg.fromId);
-    let file = ''; let kind = '';
+    let file = ''; let kind = ''; let queuedFile = '';
     try {
       if (s.voiceReply && tts && typeof tts.status === 'function' && tts.status().ok) {
         try {
           const v = await tts.synthesize(text, { format: 'ogg' });
           if (v && v.path) {
-            const relayDir = path.join(cfg.DATA_DIR, 'tmp', 'relay');
+            const relayDir = cfg.RELAY_DIR || path.join(cfg.DATA_DIR, 'tmp', 'relay');
             fs.mkdirSync(relayDir, { recursive: true });
             const target = path.join(relayDir, `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${path.extname(v.path) || '.ogg'}`);
             fs.renameSync(v.path, target);
@@ -190,17 +252,24 @@ function createTelegramAutomation({
           }
         } catch (e) { log.warn?.('avto-ovoz xatosi, matn bilan yuboriladi:', e.message); }
       }
-      const result = await sendWithRetry({ peer, text: file ? '' : text, file, kind, replyTo: Number(msg.msgId) || 0 }, key);
+      const result = await sendWithRetry({ peer, text: file ? '' : text, file, kind, replyTo: Number(msg.msgId) || 0, accountId }, key);
+      const previous = outbox.find((x) => x.key === key);
       outbox = outbox.filter((x) => x.key !== key);
+      const previousFile = existingRelayFile(previous?.file);
+      if (previousFile && previousFile !== file) fs.rmSync(previousFile, { force: true });
       saveState();
-      await onSent({ peer, id: result.id, who: msg.who, text, msgId: Number(msg.msgId) || 0, voice: !!file });
+      await onSent({ peer, id: result.id, who: msg.who, text, msgId: Number(msg.msgId) || 0, voice: !!file, accountId });
       log.info?.(`telegram automation: ${msg.who || peer} ga avtomatik javob (${file ? 'ovoz' : 'matn'})`);
       return result;
     } catch (e) {
-      if (transientError(e)) enqueueOutbox({ key, peer, text: String(text).slice(0, 3500), msgId: Number(msg.msgId) || 0, at: now() });
+      if (transientError(e)) {
+        const keepFile = file && fs.existsSync(file) ? file : '';
+        enqueueOutbox({ key, peer, text: String(text).slice(0, 3500), msgId: Number(msg.msgId) || 0, at: now(), ...(keepFile ? { file: keepFile, kind } : {}) });
+        queuedFile = keepFile;
+      }
       await emit({ type: 'telegram', action: 'send_failed', status: 'error', title: 'Telegram javobi yuborilmadi', detail: security.maskSecrets(e.message).slice(0, 240), peer: String(peer), direction: 'out' });
       throw e;
-    } finally { if (file) fs.rmSync(file, { force: true }); }
+    } finally { if (file && queuedFile !== file) fs.rmSync(file, { force: true }); }
   }
 
   async function flushOutbox() {
@@ -210,10 +279,19 @@ function createTelegramAutomation({
         if (sending.has(item.key)) continue;
         sending.add(item.key);
         try {
-          const result = await call.sendAs({ peer: Number(item.peer), text: String(item.text).slice(0, 3500), file: '', kind: '', replyTo: Number(item.msgId) || 0 });
+          const relayFile = existingRelayFile(item.file);
+          const result = await call.sendAs({
+            peer: Number(item.peer),
+            text: relayFile ? '' : String(item.text).slice(0, 3500),
+            file: relayFile,
+            kind: relayFile ? (item.kind || '') : '',
+            replyTo: Number(item.msgId) || 0,
+            accountId,
+          });
+          if (relayFile) fs.rmSync(relayFile, { force: true });
           outbox = outbox.filter((x) => x.key !== item.key);
           saveState();
-          await onSent({ peer: Number(item.peer), id: result.id, who: String(item.peer), text: item.text, msgId: Number(item.msgId) || 0, voice: false, recovered: true });
+          await onSent({ peer: Number(item.peer), id: result.id, who: String(item.peer), text: item.text, msgId: Number(item.msgId) || 0, voice: !!relayFile, recovered: true, accountId });
         } catch (e) {
           log.warn?.('outbox qayta yuborilmadi:', e.message);
           break;
@@ -234,6 +312,7 @@ function createTelegramAutomation({
 
   async function handle(msg) {
     if (!msg) return;
+    msg = { ...msg, accountId };
     try { await onReport(msg); } catch (e) { log.warn?.('telegram automation: hisobot xatosi:', e.message); }
     try {
       if (msg.event !== 'message') return;
@@ -250,21 +329,35 @@ function createTelegramAutomation({
       if (seen.has(key) || processing.has(key)) return;
       processing.add(key);
       try {
+        if (isBlocked(peer, s)) {
+          markSeen(key);
+          await emit({ type: 'telegram', action: 'auto_reply_blocked', status: 'info', title: 'Avtomatik javob blocklist’da', detail: 'Bu kontakt uchun avtomatik javob o‘chirilgan.', peer: String(peer), direction: 'out' });
+          return;
+        }
+        const rule = matchingRule(peer, msg.text, s);
+        if (rule?.mode === 'off') {
+          markSeen(key);
+          await emit({ type: 'telegram', action: 'auto_reply_rule_off', status: 'info', title: 'Rule bo‘yicha avtomatik javob o‘chirilgan', detail: rule.id, peer: String(peer), direction: 'out' });
+          return;
+        }
         if (!rateOk(peer, s)) {
           await emit({ type: 'telegram', action: 'rate_limited', status: 'warning', title: 'Avtomatik javob limitsi', detail: 'Rate-limit sabab avtomatik javob keyinga qoldirildi.', peer: String(peer), direction: 'out' });
           return;
         }
         markSeen(key);
         let text;
-        try { text = await generateReply(msg, s); }
+        try { text = String(rule?.text || '').trim() ? String(rule.text).trim() : await generateReply(msg, s); }
         catch (e) {
           log.warn?.('telegram automation: javob tayyorlanmadi:', e.message);
           await emit({ type: 'telegram', action: 'reply_failed', status: 'error', title: 'AI javobi tayyorlanmadi', detail: security.maskSecrets(e.message).slice(0, 240), peer: String(peer), direction: 'out' });
           await onNotice(`⚠️ Agent akkauntidagi xabarga avtomatik javob tayyorlanmadi: ${security.maskSecrets(e.message).slice(0, 180)}`);
           return;
         }
-        if (s.autoReply === 'confirm') {
-          await onConfirm({ peer, name: msg.who || String(peer), text, source: 'agent-inbox', msgId: Number(msg.msgId) || 0 });
+        // Global auto rejimida ham rule confirm/off bo‘lsa, tasdig‘i saqlanadi.
+        // Global confirm/off rejimida rule auto tasdig‘isiz yuborishga ruxsat bermaydi.
+        const mode = s.autoReply === 'auto' && (rule ? rule.mode === 'auto' : globalAutoAllowed) ? 'auto' : 'confirm';
+        if (mode === 'confirm') {
+          await onConfirm({ peer, name: msg.who || String(peer), text, source: 'agent-inbox', msgId: Number(msg.msgId) || 0, ruleId: rule?.id || '', accountId });
           await emit({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: "Egasi tasdig'i kutilyapti", detail: text.slice(0, 240), peer: String(peer), direction: 'out' });
           return;
         }
@@ -276,7 +369,7 @@ function createTelegramAutomation({
     }
   }
 
-  return { handle, settings, syncKnownContacts, allowedCaller, generateReply, start, stop, flushOutbox };
+  return { handle, settings, matchingRule, isBlocked, syncKnownContacts, allowedCaller, generateReply, start, stop, flushOutbox };
 }
 
 module.exports = { createTelegramAutomation };
