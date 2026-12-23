@@ -1370,14 +1370,20 @@
       action: replyTo ? "reply" : "send", peer: S.currentPeer, text,
       replyTo, scheduleAt, accountId: S.accountId,
     };
-    if (S.attachment) { payload.file = S.attachment.file; payload.kind = fileKind(S.attachment); }
+    if (special?.silent) payload.silent = true;
+    if (S.attachment) {
+      payload.file = S.attachment.file; payload.kind = fileKind(S.attachment);
+      const extra = recorder()?.extra?.(S.attachment);
+      if (extra?.viewOnce && scheduleAt) return showToast("Bir martalik xabarni keyinga qoldirib bo'lmaydi: vaqtni yoki «1» belgisini olib tashlang.", "warn");
+      Object.assign(payload, extra);
+    }
     const short = (value) => String(value || "").replace(/\s+/g, " ").slice(0, 220);
     if (special?.tool) {
       setPending({ tool: special.tool, args: special.args, peer: S.currentPeer, name: S.currentName, accountId: S.accountId }, `${S.currentName}: ${short(text)}${special.note || ""}${scheduleAt ? ` (⏰ ${fullDate(scheduleAt)})` : ""}`);
       return;
     }
     if (advanced) {
-      setPending({ live: true, peer: S.currentPeer, name: S.currentName, payload, accountId: S.accountId }, `${S.currentName}: ${short(text || S.attachment.name)}${scheduleAt ? ` (⏰ ${fullDate(scheduleAt)})` : ""}`);
+      setPending({ live: true, peer: S.currentPeer, name: S.currentName, payload, accountId: S.accountId }, `${S.currentName}: ${short(text || S.attachment.name)}${payload.viewOnce ? " (bir martalik)" : ""}${payload.trim ? " (kesilgan)" : ""}${payload.silent ? " (ovozsiz)" : ""}${scheduleAt ? ` (⏰ ${fullDate(scheduleAt)})` : ""}`);
       return;
     }
     setPending({ live: false, peer: S.currentPeer, name: S.currentName, text, replyTo: S.replyTo || 0, accountId: S.accountId }, `${S.currentName}: ${short(text)}`);
@@ -2358,7 +2364,7 @@
     // account-plus*.js uchun ichki ko'prik
     bridge: {
       S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: setPending,
-      action: openMessageAction, send: requestSend, isProtected, stage: stageMedia, clearAttachment, insert: insertAtCursor, status: (text) => setText("accountLiveStatus", text),
+      action: openMessageAction, send: requestSend, isProtected, stage: stageMedia, clearAttachment, unconfirm: hideConfirm, insert: insertAtCursor, status: (text) => setText("accountLiveStatus", text),
       /** Yozilgan matn fayllar bilan ketdi: yozish maydoni, javob va vaqt tozalanadi. */
       taken: (text) => {
         const input = el("accountMessageInput"), schedule = el("accountScheduleInput");

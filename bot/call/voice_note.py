@@ -67,13 +67,25 @@ async def convert(args: list[str], output: Path, timeout: float) -> Path | None:
     return None
 
 
-async def to_opus(source: str, folder: Path) -> Path | None:
-    return await convert(["-i", source, "-vn", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-ar", "48000", "-ac", "1"], temp(folder, ".ogg"), 60)
+def span(value) -> list[str]:
+    """[boshi, oxiri] (soniya) -> ffmpeg kesish parametrlari. Noto'g'ri oraliqda ValueError."""
+    if value in (None, "", []):
+        return []
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in value):
+        raise ValueError("Kesish oralig'i noto'g'ri")
+    a, b = float(value[0]), float(value[1])
+    if not 0 <= a < b <= 7200 or b - a < 0.5:  # NaN ham shu yerda rad bo'ladi
+        raise ValueError("Kesish oralig'i noto'g'ri")
+    return ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}"]
 
 
-async def to_round(source: str, folder: Path) -> Path | None:
+async def to_opus(source: str, folder: Path, trim=None) -> Path | None:
+    return await convert(["-i", source, *span(trim), "-vn", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-ar", "48000", "-ac", "1"], temp(folder, ".ogg"), 60)
+
+
+async def to_round(source: str, folder: Path, trim=None) -> Path | None:
     square = "crop='min(iw,ih)':'min(iw,ih)',scale=384:384,fps=30,format=yuv420p"
-    return await convert(["-i", source, "-t", str(MAX_ROUND), "-vf", square, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+    return await convert(["-i", source, *(span(trim) or ["-t", str(MAX_ROUND)]), "-vf", square, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
                           "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart"], temp(folder, ".mp4"), 150)
 
 

@@ -1,11 +1,14 @@
+import asyncio
 import importlib.util
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import voice_note
 from live_actions import LiveActionError, LiveActions
 
 
@@ -197,6 +200,40 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(call[2].endswith(".ogg"))
         self.assertTrue(call[3]["voice_note"])
         self.assertFalse(Path(call[2]).exists(), "converted temporary OGG must be cleaned")
+
+    async def test_view_once_and_trim_reach_telegram(self):
+        class InputPeerUser:
+            user_id = 5
+
+        class InputPeerChannel:
+            channel_id = 6
+
+        source = self.relay / "voice.ogg"
+        source.write_bytes(b"OggS")
+        cuts = []
+
+        async def cut(path, folder, trim=None):
+            cuts.append(voice_note.span(trim))
+            made = folder / "made.ogg"
+            made.write_bytes(b"OggS")
+            return made
+
+        person = LiveActions(self.client, self.relay, resolve_peer=lambda _: asyncio.sleep(0, InputPeerUser()))
+        room = LiveActions(self.client, self.relay, resolve_peer=lambda _: asyncio.sleep(0, InputPeerChannel()))
+        body = {"action": "send", "peer": 5, "file": str(source), "kind": "voice", "viewOnce": True}
+        with patch("voice_note.to_opus", new=cut), patch("voice_note.voice_attributes", new=lambda _: asyncio.sleep(0, [])):
+            self.assertTrue((await person.dispatch({**body, "trim": [0.5, 2]}))["ok"])
+            sent = [c for c in self.client.calls if c[0] == "send_file"]
+            self.assertEqual((sent[-1][3]["ttl"], cuts), (0x7FFFFFFF, [["-ss", "0.500", "-t", "1.500"]]))
+            await person.dispatch({**body, "viewOnce": False})
+            sent = [c for c in self.client.calls if c[0] == "send_file"]
+            self.assertNotIn("ttl", sent[-1][3])
+            self.assertEqual(len(cuts), 1, "kesilmagan OGG qayta ishlanmaydi")
+            for actions, extra in ((room, {}), (person, {"kind": "photo"}), (person, {"trim": [3, 1]}), (person, {"trim": "x"}),
+                                   (person, {"trim": [0, float("nan")]}), (person, {"scheduleAt": int(time.time() * 1000) + 3600_000})):
+                with self.assertRaises(LiveActionError):
+                    await actions.dispatch({**body, **extra})
+        self.assertEqual(len([c for c in self.client.calls if c[0] == "send_file"]), 2)
 
     async def test_delete_is_chat_bound_and_revoke_is_explicit(self):
         self.client.original.chat_id = 999

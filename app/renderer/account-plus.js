@@ -357,8 +357,9 @@ window.AccountPlus = (() => {
   function compose({ text, replyTo = 0, scheduleAt = 0, attachment = false, files = false }) {
     const markup = hasMarkup(text), t = sendThread();
     if (attachment) {
-      if (optionsOn() || markup) toast("Fayl bilan matn bezagi va ovozsiz/onlayn sozlamalari qo'llanmaydi.", "info");
-      return t && !replyTo ? { replyTo: t } : null; // fayl ham shu mavzu/izohga tushsin
+      if (X.opts.whenOnline || markup) toast("Yozuv bilan matn bezagi va «onlayn bo'lganda» sozlamasi qo'llanmaydi.", "info");
+      const extra = { ...(t && !replyTo ? { replyTo: t } : {}), ...(X.opts.silent ? { silent: true } : {}) }; // yozuv ham shu mavzu/izohga tushsin
+      return Object.keys(extra).length ? extra : null; // fayl ham shu mavzu/izohga tushsin
     }
     if (!files && !markup && !t && !optionsOn() && !X.quote) return null;
     const args = { text, ...(markup ? { markup: true } : {}), ...(replyTo ? { replyTo } : {}), ...(t ? { thread: t } : {}) };

@@ -88,5 +88,16 @@ function load() {
   // Yozadigan amallar faqat tasdiq bilan
   assert.ok(/tool: "forward_to"[^}]*confirm: true/.test(read('account-forward.js')));
   for (const f of ['account-media.js', 'account-viewer.js', 'account-recorder.js', 'account-settings.js']) assert.ok(!/fetch\(|XMLHttpRequest|eval\(/.test(read(f)), f);
+  // Yozuvni kesish va bir martalik belgisi yuborishga to'g'ri qo'shiladi
+  const S = { currentPeer: '5', dialogs: [{ id: 5, is_user: true }, { id: 6, is_group: true }, { id: 7, is_user: true, is_self: true }, { id: 8, is_user: true, is_bot: true }] };
+  ctx.window.AccountChat = { bridge: { S } };
+  ctx.window.addEventListener = () => {};
+  vm.runInContext(read('account-recorder.js'), ctx);
+  const extra = (att) => JSON.parse(JSON.stringify(ctx.window.AccountRecorder.extra(att)));
+  assert.deepStrictEqual(extra({ kind: 'voice', dur: 6, cut: [1.234, 4.5], once: true }), { trim: [1.23, 4.5], viewOnce: true });
+  assert.deepStrictEqual(extra({ kind: 'voice', dur: 6, cut: [0, 6] }), {});
+  assert.deepStrictEqual(extra({ kind: 'photo', dur: 6, cut: [1, 2], once: true }), {});
+  for (const peer of ['6', '7', '8', '9']) { S.currentPeer = peer; assert.deepStrictEqual(extra({ kind: 'video_note', dur: 6, once: true }), {}, `bir martalik ${peer} da yo'q`); }
+
   console.log('account-media.test: OK');
 })().catch((e) => { console.error(e); process.exit(1); });

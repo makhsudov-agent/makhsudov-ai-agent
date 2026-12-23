@@ -447,7 +447,7 @@ class Ghost:
                         "last_kind": last_kind,
                         "pinned": bool(getattr(d, "pinned", False)), "archived": bool(getattr(d, "archived", False)),
                         "muted": self._muted(d), "mentions": int(getattr(d, "unread_mentions_count", 0) or 0),
-                        "is_bot": bool(getattr(e, "bot", False)), "verified": bool(getattr(e, "verified", False)),
+                        "is_bot": bool(getattr(e, "bot", False)), "is_self": bool(getattr(e, "is_self", False)), "verified": bool(getattr(e, "verified", False)),
                         "has_photo": bool(getattr(e, "photo", None)) and type(getattr(e, "photo", None)).__name__ not in ("ChatPhotoEmpty", "UserProfilePhotoEmpty"),
                         **dialog_extras(d)})
         return out

@@ -169,20 +169,48 @@ window.AccountRecorder = (() => {
     if (next) { cancel(); round(next.deviceId); }
   }
 
-  // ---------- Yuborishdan oldin tinglash ----------
+  // ---------- Yuborishdan oldin tinglash, kesish, bir martalik ----------
+  const MIN_CUT = 0.7;
+  /** Bir martalik xabar faqat odam bilan shaxsiy chatda bo'ladi. */
+  const personal = () => { const d = (B().S.dialogs || []).find((x) => String(x.id) === String(B().S.currentPeer)); return !!d && !!d.is_user && !d.is_bot && !d.is_self; };
+  /** Yuborishga qo'shiladigan qo'shimchalar: kesilgan oraliq (soniya) va bir martalik belgisi. */
+  function extra(att) {
+    if (!["voice", "video_note"].includes(att?.kind)) return {};
+    const c = att.cut, cut = c && (c[0] > 0.05 || c[1] < att.dur - 0.05);
+    return { ...(cut ? { trim: c.map((x) => Math.round(x * 100) / 100) } : {}), ...(att.once && personal() ? { viewOnce: true } : {}) };
+  }
   function player(att) {
     const box = document.createElement("span"), circle = att.kind === "video_note";
     box.className = `tm-audio voice staged${circle ? " circle" : ""}`;
     const w = M.bars(att.wave, att.dur), el = document.createElement(circle ? "video" : "audio");
     el.src = att.previewUrl; el.preload = "auto"; el.playsInline = true;
     box.innerHTML = `<button type="button" class="tm-play" aria-label="Tinglab ko'rish"><span class="tm-i play">${ico("play")}</span><span class="tm-i pause">${ico("pause")}</span></button>
-      <span class="tm-abody"><span class="tm-wave" style="width:${w.width}px"><svg viewBox="0 0 ${w.width} 24"><path d="${w.d}"/></svg><svg class="on" viewBox="0 0 ${w.width} 24"><path d="${w.d}"/></svg></span><small>${esc(clock(att.dur))}</small></span>
+      <span class="tm-abody"><span class="tm-wave" style="width:${w.width}px"><svg viewBox="0 0 ${w.width} 24"><path d="${w.d}"/></svg><svg class="on" viewBox="0 0 ${w.width} 24"><path d="${w.d}"/></svg>${["Boshi", "Oxiri"].map((t, i) => `<i class="tr-shade ${i ? "b" : "a"}"></i><i class="tr-cut ${i ? "b" : "a"}" data-cut="${i}" role="slider" tabindex="0" aria-label="${t}ni kesish" title="${t}ni kesish: suring yoki ←/→" aria-valuemin="0" aria-valuemax="${att.dur.toFixed(1)}"></i>`).join("")}</span><small>${esc(clock(att.dur))}</small></span>
+      <button type="button" class="tg-btn tr-once" title="Bir marta ochiladi, keyin o'chadi" aria-label="Bir martalik xabar" aria-pressed="${!!att.once}"${personal() ? "" : " hidden"}><b>1</b></button>
       <button type="button" class="tg-btn tr-stt" title="Nutqni matnga o'girib, xabar maydoniga qo'shadi">${ico("translate")}<span>Matnga</span></button>`;
     if (circle) box.prepend(el);
+    const cut = att.cut || (att.cut = [0, att.dur]), wave = box.querySelector(".tm-wave");
     const paint = () => { box.classList.toggle("active", el.currentTime > 0 && !el.ended); box.classList.toggle("playing", !el.paused); box.style.setProperty("--p", `${Math.min(100, (el.currentTime / att.dur) * 100)}%`); box.querySelector("small").textContent = el.paused && !el.currentTime ? clock(att.dur) : `${clock(el.currentTime)} / ${clock(att.dur)}`; if (!el.paused && box.isConnected) requestAnimationFrame(paint); };
-    ["play", "pause", "seeked"].forEach((t) => el.addEventListener(t, paint));
-    el.addEventListener("ended", () => { el.currentTime = 0; paint(); });
-    const toggle = () => { if (el.paused) { M.stopRound(); M.pauseAudio(); el.play().catch(() => toast("Yozuvni ijro etib bo'lmadi.", "error")); } else el.pause(); };
+    ["play", "pause", "seeked"].forEach((t) => el.addEventListener(t, () => { paint(); if (el.paused && Math.abs(el.currentTime - cut[0]) < 0.06) paintCut(); }));
+    el.addEventListener("ended", () => { el.currentTime = cut[0]; paint(); });
+    el.addEventListener("timeupdate", () => { if (!el.paused && el.currentTime >= cut[1]) { el.pause(); el.currentTime = cut[0]; } });
+    const paintCut = () => {
+      const on = !!extra(att).trim; box.classList.toggle("cut", on);
+      cut.forEach((x, i) => { box.style.setProperty(i ? "--b" : "--a", `${(x / att.dur) * 100}%`); const h = box.querySelector(`[data-cut="${i}"]`); h.setAttribute("aria-valuenow", x.toFixed(1)); h.setAttribute("aria-valuetext", `${x.toFixed(1)} soniya`); });
+      box.querySelector("small").textContent = on ? `${clock(cut[1] - cut[0])} / ${clock(att.dur)}` : clock(att.dur);
+    };
+    const setCut = (i, x) => { cut[i] = i ? Math.min(att.dur, Math.max(cut[0] + MIN_CUT, x)) : Math.max(0, Math.min(cut[1] - MIN_CUT, x)); el.pause(); el.currentTime = cut[0]; B().unconfirm?.(); paintCut(); };
+    box.querySelectorAll(".tr-cut").forEach((h) => {
+      const i = Number(h.dataset.cut), move = (e) => { const r = wave.getBoundingClientRect(); setCut(i, ((e.clientX - r.left) / r.width) * att.dur); };
+      h.hidden = att.dur < MIN_CUT * 2;
+      h.addEventListener("pointerdown", (e) => { e.preventDefault(); h.focus(); try { h.setPointerCapture(e.pointerId); } catch { } h.addEventListener("pointermove", move); });
+      ["pointerup", "pointercancel"].forEach((t) => h.addEventListener(t, () => h.removeEventListener("pointermove", move)));
+      h.addEventListener("click", (e) => e.stopPropagation());
+      h.addEventListener("keydown", (e) => { const s = { ArrowLeft: -0.2, ArrowRight: 0.2 }[e.key]; if (s) { e.preventDefault(); setCut(i, cut[i] + s); } });
+    });
+    box.querySelector(".tr-once").addEventListener("click", (e) => { att.once = !att.once; e.currentTarget.setAttribute("aria-pressed", att.once); B().unconfirm?.(); if (att.once) toast("Bir martalik: qabul qiluvchi bir marta ochadi, keyin xabar o'chadi.", "info"); });
+    paintCut();
+    const toggle = () => { if (el.paused) { M.stopRound(); M.pauseAudio(); if (el.currentTime < cut[0] || el.currentTime >= cut[1] - 0.05) el.currentTime = cut[0]; el.play().catch(() => toast("Yozuvni ijro etib bo'lmadi.", "error")); } else el.pause(); };
     box.querySelector(".tm-play").addEventListener("click", toggle); if (circle) el.addEventListener("click", toggle);
     box.querySelector(".tm-wave").addEventListener("click", (e) => { const r = e.currentTarget.getBoundingClientRect(); el.currentTime = ((e.clientX - r.left) / r.width) * att.dur; });
     box.querySelector(".tr-stt").addEventListener("click", (e) => transcribe(att, e.currentTarget));
@@ -203,5 +231,5 @@ window.AccountRecorder = (() => {
     window.addEventListener("keydown", (e) => { if (R && e.key === "Escape" && !K.sheetOpen()) { e.preventDefault(); e.stopImmediatePropagation(); cancel("Yozuv o'chirildi."); } }, true);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true }); else init();
-  return { voice: () => voice(), round: () => round(), finish, cancel, pause, player, wave, active: () => !!R };
+  return { extra, voice: () => voice(), round: () => round(), finish, cancel, pause, player, wave, active: () => !!R };
 })();
