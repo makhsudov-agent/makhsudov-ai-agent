@@ -92,6 +92,7 @@ const AUDIO_TYPES = {
   'audio/wav': { extension: '.wav', kind: 'wav' },
   'audio/mp4': { extension: '.m4a', kind: 'mp4' },
   'audio/mpeg': { extension: '.mp3', kind: 'mp3' },
+  'video/webm': { extension: '.webm', kind: 'webm', round: true }, // dumaloq video xabar
 };
 const MEDIA_TYPES = {
   'image/png': { extension: '.png', kind: 'png', image: true },
@@ -108,7 +109,8 @@ const MEDIA_TYPES = {
 };
 
 function decodeBase64DataUrl(dataUrl) {
-  const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(String(dataUrl || ''));
+  // MediaRecorder turini «audio/webm;codecs=opus» deb beradi: parametr tashlab yuboriladi
+  const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;codecs=[a-z0-9.,"' -]+)?;base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(String(dataUrl || ''));
   if (!match) throw new Error('Data URL formati noto\'g\'ri');
   return { mime: match[1].toLowerCase(), buffer: Buffer.from(match[2], 'base64') };
 }
@@ -128,7 +130,7 @@ function stageAccountAudio(dataUrl, dataDir) {
     fs.rmSync(target, { force: true });
     throw e;
   }
-  return { file: target, name: path.basename(target), size: buffer.length, mime, kind: 'voice' };
+  return { file: target, name: path.basename(target), size: buffer.length, mime, kind: type.round ? 'video_note' : 'voice' };
 }
 
 /** Faqat preview/download uchun ruxsat etilgan media formatlarini decode qiladi. */

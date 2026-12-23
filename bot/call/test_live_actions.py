@@ -172,13 +172,14 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
         inside.write_bytes(b"webm-audio")
 
         class Process:
-            returncode = 0
+            returncode, pid = 0, 0
 
             def __init__(self, output):
                 self.output = output
 
             async def communicate(self):
-                self.output.write_bytes(b"ogg-opus")
+                if self.output.suffix == ".ogg":
+                    self.output.write_bytes(b"ogg-opus")
                 return (b"", b"")
 
             def kill(self):

@@ -25,6 +25,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import voice_note
+
 
 ACTIONS = frozenset({
     "send", "media", "schedule", "reply", "forward", "copy", "edit", "delete", "reaction",
@@ -330,33 +332,18 @@ class LiveActions:
         source = files[0]
         if Path(source).suffix.lower() == ".ogg":
             return files, None
-        output = self.relay_dir / f".voice-{time.time_ns()}-{random.randint(1000, 9999)}.ogg"
-        command = [
-            os.environ.get("FFMPEG_BIN") or "ffmpeg", "-nostdin", "-y", "-loglevel", "error",
-            "-i", source, "-vn", "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1", str(output),
-        ]
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *command, stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            )
-            try:
-                await asyncio.wait_for(process.communicate(), timeout=45)
-            except asyncio.TimeoutError:
-                try:
-                    process.kill()
-                    await process.communicate()
-                except (OSError, ProcessLookupError):
-                    pass
-                raise LiveActionError("Ovoz konvertatsiyasi timeout", kind="media") from None
-            if process.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
-                raise LiveActionError("Ovoz OGG/Opusga aylantirilmadi", kind="media")
-        except LiveActionError:
-            output.unlink(missing_ok=True)
-            raise
-        except (OSError, ValueError):
-            output.unlink(missing_ok=True)
-            raise LiveActionError("FFmpeg topilmadi yoki ovoz konvertatsiyasi bajarilmadi", kind="media") from None
+        output = await voice_note.to_opus(source, self.relay_dir)
+        if output is None:
+            raise LiveActionError("Ovoz OGG/Opusga aylantirilmadi: FFmpeg topilmadi yoki yozuv buzilgan", kind="media")
+        return [str(output)], output
+
+    async def _prepare_round(self, files: list[str]) -> tuple[list[str], Path]:
+        """Dumaloq video: 384x384 H.264. Telegram boshqa o'lchamni oddiy video qilib ko'rsatadi."""
+        if len(files) != 1:
+            raise LiveActionError("Dumaloq video uchun bittagina fayl kerak", kind="media")
+        output = await voice_note.to_round(files[0], self.relay_dir)
+        if output is None:
+            raise LiveActionError("Dumaloq video tayyorlanmadi: FFmpeg topilmadi yoki yozuv buzilgan", kind="media")
         return [str(output)], output
 
     async def _send(self, body: dict[str, Any], entity: Any, *, reply_required: bool) -> dict[str, Any]:
@@ -373,8 +360,8 @@ class LiveActions:
         kind = str(body.get("kind") or "").strip().lower()
         if kind not in {"", "photo", "video", "voice", "video_note", "audio", "document", "file", "sticker", "gif"}:
             raise LiveActionError("Fayl turi noto'g'ri")
-        if kind == "voice" and not files:
-            raise LiveActionError("Voice message uchun audio fayl kerak", kind="media")
+        if kind in {"voice", "video_note"} and not files:
+            raise LiveActionError("Ovozli yoki dumaloq xabar uchun yozuv fayli kerak", kind="media")
         scheduled = common["schedule"] is not None
         kwargs = {
             "reply_to": common["reply_to"], "silent": common["silent"],
@@ -384,7 +371,13 @@ class LiveActions:
             temporary = None
             if kind == "voice":
                 files, temporary = await self._prepare_voice(files)
+            elif kind == "video_note":
+                files, temporary = await self._prepare_round(files)
             try:
+                attributes = (await voice_note.voice_attributes(files[0]) if kind == "voice"
+                              else await voice_note.round_attributes(files[0]) if kind == "video_note" else [])
+                if attributes:
+                    kwargs["attributes"] = attributes
                 sent = await self.client.send_file(
                     entity, files if len(files) > 1 else files[0], caption=text or None,
                     voice_note=kind == "voice", video_note=kind == "video_note",

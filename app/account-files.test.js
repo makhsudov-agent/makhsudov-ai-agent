@@ -44,6 +44,9 @@ try {
   assert.strictEqual(voice.kind, 'voice');
   assert.strictEqual(voice.mime, 'audio/webm');
   assert.strictEqual(fs.existsSync(voice.file), true);
+  const withCodec = webm.replace('audio/webm;', 'audio/webm;codecs=opus;'); // MediaRecorder aynan shunday beradi
+  assert.strictEqual(stageAccountAudio(withCodec, data).mime, 'audio/webm');
+  assert.strictEqual(stageAccountAudio(webm.replace('audio/webm;', 'video/webm;codecs=vp8,opus;'), data).kind, 'video_note');
   const ogg = `data:audio/ogg;base64,${Buffer.from('OggS-test-audio').toString('base64')}`;
   const oggVoice = stageAccountAudio(ogg, data);
   assert(readAccountFile(oggVoice.file, data).dataUrl.startsWith('data:audio/ogg;base64,'));
