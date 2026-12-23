@@ -6,13 +6,13 @@
 const READ = ['folders', 'topics', 'thread_read', 'comments', 'find_public', 'resolve_link', 'similar', 'transcribe', 'msg_info', 'msg_link', 'mentions', 'pinned',
   'at_date', 'pulse', 'bot_info', 'inline_query', 'group_info', 'members', 'admin_log', 'join_requests', 'invites',
   'stickers', 'sticker_set', 'sticker_thumbs', 'sticker_search', 'sticker_from', 'gifs', 'stories', 'story_list', 'story_media',
-  'media_open', 'media_stop', 'cache_info', 'search_all', 'settings_get', 'privacy_get', 'sessions', 'blocked', 'username_check', 'files_state',
+  'media_open', 'media_stop', 'cache_info', 'cloud_list', 'cloud_info', 'file_save', 'save_stop', 'save_retry', 'search_all', 'settings_get', 'privacy_get', 'sessions', 'blocked', 'username_check', 'files_state',
   'emoji_files', 'poll_votes', 'stats', 'stats_graph', 'stats_message', 'photo_text', 'privacy_people'];
 const WRITE = ['folder_save', 'folder_delete', 'folder_add', 'folder_remove', 'folder_order', 'topic_create', 'topic_edit', 'join', 'join_invite', 'draft_save',
   'autodelete', 'send_rich', 'edit_rich', 'button_press', 'inline_send', 'dice', 'save_message', 'unpin_all', 'clear_history', 'create_group', 'create_channel',
   'edit_chat', 'leave_chat', 'delete_chat', 'member_kick', 'member_ban', 'member_mute', 'member_free', 'member_promote', 'member_demote', 'members_add', 'chat_rights',
   'slowmode', 'group_toggle', 'request_answer', 'invite_create', 'invite_revoke', 'sticker_send', 'sticker_fave', 'sticker_add', 'sticker_remove', 'gif_save',
-  'cache_clear', 'forward_to', 'profile_save', 'username_save', 'privacy_set', 'session_end', 'sessions_ttl', 'unblock', 'notify_set', 'default_ttl', 'account_ttl',
+  'cache_clear', 'cache_limit', 'cloud_delete', 'cloud_move', 'forward_to', 'profile_save', 'username_save', 'privacy_set', 'session_end', 'sessions_ttl', 'unblock', 'notify_set', 'default_ttl', 'account_ttl',
   'profile_photo', 'profile_photo_delete', 'files_send', 'files_cancel', 'files_retry',
   'react_custom', 'poll_send', 'poll_add', 'todo_send', 'todo_mark', 'todo_add', 'privacy_people_set'];
 const PLUS_TOOLS = Object.fromEntries([...READ.map((n) => [n, 'read']), ...WRITE.map((n) => [n, 'write'])]);

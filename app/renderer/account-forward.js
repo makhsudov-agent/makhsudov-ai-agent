@@ -5,12 +5,12 @@ window.AccountForward = (() => {
   const MAX = 10;
   const norm = (x) => String(x || "").toLowerCase().replace(/[‘’ʻʼ`´]/g, "'");
 
-  function open({ peer, ids, copy = false }) {
+  function open({ peer, ids, copy = false, note: given = "" }) {
     const S = window.AccountChat.bridge.S, account = window.AccountChat.accountId?.() || "primary";
     const picked = new Map(), chosen = ids.map((id) => S.messages.find((m) => String(m.msg_id ?? m.id) === String(id))).filter(Boolean);
     const withText = chosen.some((m) => m.has_media && m.text);
     const first = chosen[0];
-    const note = ids.length > 1 ? `${ids.length} ta xabar` : String(first?.text || first?.media_kind || "Xabar").replace(/\s+/g, " ").slice(0, 90);
+    const note = given || (ids.length > 1 ? `${ids.length} ta xabar` : String(first?.text || first?.media_kind || "Xabar").replace(/\s+/g, " ").slice(0, 90));
     const rows = () => {
       const me = { peer: "me", name: "Saqlangan xabarlar", me: true };
       return [me, ...S.dialogs.filter((d) => !d.archived && d.can_post !== false).map((d) => ({ peer: String(d.id), name: d.name || d.username || String(d.id), sub: d.username ? `@${d.username}` : d.is_bot ? "Bot" : d.is_user ? "Shaxsiy chat" : d.is_group ? "Guruh" : "Kanal" }))];

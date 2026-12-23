@@ -1,4 +1,4 @@
-# Telegram bilan solishtirish (4.7.0)
+# Telegram bilan solishtirish (4.8.0)
 
 Asos: Telegram'ning rasmiy yangiliklar sahifasi (telegram.org/blog) va Telegram Desktop'ning ma'lum imkoniyatlari.
 Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'shimchasi bor, **Qisman** = asosiysi bor, **Yo'q** = hali qilinmagan.
@@ -6,7 +6,7 @@ Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'
 ## 1. Xabarlar
 | Telegram | Bizda | Holat |
 |---|---|---|
-| Yuborish, javob, iqtibos, tahrirlash, o'chirish | Bor; har yuborish tasdiqdan o'tadi | Teng |
+| Yuborish, javob, iqtibos, tahrirlash, o'chirish | Bor; darhol ko'rinadi, ketmasa qayta yuborish tugmasi (tasdiqni sozlamada yoqish mumkin) | Teng |
 | Matn bezagi, havola, spoyler, kod | Bor | Teng |
 | Ovozsiz, rejalashtirilgan, «onlayn bo'lganda» | Bor | Teng |
 | Reaksiya, qadash, havola, tanlash | Bor | Teng |
@@ -21,6 +21,9 @@ Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'
 | Telegram | Bizda | Holat |
 |---|---|---|
 | Sudrab tashlash, buferdan qo'yish, ikki zona | Bor | Teng |
+| Katta fayl | Hajm cheklanmagan: 2 GB (Premium 4 GB) dan kattasi qismlarga bo'linadi, yuklab olganda birlashadi | Ustun |
+| Tez yuklash | Tez shifrlash, bir nechta parallel ulanish, uzilgan joyidan davom etish | Teng |
+| Bulut ombori | Papka, qidiruv, tur bo'yicha saralash, birga yuklab olish | Ustun |
 | Albom, tartibni almashtirish, izoh, spoyler, «Fayl sifatida» | Bor; bir martada 50 tagacha fayl | Teng |
 | 2 GB gacha | Bor (Premium'dagi 4 GB yo'q) | Teng |
 | Foiz, to'xtatish | Foiz, tezlik, qolgan vaqt, uzilsa qayta urinish | Ustun |

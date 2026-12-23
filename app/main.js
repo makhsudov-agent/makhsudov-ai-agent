@@ -24,7 +24,7 @@ const { normalizeDialerTarget } = require('./dialer');
 const { createCallWatch, textExport } = require('./call-watch');
 const mediaProtocol = require('./media-protocol');
 const { downloadPackage, packageProblem, isDownloaded, busyReason, createUpdateWatch, cleanOld } = require('./update-download');
-const { stageAccountUpload, sweepRelay, stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
+const { freePath, saveTarget, stageAccountUpload, sweepRelay, stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
 const { createAccount2faSignalParser, normalizeAccount2faPassword } = require('./account-auth');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -1961,9 +1961,37 @@ ipcMain.handle('account:saveCached', async (event, { key } = {}) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('account:showSaved', (event) => {
-  if (!isTrustedSender(event) || !lastSavedMedia || !fs.existsSync(lastSavedMedia)) return { ok: false };
-  shell.showItemInFolder(lastSavedMedia);
+// Katta fayl to'g'ridan-to'g'ri tanlangan joyga yuklanadi: joyni faqat shu yer belgilaydi, sahifa token oladi, xolos
+const saveTargets = new Map();
+ipcMain.handle('account:saveTarget', async (event, { name, ask } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const { dataDir } = getRuntimeDirs();
+    const clean = mediaProtocol.saveName(name);
+    const folder = path.join(app.getPath('downloads'), 'Makhsudov Telegram');
+    fs.mkdirSync(folder, { recursive: true });
+    let file = freePath(folder, clean, new Set(saveTargets.values()));
+    if (ask) {
+      const picked = await dialog.showSaveDialog(mainWindow, { title: 'Faylni qayerga saqlaymiz?', defaultPath: file });
+      if (picked.canceled || !picked.filePath) return { ok: true, canceled: true };
+      file = picked.filePath;
+    }
+    const token = saveTarget(file, dataDir);
+    saveTargets.set(token, file);
+    return { ok: true, token, name: path.basename(file) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:showSaved', (event, { token } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const file = token ? saveTargets.get(String(token)) : lastSavedMedia;
+  if (!file || !fs.existsSync(file)) { // dastur qayta ochilgan: hech bo'lmasa papkaning o'zi
+    const folder = path.join(app.getPath('downloads'), 'Makhsudov Telegram');
+    if (!fs.existsSync(folder)) return { ok: false };
+    shell.openPath(folder);
+    return { ok: true };
+  }
+  shell.showItemInFolder(file);
   return { ok: true };
 });
 

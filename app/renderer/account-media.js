@@ -147,14 +147,28 @@ window.AccountMedia = (() => {
   }
 
   const FILE_COLORS = [[/^(pdf)$/, "red"], [/^(zip|rar|7z|tar|gz|iso)$/, "amber"], [/^(xls|xlsx|csv|ods)$/, "green"], [/^(ppt|pptx|key)$/, "orange"], [/^(apk|exe|msi|dmg)$/, "violet"]];
+  const PART = /^Qism (\d{1,4})\/(\d{1,4}) · (.{1,200}) · ([\d.]+ [KMGT]?B) · #(q[0-9a-f]{10})$/;
+  /** Bo'laklab yuborilgan katta faylning bir qismi: {n, of, name, total, mark, rest} (rest: foydalanuvchi izohi). */
+  function partOf(m) {
+    if (!m || m.part) return m?.part || null;
+    const text = String(m.text || ""), cut = text.indexOf("\n"), hit = PART.exec(cut < 0 ? text : text.slice(0, cut));
+    if (!hit || !String(m.file_name || "").endsWith(`.${hit[1].padStart(3, "0")}`)) return null;
+    return { n: Number(hit[1]), of: Number(hit[2]), name: hit[3], total: hit[4], mark: hit[5], rest: cut < 0 ? "" : text.slice(cut + 1), cut: cut < 0 ? text.length : cut + 1 };
+  }
+  /** Texnik qator ko'rinmaydi, bezaklar o'z joyida qoladi. */
+  function plain(m) {
+    const part = partOf(m); if (!part || m.part) return m;
+    return { ...m, part, text: part.rest, entities: (m.entities || []).map((e) => ({ ...e, o: e.o - part.cut })).filter((e) => e.o >= 0) };
+  }
   function fileBlock(m) {
-    const id = midOf(m), name = m.file_name || "Fayl";
+    const part = partOf(m), id = midOf(m), name = part?.name || m.file_name || "Fayl";
     const ext = (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] || "").toLowerCase();
     const color = FILE_COLORS.find(([re]) => re.test(ext))?.[1] || "blue";
     const picture = isImageFile(m);
     const thumb = picture ? chat()?.thumb?.(id) || "" : "";
-    return `<button type="button" class="tg-file tm-file" data-file-id="${esc(id)}" title="${picture ? "Ochish" : "Yuklab olish"}"><span class="tm-ficon ${color}">${thumb ? `<img src="${thumb}" alt="">` : `<em>${esc(ext || "fayl")}</em>`}<span class="tm-fover">${ico(picture ? "eye" : "download")}</span>${ring}</span>
-      <span><b title="${esc(name)}">${esc(name)}</b><small data-file-sub="${esc(size(m.media_size) || "Fayl")}">${esc(size(m.media_size) || "Fayl")}</small></span></button>`;
+    const sub = part ? `${part.total} · ${part.n}/${part.of} qism` : size(m.media_size) || "Fayl";
+    return `<button type="button" class="tg-file tm-file${part ? " part" : ""}" data-file-id="${esc(id)}" title="${picture ? "Ochish" : part ? "Butun faylni bitta qilib yuklab olish" : "Yuklab olish"}"><span class="tm-ficon ${color}">${thumb ? `<img src="${thumb}" alt="">` : `<em>${esc(ext || "fayl")}</em>`}<span class="tm-fover">${ico(picture ? "eye" : "download")}</span>${ring}</span>
+      <span><b title="${esc(name)}">${esc(name)}</b><small data-file-sub="${esc(sub)}">${esc(sub)}</small></span></button>`;
   }
 
   /** account-chat.js dan: himoyalanmagan media bloki ("" = boshqa tur). */
@@ -267,38 +281,40 @@ window.AccountMedia = (() => {
       watcher?.observe(t);
     });
     if (R.id && R.peer === String(S().currentPeer)) { const holder = box.querySelector(`[data-round="${CSS.escape(R.id)}"]`); if (holder) attachRound(holder); }
-    downloads.forEach((_, key) => paintDownload(key));
+    saves.forEach((_, key) => paintSave(key));
     paintAudio();
   }
 
-  // ---------- Yuklab olish ----------
-  const downloads = new Map();
-  function paintDownload(key) {
-    const s = downloads.get(key), cut = key.lastIndexOf(":");
+  // ---------- Yuklab olish (to'g'ridan-to'g'ri diskka, account-attach.js ro'yxati orqali) ----------
+  const saves = new Map(); // `${peer}:${id}` -> yuklash holati
+  function paintSave(key) {
+    const j = saves.get(key), cut = key.lastIndexOf(":");
     if (key.slice(0, cut) !== String(S().currentPeer)) return;
     node("accountMessages")?.querySelectorAll(`[data-file-id="${CSS.escape(key.slice(cut + 1))}"]`).forEach((f) => {
-      f.classList.toggle("loading", !!s);
-      f.style.setProperty("--d", s ? s.percent : 0);
+      f.classList.toggle("loading", !!j);
+      f.style.setProperty("--d", j?.total ? (j.have / j.total) * 100 : 0);
       const sub = f.querySelector("[data-file-sub]");
-      sub.textContent = s?.state ? `${size(s.state.have) || "0 KB"} / ${size(s.state.size)}` : sub.dataset.fileSub;
+      if (sub) sub.textContent = j ? `${size(j.have) || "0 KB"} / ${size(j.total)}${j.speed > 1024 ? ` · ${size(j.speed)}/s` : ""}` : sub.dataset.fileSub;
     });
   }
-  /** Faylni keshga to'liq oladi, keyin foydalanuvchi tanlagan joyga saqlaydi. */
-  async function save(m, peer = S().currentPeer, progress = null) {
+  function saving(j) {
+    const key = `${j.chat}:${j.msg_id}`;
+    if (["queued", "load"].includes(j.state)) saves.set(key, j); else saves.delete(key);
+    paintSave(key);
+  }
+  const EXT = { rasm: "jpg", video: "mp4", gif: "mp4", "dumaloq video": "mp4", "ovozli xabar": "ogg", audio: "mp3", stiker: "webp" };
+  function nameOf(m) {
+    const own = partOf(m)?.name || m.file_name; if (own) return own;
+    const d = new Date((Number(m.date) || 0) * 1000 || Date.now()), p = (n) => String(n).padStart(2, "0");
+    const ext = ({ "image/png": "png", "image/webp": "webp", "image/gif": "gif", "video/webm": "webm", "audio/mp4": "m4a", "application/x-tgsticker": "tgs" })[String(m.mime || "")] || EXT[kindOf(m)] || "bin";
+    return `${kindOf(m).split(" ")[0] || "fayl"}_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
+  }
+  /** Yuklab olish. Ikkinchi bosish to'xtatadi; choose=true bo'lsa joyini so'raydi. */
+  async function save(m, peer = S().currentPeer, choose = false) {
     if (isProtected(m)) return toast("Maxfiy media yuklab olinmaydi.", "warn");
-    if (!window.desktopAPI?.accountSaveCached) return toast("Saqlash faqat dastur oynasida ishlaydi.", "error");
-    const key = `${peer}:${midOf(m)}`;
-    if (downloads.has(key)) { source(peer, midOf(m)).drop("save"); downloads.delete(key); paintDownload(key); return toast("Yuklab olish to'xtatildi.", "info"); }
-    const s = source(peer, midOf(m));
-    downloads.set(key, s); paintDownload(key);
-    try {
-      await s.ready("save", () => { paintDownload(key); progress?.(s); });
-      downloads.delete(key); paintDownload(key);
-      const r = await window.desktopAPI.accountSaveCached(s.state.key);
-      if (r?.canceled) return;
-      if (!r?.ok) throw new Error(r?.error || "Fayl saqlanmadi");
-      snack(`Saqlandi: ${r.name}`, "Papkada ko'rsatish", () => window.desktopAPI.accountShowSaved?.());
-    } catch (e) { downloads.delete(key); paintDownload(key); toast(e.message || "Yuklab bo'lmadi", "error"); }
+    const busy = saves.get(`${peer}:${midOf(m)}`);
+    if (busy) return window.AccountAttach?.stop(busy.job);
+    return window.AccountAttach?.saveFile({ peer, id: midOf(m), name: nameOf(m), choose });
   }
 
   // ---------- Dumaloq video (chatning o'zida) ----------
@@ -518,6 +534,6 @@ window.AccountMedia = (() => {
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true }); else init();
 
-  return { source, still, forget, snack, block, album, width, rendered, click, open, save, viewable, kindOf, midOf, playAudio, pauseAudio, stopAudio, stopRound, auto, saveAuto, bars, mosaic, mix, fit,
+  return { source, still, forget, snack, partOf, plain, nameOf, saving, block, album, width, rendered, click, open, save, viewable, kindOf, midOf, playAudio, pauseAudio, stopAudio, stopRound, auto, saveAuto, bars, mosaic, mix, fit,
     pauseAll() { pauseAudio(); if (R.el && !R.el.paused) R.el.pause(); }, playing: () => A.item };
 })();

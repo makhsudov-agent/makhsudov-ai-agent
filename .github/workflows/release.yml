@@ -85,6 +85,8 @@ jobs:
             node app/account-kit.test.js
             node app/account-manager.test.js
             node app/account-plus.test.js
+            node app/account-outbox.test.js
+            node app/account-cloud.test.js
             node app/account-rich.test.js
             node app/account-switch.test.js
             node app/call-watch.test.js

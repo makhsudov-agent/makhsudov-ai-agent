@@ -27,7 +27,7 @@ window.AccountSettings = (() => {
   // ---------- Chat ko'rinishi (faqat shu kompyuterda) ----------
   const LOOK = "account.look", BASE = { size: 14, tone: "blue", wall: "dots", round: 16, motion: true };
   const TONES = [["blue", "Ko'k"], ["violet", "Binafsha"], ["green", "Yashil"], ["rose", "Pushti"], ["graphite", "Grafit"]];
-  const WALLS = [["dots", "Nuqtalar"], ["plain", "Tekis"], ["sky", "Osmon"], ["dusk", "Shom"], ["mint", "Yalpiz"]];
+  const WALLS = [["dots", "Naqsh"], ["plain", "Tekis"], ["sky", "Osmon"], ["dusk", "Shom"], ["mint", "Yalpiz"]];
   const fill = (value, min) => `${((value - min) / (20 - min)) * 100}%`; // surgich rangi shu joygacha
   function look() {
     try { return { ...BASE, ...JSON.parse(localStorage.getItem(LOOK) || "{}") }; } catch { return { ...BASE }; }
@@ -147,7 +147,7 @@ window.AccountSettings = (() => {
         const k = r?.kinds || {}, rows = [["photo", "Rasmlar"], ["video", "Videolar"], ["audio", "Ovoz va qo'shiqlar"], ["file", "Fayllar"]].map(([id, label]) => [id, label, Number(k[id]) || 0]), all = Number(r?.total) || 0;
         pane.innerHTML = `${head("Yuklash va xotira", "Ochilgan media shu kompyuterda saqlanadi, qayta yuklanmaydi.")}<h5>Avtomatik yuklash</h5><div class="ts-card">
           ${toggle('data-auto="photo"', a.photo, "Rasmlar", "Chat ochilganda tiniq holatda ko'rinadi")}${toggle('data-auto="gif"', a.gif, "GIF va stikerlar", "Chatning o'zida o'ynaydi")}${toggle('data-auto="voice"', a.voice, "Ovozli xabarlar ketma-ketligi", "Bittasi tugagach, keyingisi o'zi boshlanadi")}</div>
-          <h5>Saqlangan media</h5>${r?.ok ? `<div class="ts-card ts-cache"><div class="ts-total"><b>${esc(all ? K.size(all) : "Bo'sh")}</b><small>${Number(r.count) || 0} ta fayl · chegara ${esc(r.max ? `${Math.round(r.max / 1073741824)} GB` : "")}</small></div><div class="ts-bar" aria-hidden="true">${rows.map(([id, , n]) => (all && n ? `<i class="${id}" style="width:${Math.max(1, (n / all) * 100).toFixed(1)}%"></i>` : "")).join("")}</div><ul>${rows.map(([id, label, n]) => `<li><i class="${id}"></i><span>${esc(label)}</span><b>${esc(K.size(n) || "0")}</b></li>`).join("")}</ul><button type="button" class="tg-btn" data-cache${all ? "" : " disabled"}>${ico("trash", "sm")} Xotirani tozalash</button></div>` : K.empty("alert", r?.error || "Xotira hajmi o'qilmadi", true)}`;
+          <h5>Saqlangan media</h5>${r?.ok ? `<div class="ts-card ts-cache"><div class="ts-total"><b>${esc(all ? K.size(all) : "Bo'sh")}</b><small>${Number(r.count) || 0} ta fayl · chegara ${esc(r.max ? `${Math.round(r.max / 1073741824)} GB` : "")}</small></div><div class="ts-bar" aria-hidden="true">${rows.map(([id, , n]) => (all && n ? `<i class="${id}" style="width:${Math.max(1, (n / all) * 100).toFixed(1)}%"></i>` : "")).join("")}</div><ul>${rows.map(([id, label, n]) => `<li><i class="${id}"></i><span>${esc(label)}</span><b>${esc(K.size(n) || "0")}</b></li>`).join("")}</ul>${r.choices?.length ? `<div class="ts-limit"><span>Kesh chegarasi<small>Diskda bo'sh: ${esc(K.size(r.free) || "0")}</small></span><div class="ak-seg" role="group" aria-label="Kesh chegarasi">${r.choices.map((n) => { const gb = Math.round(n / 1073741824); return `<button type="button" data-limit="${gb}" class="${n === r.max ? "on" : ""}" aria-pressed="${n === r.max}">${gb} GB</button>`; }).join("")}</div></div>` : ""}<button type="button" class="tg-btn" data-cache${all ? "" : " disabled"}>${ico("trash", "sm")} Xotirani tozalash</button></div>` : K.empty("alert", r?.error || "Xotira hajmi o'qilmadi", true)}`;
       },
       look() {
         const v = look();
@@ -156,7 +156,8 @@ window.AccountSettings = (() => {
           <div class="ts-demo tg-messages" aria-hidden="true"><div class="tg-row in first last"><div class="tg-bubble"><div class="tg-text">Yangi ko'rinish yoqdimi?</div><span class="tg-meta">10:24</span></div></div><div class="tg-row out first last"><div class="tg-bubble"><div class="tg-text">Juda chiroyli bo'libdi!</div><span class="tg-meta">10:25</span></div></div></div>
           <div class="ts-card"><label class="ts-range"><span>Matn o'lchami <b data-size>${v.size}</b></span><input type="range" min="12" max="20" step="1" value="${v.size}" data-look="size" style="--v:${fill(v.size, 12)}"></label><label class="ts-range"><span>Burchaklar <b data-round>${v.round}</b></span><input type="range" min="6" max="20" step="1" value="${v.round}" data-look="round" style="--v:${fill(v.round, 6)}"></label></div>
           <h5>Rang</h5>${swatch("tone", TONES, v.tone)}<h5>Fon</h5>${swatch("wall", WALLS, v.wall)}
-          <div class="ts-card">${toggle('data-motion', v.motion !== false, "Animatsiyalar", "Kuchsiz kompyuterda o'chirib qo'yish mumkin")}</div>`;
+          <div class="ts-card">${toggle('data-motion', v.motion !== false, "Animatsiyalar", "Kuchsiz kompyuterda o'chirib qo'yish mumkin")}</div>
+          <h5>Xabar yuborish</h5><div class="ts-card">${toggle("data-confirm-send", !!window.AccountOutbox?.confirmOn?.(), "Yuborishdan oldin tasdiq so'rash", "O'chiq bo'lsa Enter bosilgan zahoti ketadi. O'chirish, qadash va birovga ulashish har doim tasdiq so'raydi")}</div>`;
       },
       async blocked(turn) {
         const r = await call("blocked"); if (turn !== S.turn || !box.open) return;
@@ -278,6 +279,7 @@ window.AccountSettings = (() => {
     });
     // Yuklash va xotira
     box.on("change", "[data-auto]", (n) => { media()?.saveAuto?.({ [n.dataset.auto]: n.checked }); });
+    box.on("click", "[data-limit]", async (b) => { const r = await write(b, "cache_limit", { value: Number(b.dataset.limit) }, `Kesh chegarasi: ${b.dataset.limit} GB`); if (r && S.now === "data") show("data"); });
     box.on("click", "[data-cache]", async (b) => {
       if (!await K.confirm({ title: "Saqlangan media tozalansinmi?", text: "Faqat shu kompyuterdagi nusxalar o'chadi. Telegramdagi xabarlar joyida qoladi va kerak bo'lsa qayta yuklanadi.", ok: "Tozalash", danger: true })) return;
       const r = await write(b, "cache_clear", {}, "Xotira tozalandi");
@@ -287,6 +289,7 @@ window.AccountSettings = (() => {
     box.on("input", "[data-look]", (n) => { saveLook({ [n.dataset.look]: Number(n.value) }); box.$(`[data-${n.dataset.look}]`).textContent = n.value; n.style.setProperty("--v", fill(n.value, n.min)); });
     const swatches = (key) => (b) => { saveLook({ [key]: b.dataset[key] }); b.parentElement.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); };
     box.on("click", "[data-tone]", swatches("tone")).on("click", "[data-wall]", swatches("wall")).on("change", "[data-motion]", (n) => saveLook({ motion: n.checked }));
+    box.on("change", "[data-confirm-send]", (n) => { window.AccountOutbox?.setConfirm?.(n.checked); toast(n.checked ? "Endi har bir xabar tasdiq so'raydi" : "Endi xabar Enter bosilgan zahoti ketadi", "success"); });
     show(section);
     return box;
   }

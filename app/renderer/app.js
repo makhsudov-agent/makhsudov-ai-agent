@@ -249,8 +249,20 @@ function initTerminalController() {
   }
 }
 
+// Bot qancha vaqtdan beri ishlayotgani: holat faqat o'zgarganda keladi, shuning uchun vaqt shu yerda o'zi yuradi
+let serverSince = 0;
+function uptimeText() {
+  const m = Math.floor((Date.now() - serverSince) / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return m < 1 ? 'hozir yoqildi' : m < 60 ? `${m} daqiqadan beri` : h < 24 ? `${h} soat ${m % 60} daqiqadan beri` : `${d} kun ${h % 24} soatdan beri`;
+}
+setInterval(() => {
+  const s = state.server, el = document.hidden ? null : $('#sscSubtitle');
+  if (el && s.running && !s.restarting && !s.external) el.textContent = `Port: ${s.port} · ${uptimeText()}`;
+}, 20000);
+
 function updateServerUI(status) {
   if (!status) return;
+  serverSince = Date.now() - (status.uptime || 0) * 1000;
   state.server = status;
   state.apiUrl = `http://127.0.0.1:${status.port || 8787}`;
 
@@ -269,7 +281,7 @@ function updateServerUI(status) {
       ? 'Fon boti qayta ishga tushirilmoqda'
       : status.external
         ? `Port: ${status.port} · fon rejimida (PID ${status.pid})`
-        : `Port: ${status.port} · Uptime: ${status.uptime}s`;
+        : `Port: ${status.port} · ${uptimeText()}`;
     const navTerm = $('#navTerminalStatus');
     if (navTerm) {
       navTerm.textContent = restarting ? 'Restart' : 'Online';
@@ -1374,7 +1386,7 @@ function initDiagnosticsController() {
 const COMMANDS = [
   { id: 'view:overview', title: 'Bosh panel', desc: 'Jonli holat, xarajat va natijalar', icon: '🏠', cat: 'Bo\'limlar', action: () => switchView('overview') },
   { id: 'view:chat', title: 'Buyruqlar va chat', desc: 'Asosiy chat va vazifalar tasmasi', icon: '💬', cat: 'Bo\'limlar', action: () => switchView('chat') },
-  { id: 'view:ofis', title: 'Virtual ofis', desc: 'Interaktiv piksel ofis xaritasi', icon: '🏢', cat: 'Bo\'limlar', action: () => switchView('ofis') },
+  { id: 'view:ofis', title: 'Virtual ofis', desc: 'Jamoa jonli: 3D ofis, ishlar jadvali va statistika', icon: '🏢', cat: 'Bo\'limlar', action: () => switchView('ofis') },
   { id: 'view:voice', title: 'Ovozli xabar', desc: 'Mikrofon orqali gapiring va ovozli topshiriq bering', icon: '🎙️', cat: 'Bo\'limlar', action: () => switchView('voice') },
   { id: 'view:call', title: 'Qo\'ng\'iroqlar', desc: 'Sardor bilan jonli telefon va audio muloqot', icon: '📞', cat: 'Bo\'limlar', action: () => switchView('call') },
   { id: 'view:account', title: 'Agent hisobi (Telegram)', desc: 'Agent hisobingiz suhbatlar va xabar yuborish', icon: '✈️', cat: 'Bo\'limlar', action: () => switchView('account') },

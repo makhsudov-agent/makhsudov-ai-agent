@@ -1,11 +1,12 @@
 'use strict';
 
 /** Desktop Telegram attachment staging with an main-process ownership registry. */
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const MAX_ACCOUNT_FILE_BYTES = 50 * 1024 * 1024;
-const MAX_ACCOUNT_UPLOAD_BYTES = 2000 * 1024 * 1024; // Telegramning o'z chegarasi
+const COPY_BYTES = 50 * 1024 * 1024; // bundan katta fayl nusxalanmaydi: o'z joyidan o'qiladi
 const MAX_ACCOUNT_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_ACCOUNT_MEDIA_BYTES = 20 * 1024 * 1024;
 const stagedFiles = new Map();
@@ -64,21 +65,21 @@ function stageAccountFile(source, dataDir) {
   return { file: target, name: path.basename(input), size: stat.size };
 }
 
-/** Suhbatga yuboriladigan fayl (2 GB gacha): nusxa olish fonda ketadi, ilova qotmaydi. */
+/**
+ * Suhbatga yuboriladigan fayl, hajmi cheklanmagan. Kichigi nusxalanadi; kattasi uchun relay'ga faqat havola (.tgref) yoziladi:
+ * disk ikki marta band bo'lmaydi va yuborish darhol boshlanadi. Asl fayl hech qachon o'chirilmaydi.
+ */
 async function stageAccountUpload(source, dataDir) {
   const input = path.resolve(String(source || ''));
   const stat = await fs.promises.stat(input);
   if (stat.isDirectory()) throw new Error('Papkani yuborib bo\'lmaydi. Avval ZIP qiling.');
   if (!stat.isFile()) throw new Error('Faqat oddiy faylni tanlash mumkin');
   if (!stat.size) throw new Error('Fayl bo\'sh');
-  if (stat.size > MAX_ACCOUNT_UPLOAD_BYTES) throw new Error('Fayl 2 GB dan oshmasligi kerak');
-  const target = relayTarget(dataDir, 'desktop', path.extname(input).slice(0, 16));
-  if (stat.size > 64 * 1024 * 1024) {
-    const disk = await fs.promises.statfs(path.dirname(target)).catch(() => null);
-    if (disk && disk.bavail * disk.bsize < stat.size + 200 * 1024 * 1024) throw new Error('Diskda joy yetmaydi');
-  }
+  const heavy = stat.size > COPY_BYTES;
+  const target = relayTarget(dataDir, 'desktop', heavy ? '.tgref' : path.extname(input).slice(0, 16));
   try {
-    await fs.promises.copyFile(input, target, fs.constants.COPYFILE_EXCL);
+    if (heavy) await fs.promises.writeFile(target, JSON.stringify({ path: await fs.promises.realpath(input), size: stat.size, mtime: stat.mtimeMs }), { flag: 'wx' });
+    else await fs.promises.copyFile(input, target, fs.constants.COPYFILE_EXCL);
     registerStaged(target, dataDir);
   } catch (e) {
     fs.rmSync(target, { force: true });
@@ -97,10 +98,29 @@ function sweepRelay(dataDir, maxAge = 48 * 3600000) {
     const file = path.join(relayDirectory(dataDir), name);
     try {
       const stat = fs.lstatSync(file);
-      if (stat.isFile() && Date.now() - stat.mtimeMs > maxAge && !stagedFiles.has(keyFor(file))) { fs.rmSync(file); removed += 1; }
+      if (stat.isFile() && Date.now() - stat.mtimeMs > (name.endsWith('.tgref') ? Math.max(maxAge, 8 * 86400000) : maxAge) && !stagedFiles.has(keyFor(file))) { fs.rmSync(file); removed += 1; }
     } catch { /* band yoki allaqachon yo'q */ }
   }
   return removed;
+}
+
+/** Saqlash uchun band bo'lmagan nom: "kino.mkv", "kino (2).mkv"... (chala .qism fayli ham hisobga olinadi). */
+function freePath(folder, name, taken = new Set()) {
+  const ext = path.extname(name), base = path.basename(name, ext);
+  for (let i = 1; i < 10000; i += 1) {
+    const file = path.join(folder, i === 1 ? name : `${base} (${i})${ext}`);
+    if (!taken.has(file) && !fs.existsSync(file) && !fs.existsSync(`${file}.qism`)) return file;
+  }
+  throw new Error('Papkada shu nomli fayllar juda ko\'p');
+}
+
+/** Python yuklovchisi faqat shu yerda yozilgan belgi (token) ko'rsatgan joyga yozadi: sahifa yo'l bera olmaydi. */
+function saveTarget(file, dataDir) {
+  const folder = path.join(relayDirectory(dataDir), 'saves');
+  fs.mkdirSync(folder, { recursive: true });
+  const token = crypto.randomBytes(16).toString('hex');
+  fs.writeFileSync(path.join(folder, `${token}.json`), JSON.stringify({ path: path.resolve(file) }), { flag: 'wx' });
+  return token;
 }
 
 function releaseAccountFile(file, dataDir) {
@@ -207,7 +227,7 @@ function stageAccountData(dataUrl, dataDir) {
 /** Faqat registry'dagi usuario tanlagan faylni preview uchun data URL qiladi. */
 function readAccountFile(file, dataDir) {
   const { real, stat } = authorizedFile(file, dataDir);
-  if (stat.size > MAX_ACCOUNT_FILE_BYTES) throw new Error('Fayl 50 MB dan oshmasligi kerak');
+  if (real.endsWith('.tgref') || stat.size > MAX_ACCOUNT_FILE_BYTES) throw new Error('Fayl 50 MB dan oshmasligi kerak');
   const extension = path.extname(real).toLowerCase();
   const mimeByExtension = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -222,7 +242,7 @@ function readAccountFile(file, dataDir) {
 
 module.exports = {
   MAX_ACCOUNT_FILE_BYTES, MAX_ACCOUNT_AUDIO_BYTES, MAX_ACCOUNT_MEDIA_BYTES,
-  MAX_ACCOUNT_UPLOAD_BYTES, stageAccountUpload, sweepRelay,
+  COPY_BYTES, stageAccountUpload, freePath, saveTarget, sweepRelay,
   relayDirectory, stageAccountFile, releaseAccountFile, stageAccountAudio,
   stageAccountData, readAccountFile, validImageBuffer, validAudioBuffer, decodeAccountMedia,
 };

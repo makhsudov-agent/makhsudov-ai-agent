@@ -8,21 +8,24 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import mimetypes
 import os
 import random
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any
 
 from live_actions import _protected_message
+from account_cloud import resume_at, size_of
 from plus_common import ToolError, card, flag, friendly, ids, stamp, text_arg, whole
 
 VIEW_READ = frozenset({"media_open", "media_stop", "cache_info", "search_all"})
-VIEW_WRITE = frozenset({"cache_clear", "forward_to"})
-MAX_OPEN = 2000 * 1024 * 1024
-MAX_CACHE = 3 * 1024 * 1024 * 1024
-CHUNK = 512 * 1024
+VIEW_WRITE = frozenset({"cache_clear", "cache_limit", "forward_to"})
+GB = 1024 ** 3
+CACHE_CHOICES = (3, 10, 25, 50, 100, 250)  # GB
+CACHE_DEFAULT = 10
 KEY = re.compile(r"^[0-9a-f]{32}$")
 SEARCH_FILTERS = {
     "all": "InputMessagesFilterEmpty", "media": "InputMessagesFilterPhotoVideo", "file": "InputMessagesFilterDocument",
@@ -69,15 +72,16 @@ class ViewerMixin:
         message = await self._message(peer, body)
         if _protected_message(message):
             raise ToolError("Himoyalangan media ko'rsatilmaydi va saqlanmaydi.", 403, "privacy")
-        file = getattr(message, "file", None)
-        size = int(getattr(file, "size", 0) or 0)
-        if not getattr(message, "media", None) or not size:
+        if not getattr(message, "media", None) or not size_of(message):
             raise ToolError("Bu xabarda ochiladigan media yo'q.", 404, "media")
-        if size > MAX_OPEN:
-            raise ToolError("Fayl 2 GB dan katta.", 413, "file")
-        source = getattr(message, "document", None) or getattr(message, "photo", None)
-        key = hashlib.sha256(f"{getattr(source, 'id', 0)}:{size}:{getattr(source, 'access_hash', 0)}".encode()).hexdigest()[:32]
-        meta = {"size": size, "mime": self.ghost._media_mime(message), "name": self.ghost._media_name(message)}
+        sources = await self._sources(peer, message)
+        size = sum(size_of(m) for m in sources)
+        name, mime = self.ghost._media_name(message), self.ghost._media_mime(message)
+        if len(sources) > 1:  # bo'lingan fayl: asl nomi va turi bilan bitta fayl bo'lib ochiladi
+            name = re.sub(r"\.\d{3,4}$", "", name)
+            mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        key = self._media_key(message if len(sources) == 1 else sources[0], size)
+        meta = {"size": size, "mime": mime, "name": name}
         (folder / f"{key}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         part = folder / f"{key}.bin"
         have = part.stat().st_size if part.is_file() else 0
@@ -85,37 +89,44 @@ class ViewerMixin:
             part.unlink()
             have = 0
         job = self.jobs.get(key)
+        if have < size and shutil.disk_usage(folder).free + have < size + GB:
+            raise ToolError("Diskda joy yetmaydi: joy bo'shating yoki faylni boshqa diskka saqlang.", 413, "file")
         if have < size and (job is None or job["task"].done()):
             part.touch()
             job = {"error": "", "at": time.time()}
-            job["task"] = asyncio.ensure_future(self._pull(message, part, size, job))
+            job["task"] = asyncio.ensure_future(self._pull(peer, sources, part, size, job))
             self.jobs[key] = job
         elif have >= size:
             os.utime(part)
         self._trim(folder, key)
         return self._state(folder, key, meta)
 
-    async def _pull(self, message, part: Path, size: int, job: dict):
+    @staticmethod
+    def _media_key(message, size: int) -> str:
+        source = getattr(message, "document", None) or getattr(message, "photo", None)
+        return hashlib.sha256(f"{getattr(source, 'id', 0)}:{size}:{getattr(source, 'access_hash', 0)}".encode()).hexdigest()[:32]
+
+    async def _pull(self, peer, sources, part: Path, size: int, job: dict):
+        """Bir necha ulanishdan parallel yuklaydi; fayl doim boshidan uzluksiz o'sadi, shuning uchun yuklanayotganda ham ochiladi."""
         try:
-            for attempt in range(4):
-                # Telegram bo'lagi chegaraga teng boshlanishi kerak: chala oxirgi bo'lak qayta olinadi
-                offset = part.stat().st_size // CHUNK * CHUNK
+            for attempt in range(3):
+                offset = resume_at(part.stat().st_size, [size_of(m) for m in sources])
                 try:
-                    with part.open("r+b") as out:
+                    with part.open("r+b", buffering=0) as out:
                         out.seek(offset)
                         out.truncate()
-                        async for data in self.client.iter_download(message.media, offset=offset, request_size=CHUNK, file_size=size):
-                            out.write(data)
-                            out.flush()
+                        await self._fetch(peer, sources, offset, out.write)
                     if part.stat().st_size >= size:
                         return
                     raise ConnectionError("fayl to'liq kelmadi")
                 except (ConnectionError, TimeoutError, OSError):
-                    if attempt == 3:
+                    if attempt == 2:
                         raise
                     await asyncio.sleep(1.5 * (attempt + 1))
         except asyncio.CancelledError:
             raise
+        except ToolError as e:
+            job["error"] = e.message
         except Exception as e:  # noqa: BLE001  (sabab UI ga holat bilan boradi)
             job["error"] = "Yuklab bo'lmadi. Internetni tekshirib, qayta oching."
             print("media yuklanmadi:", type(e).__name__)
@@ -151,10 +162,10 @@ class ViewerMixin:
             return False
 
     def _trim(self, folder: Path, keep: str):
-        rows = self._files(folder)
+        rows, limit = self._files(folder), self._cache_max()
         total = sum(size for _, size, _ in rows)
         for _, size, part in rows:
-            if total <= MAX_CACHE:
+            if total <= limit:
                 break
             if part.stem != keep and not self._busy(part.stem) and self._drop(part):
                 total -= size
@@ -167,7 +178,22 @@ class ViewerMixin:
             head = mime.split("/")[0]
             kinds[{"image": "photo", "video": "video", "audio": "audio"}.get(head, "file")] += size
             count += 1
-        return {"kinds": kinds, "total": sum(kinds.values()), "count": count, "max": MAX_CACHE}
+        return {"kinds": kinds, "total": sum(kinds.values()), "count": count, "max": self._cache_max(), "choices": [n * GB for n in CACHE_CHOICES], "free": shutil.disk_usage(folder).free}
+
+    def _cache_max(self) -> int:
+        try:
+            chosen = int(json.loads((self._cache() / "limit.txt").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            chosen = CACHE_DEFAULT
+        return (chosen if chosen in CACHE_CHOICES else CACHE_DEFAULT) * GB
+
+    async def _cache_limit(self, _peer, body):
+        chosen = whole(body.get("value"), 0, 1000, 0)
+        if chosen not in CACHE_CHOICES:
+            raise ToolError("Kesh hajmini ro'yxatdan tanlang.")
+        (self._cache() / "limit.txt").write_text(str(chosen), encoding="utf-8")
+        self._trim(self._cache(), "")
+        return {"max": chosen * GB}
 
     async def _cache_clear(self, _peer, _body):
         freed = 0

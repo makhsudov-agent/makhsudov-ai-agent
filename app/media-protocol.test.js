@@ -43,6 +43,13 @@ const { cacheDir, parseRange, respond, safeType, saveName } = require('./media-p
     r = ask(live, 'bytes=0-');
     setTimeout(() => fs.appendFileSync(path.join(dir, `${live}.bin`), body.subarray(300)), 60);
     assert.ok((await bytes(r)).equals(body), 'oqim to\'liq kelishi kerak');
+    // Uzoq joyi so'ralganda fayl o'sib turgan bo'lsa, kutish vaqti qaytadan boshlanadi (400 ms dan uzoq, xatosiz)
+    const slow = 'f'.repeat(32);
+    put(slow, body.subarray(0, 100));
+    r = ask(slow, 'bytes=900-999');
+    let at = 100;
+    const drip = setInterval(() => { fs.appendFileSync(path.join(dir, `${slow}.bin`), body.subarray(at, at + 100)); at += 100; if (at >= 1000) clearInterval(drip); }, 90);
+    assert.ok((await bytes(r)).equals(body.subarray(900)), 'sekin, lekin kelayotgan fayl uzilmasligi kerak');
     // To'xtab qolgan yuklash abadiy kutmaydi
     const dead = 'd'.repeat(32);
     put(dead, body.subarray(0, 10));

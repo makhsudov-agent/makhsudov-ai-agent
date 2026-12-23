@@ -1,6 +1,6 @@
 {
   "name": "jarvis-makhsudov-ecosystem",
-  "version": "4.7.0",
+  "version": "4.9.0",
   "description": "Makhsudov AI Agent: Telegram orqali boshqariladigan AI agentlar jamoasi (Claude Code yoki Google Antigravity)",
   "main": "app/main.js",
   "scripts": {

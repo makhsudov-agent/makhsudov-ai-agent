@@ -4,12 +4,15 @@ import os
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from telethon.tl import types as t
 
 import account_viewer
+import transfer
 from account_settings import hide_phone, privacy_value
 from message_extras import message_extras, waveform
+from test_transfer import fake_lines
 from test_account_plus import C, CHANNEL, G, GROUP, ME, NOW, USER, PlusTest as Base, document, msg
 
 DATA = bytes(range(256)) * 8192  # 2 MB
@@ -26,15 +29,17 @@ class ViewerTest(Base):
         self.old = os.environ.pop("ACCOUNT_RELAY_DIR", None)
         self.offsets, self.breaks = [], 0
 
-        async def iter_download(source, *, offset, request_size, file_size):
-            self.assertEqual(offset % request_size, 0)
-            self.offsets.append(offset)
-            for at in range(offset, len(DATA), request_size):
-                if self.breaks and at >= request_size * 2:
-                    self.breaks -= 1
-                    raise ConnectionError("uzildi")
-                await asyncio.sleep(0)
-                yield DATA[at:at + request_size]
+        async def get_file(r):
+            self.offsets.append(r.offset)
+            if self.breaks and r.offset >= transfer.DOWN:
+                self.breaks -= 1
+                raise ConnectionError("uzildi")
+            return t.upload.File(type=t.storage.FileUnknown(), mtime=0, bytes=DATA[r.offset:r.offset + r.limit])
+
+        self.files = {"GetFile": get_file}
+        self.addCleanup(fake_lines(self.files))
+        self.addCleanup(setattr, transfer, "TRIES", transfer.TRIES)
+        transfer.TRIES = 1
 
         async def get_me():
             return ME
@@ -43,7 +48,8 @@ class ViewerTest(Base):
             return peer
 
         self.client._get_input_notify = notify
-        self.client.iter_download, self.client.get_me = iter_download, get_me
+        self.client.get_me = get_me
+        self.client.session = SimpleNamespace(dc_id=2)
         self.sleep, account_viewer.asyncio.sleep = asyncio.sleep, self._fast
 
     async def _fast(self, _seconds):
@@ -66,11 +72,11 @@ class ViewerTest(Base):
         self.assertEqual((first["size"], first["done"], first["mime"]), (len(DATA), False, "video/mp4"))
         done = await self.wait(first["key"])
         self.assertTrue(done["done"])
-        self.assertEqual(self.offsets, [0, 1048576])  # uzilgan joyidan davom etdi
+        self.assertEqual(sorted(self.offsets), [0, 1048576, 1048576])  # uzilgan joyidan davom etdi
         file = Path(self.tmp.name) / "tmp" / "account-media" / f"{first['key']}.bin"
         self.assertEqual(file.read_bytes(), DATA)
         again = await self.ask("media_open", msgId=5)
-        self.assertEqual((again["done"], len(self.offsets)), (True, 2))  # keshdan
+        self.assertEqual((again["done"], len(self.offsets)), (True, 3))  # keshdan
         info = await self.ask("cache_info")
         self.assertEqual((info["kinds"]["video"], info["count"]), (len(DATA), 1))
         self.assertEqual((await self.ask("cache_clear"))["freed"], len(DATA))

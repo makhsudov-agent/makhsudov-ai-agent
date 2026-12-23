@@ -662,6 +662,28 @@ class Ghost:
                 return by_type[wanted]
         return None
 
+    def _thumb_path(self, peer, message_id):
+        """Kichik rasmlar diskda turadi: chat qayta ochilganda Telegramdan so'ralmaydi (cleanup eskisini o'chiradi)."""
+        folder = getattr(self, "media_dir", None)
+        name = re.sub(r"[^\w-]", "", str(peer))
+        return folder / "thumbs" / f"{name}_{message_id}.jpg" if folder and name else None
+
+    async def _thumb_message(self, peer, message_id):
+        """Bir vaqtda so'ralgan kichik rasmlar bitta so'rovga yig'iladi (har biriga alohida get_messages ketmaydi)."""
+        pool = self.__dict__.setdefault("_thumb_pool", {})
+        batch = pool.get(peer)
+        if batch is None:
+            batch = pool[peer] = {"ids": set(), "task": None}
+
+            async def fetch():
+                await asyncio.sleep(0.03)
+                pool.pop(peer, None)
+                rows = await self.client.get_messages(await self.client.get_input_entity(peer), ids=list(batch["ids"]))
+                return {m.id: m for m in rows if m is not None}
+            batch["task"] = asyncio.ensure_future(fetch())
+        batch["ids"].add(message_id)
+        return (await asyncio.shield(batch["task"])).get(message_id)
+
     async def download_media(self, peer, message_id, thumb=False):
         """Faqat explicit, lokal so'rov bilan media bytes qaytaradi.
 
@@ -680,8 +702,10 @@ class Ghost:
             raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message") from None
         if message_id <= 0:
             raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message")
-        ent = await self.client.get_entity(peer)
-        message = await self.client.get_messages(ent, ids=message_id)
+        spot = self._thumb_path(peer, message_id) if thumb else None
+        if spot is not None and spot.is_file():
+            return {"data": spot.read_bytes(), "name": f"thumb-{message_id}.jpg", "mime": "image/jpeg"}
+        message = await self._thumb_message(peer, message_id) if thumb else await self.client.get_messages(await self.client.get_entity(peer), ids=message_id)
         if message is None:
             raise LiveActionError("Xabar topilmadi", status=404, kind="message")
         if _protected_message(message):
@@ -696,6 +720,14 @@ class Ghost:
             data = bytes(raw or b"")
             if not data or len(data) > 2 * 1024 * 1024:
                 raise LiveActionError("Kichik ko'rinish yuklanmadi", status=502, kind="media")
+            if spot is not None:
+                try:
+                    spot.parent.mkdir(parents=True, exist_ok=True)
+                    draft = spot.with_suffix(f".{id(raw)}")
+                    draft.write_bytes(data)
+                    draft.replace(spot)
+                except OSError:
+                    pass
             return {"data": data, "name": f"thumb-{message_id}.jpg", "mime": "image/jpeg"}
         file = getattr(message, "file", None)
         declared = int(getattr(file, "size", 0) or 0)
@@ -726,7 +758,11 @@ class Ghost:
                 keep = max(1, int(self.cfg()["keep_days"]))
                 limit = time.time() - keep * 86400
                 for d in self.media_dir.iterdir():
-                    if d.is_dir() and d.stat().st_mtime < limit:
+                    if d.name == "thumbs":  # papka doim yangilanib turadi: fayllar yoshi bo'yicha
+                        for f in d.iterdir():
+                            if f.stat().st_mtime < limit:
+                                f.unlink(missing_ok=True)
+                    elif d.is_dir() and d.stat().st_mtime < limit:
                         for f in d.iterdir():
                             f.unlink(missing_ok=True)
                         d.rmdir()

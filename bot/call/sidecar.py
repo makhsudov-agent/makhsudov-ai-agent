@@ -29,6 +29,7 @@ from vad import IN_RATE, OUT_RATE, Utterances, pcm_to_wav, rms  # noqa: E402
 from frames import Inbox, Playout, SpeechClock, parse_frames  # noqa: E402
 from live_actions import LiveActionError, LiveActions  # noqa: E402
 from desk import CallDesk, DeskError, TgHooks, merge_history  # noqa: E402
+import fast_aes  # noqa: E402
 from account_tools import AccountTools, ToolError  # noqa: E402
 
 def load_env():
@@ -242,6 +243,7 @@ async def main():
     from pytgcalls.types.raw import AudioParameters
 
     # Internet uzilsa (uyqu, Wi-Fi) standart 5 urinishdan keyin mijoz butunlay o'chib qolardi: cheksiz qayta ulanamiz
+    print("shifrlash:", fast_aes.install())
     client = TelegramClient(SESSION, API_ID, API_HASH, connection_retries=None, retry_delay=5, auto_reconnect=True)
     await client.connect()
     if not await client.is_user_authorized():

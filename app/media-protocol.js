@@ -56,6 +56,7 @@ function growingStream(file, start, end, { stallMs = 45000, tickMs = 120 } = {})
       try {
         if (!handle) handle = await fs.promises.open(file, 'r');
         let waited = 0;
+        let grown = 0;
         while (!closed) {
           const want = Math.min(CHUNK, end - at + 1);
           const { bytesRead, buffer } = await handle.read(Buffer.allocUnsafe(want), 0, want, at);
@@ -65,6 +66,8 @@ function growingStream(file, start, end, { stallMs = 45000, tickMs = 120 } = {})
             if (at > end) { await close(); controller.close(); }
             return;
           }
+          const { size } = await handle.stat(); // fayl o'syapti, faqat bu joyga hali yetmagan: xato emas
+          if (size > grown) { grown = size; waited = 0; }
           if (waited >= stallMs) throw new Error('media kelmayapti');
           await pause(tickMs);
           waited += tickMs;

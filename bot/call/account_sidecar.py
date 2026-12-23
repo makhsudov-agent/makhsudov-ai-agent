@@ -19,6 +19,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import fast_aes  # noqa: E402
 from account_tools import AccountTools, ToolError  # noqa: E402
 from ghost import Ghost  # noqa: E402
 from live_actions import LiveActionError, LiveActions  # noqa: E402
@@ -161,6 +162,7 @@ async def main() -> None:
     from aiohttp import web
     from telethon import TelegramClient
 
+    print("shifrlash:", fast_aes.install())
     client = TelegramClient(SESSION, API_ID, API_HASH, connection_retries=None, retry_delay=5, auto_reconnect=True)
     me = None
     authorized = False

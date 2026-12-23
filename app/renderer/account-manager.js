@@ -66,7 +66,7 @@
   }
 
   function managerBody() {
-    return `<p class="tg-account-manager-note">Har bir hisob o'z session, suhbatlar va sozlamalari bilan izolangan. Xabar yuborish har doim tasdiq talab qiladi.</p>
+    return `<p class="tg-account-manager-note">Har bir hisob o'z session, suhbatlar va sozlamalari bilan izolangan. Xabar faqat siz yuborsangiz ketadi.</p>
       <div class="tg-account-manager-list">${rows.length ? rows.map(rowHtml).join("") : '<div class="tg-account-manager-empty">Hisob topilmadi</div>'}</div>
       <div class="tg-account-add">
         <label>Yangi Telegram hisobi<input id="accountManagerName" maxlength="80" placeholder="Masalan: Ish akkaunti" autocomplete="off"></label>

@@ -1,15 +1,19 @@
 """Fayl yuborish: nom, albom, foiz, bekor qilish, qayta boshlash. Tarmoqsiz, haqiqiy TL turlari bilan."""
 import asyncio
+import json
 import os
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from telethon.tl import types as t
 
 import account_upload
+import transfer
 from account_upload import clean_name, parse_probe, split
+from test_transfer import fake_lines
 from test_account_plus import ME, NOW, PlusTest as Base, document
 
 MP4 = """  Duration: 00:01:02.50, start: 0.000000, bitrate: 900 kb/s
@@ -52,7 +56,15 @@ class UploadTest(Base):
             target.write_bytes(b"\xff\xd8\xff")
             return True
 
+        async def save_part(_request):
+            if self.gate:
+                await self.gate.wait()
+            return True
+
+        self.parts = {"SaveFilePart": save_part, "SaveBigFilePart": save_part}
+        self.addCleanup(fake_lines(self.parts))
         self.client.upload_file, self.client.get_me = upload_file, get_me
+        self.client.session = SimpleNamespace(dc_id=2)
         self.client.answers["UploadMedia"] = lambda r: (t.MessageMediaPhoto(photo=t.Photo(id=5, access_hash=1, file_reference=b"", date=NOW, sizes=[], dc_id=1))
                                                         if isinstance(r.media, t.InputMediaUploadedPhoto) else t.MessageMediaDocument(document=document(9)))
         self.saved = account_upload.probe, account_upload.picture
@@ -168,18 +180,103 @@ class UploadTest(Base):
         self.assertEqual((await self.ask("files_state"))["jobs"][-1]["state"], "done")
         self.assertEqual((len(seen), seen[1] == seen[2], seen[0] != seen[1]), (3, True, True))  # bir xil random_id: nusxa ko'paymaydi
 
+    def shrink(self, **values):
+        """Chegaralarni kichraytiradi: katta fayl yo'llarini tez sinash uchun."""
+        for name, value in values.items():
+            place = transfer if hasattr(transfer, name) else account_upload
+            self.addCleanup(setattr, place, name, getattr(place, name))
+            setattr(place, name, value)
+
+    def collect(self):
+        got = {}
+
+        async def save(r):
+            got.setdefault(r.file_id, {})[r.file_part] = r.bytes
+            return True
+
+        self.parts["SaveBigFilePart"] = save
+        return got
+
+    def ref(self, source):
+        note = self.relay / f"desktop-{len(list(self.relay.iterdir()))}.tgref"
+        info = source.stat()
+        note.write_text(json.dumps({"path": str(source), "size": info.st_size, "mtime": info.st_mtime * 1000}), encoding="utf-8")
+        return note
+
     async def test_big_file_goes_in_parallel_parts(self):
-        account_upload.BIG, old, parts = 1000, account_upload.BIG, {}
-        self.client.answers["SaveBigFilePart"] = lambda r: parts.__setitem__(r.file_part, r.bytes) or True
-        data = os.urandom(account_upload.PART * 5 + 77)
-        try:
-            files = self.stage("a.zip", data=data)
-            job = (await self.ask("files_send", files=files, names=["Arxiv.zip"]))["job"]
-            await self.plus.uploads[job]["task"]
-        finally:
-            account_upload.BIG = old
+        self.shrink(BIG=1000)
+        got, data = self.collect(), os.urandom(transfer.UP * 5 + 77)
+        files = self.stage("a.zip", data=data)
+        job = (await self.ask("files_send", files=files, names=["Arxiv.zip"]))["job"]
+        await self.plus.uploads[job]["task"]
+        parts = next(iter(got.values()))
         self.assertEqual(b"".join(parts[i] for i in range(6)), data)
         self.assertEqual((self.last.media.file.parts, self.last.media.file.name), (6, "Arxiv.zip"))
+
+    async def test_file_over_the_telegram_limit_is_split_and_original_is_untouched(self):
+        self.shrink(BIG=1000, PIECE=1_200_000)
+        got, data = self.collect(), os.urandom(3_000_000)
+        source = Path(self.tmp.name) / "Kino 2026.mkv"
+        source.write_bytes(data)
+        note = self.ref(source)
+        view = await self.ask("files_send", files=[str(note)], names=["Kino 2026.mkv"], text="**zo'r**", markup=True)
+        self.assertEqual((view["count"], view["part"], view["name"], view["total"]), (1, {"n": 1, "of": 3}, "Kino 2026.mkv", 3_000_000))
+        await self.plus.uploads[view["job"]]["task"]
+        sent = [r for r in self.client.sent if type(r).__name__ == "SendMediaRequest"]
+        self.assertEqual([r.media.attributes[0].file_name for r in sent], ["Kino 2026.mkv.001", "Kino 2026.mkv.002", "Kino 2026.mkv.003"])
+        self.assertEqual(b"".join(b"".join(got[r.media.file.id][i] for i in range(r.media.file.parts)) for r in sent), data)
+        head = sent[0].message.split("\n")[0]
+        self.assertRegex(head, r"^Qism 1/3 · Kino 2026\.mkv · 2\.9 MB · #q[0-9a-f]{10}$")
+        self.assertEqual((sent[0].message.split("\n")[1], sent[0].entities[0].offset), ("zo'r", len(head) + 1))
+        self.assertEqual(sent[1].message, head.replace("1/3", "2/3"))
+        done = (await self.ask("files_state"))["jobs"][-1]
+        self.assertEqual((done["state"], done["sent"], done["have"]), ("done", 1, 3_000_000))
+        self.assertTrue(source.exists())
+        self.assertFalse(note.exists())
+
+    async def test_reference_must_match_the_chosen_file(self):
+        source = Path(self.tmp.name) / "a.bin"
+        source.write_bytes(b"x" * 50)
+        note = self.ref(source)
+        source.write_bytes(b"y" * 60)
+        await self.refused("o'zgargan", "files_send", files=[str(note)])
+        note.write_text("{}", encoding="utf-8")
+        await self.refused("Fayl topilmadi", "files_send", files=[str(note)])
+
+    async def test_restart_continues_from_the_same_place(self):
+        self.shrink(BIG=1000, PIECE=1_200_000, TRIES=1)
+        got, data = self.collect(), os.urandom(3_000_000)
+        save, count = self.parts["SaveBigFilePart"], 0
+
+        async def broken(r):
+            nonlocal count
+            count += 1
+            if count > 4:
+                raise ConnectionError("uzildi")
+            return await save(r)
+
+        self.parts["SaveBigFilePart"] = broken
+        source = Path(self.tmp.name) / "b.iso"
+        source.write_bytes(data)
+        note = self.ref(source)
+        job = (await self.ask("files_send", files=[str(note)], names=["b.iso"], confirm=True))["job"]
+        await self.plus.uploads[job]["task"]
+        self.assertEqual(self.plus.uploads[job]["state"], "error")
+        self.plus.__dict__.pop("uploads")
+        self.plus.__dict__.pop("restored", None)  # dastur qayta ochildi
+        self.parts["SaveBigFilePart"] = save
+        again = (await self.ask("files_state"))["jobs"]
+        self.assertEqual((len(again), again[0]["job"], again[0]["state"]), (1, job, "error"))
+        self.assertIn("davom", again[0]["error"])
+        ids = [i for i in got]
+        await self.ask("files_retry", job=job)
+        await self.plus.uploads[job]["task"]
+        self.assertEqual(self.plus.uploads[job]["state"], "done")
+        sent = [r for r in self.client.sent if type(r).__name__ == "SendMediaRequest"]
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(b"".join(b"".join(got[r.media.file.id][i] for i in range(r.media.file.parts)) for r in sent), data)
+        self.assertTrue(set(ids) <= {r.media.file.id for r in sent})  # ketgan bo'laklar tashlab yuborilmadi
+        self.assertFalse((Path(self.tmp.name) / "account-uploads.json").exists())
 
     @unittest.skipUnless(shutil.which(os.environ.get("FFMPEG_BIN") or "ffmpeg"), "ffmpeg yo'q")
     async def test_real_ffmpeg_measures_video(self):
