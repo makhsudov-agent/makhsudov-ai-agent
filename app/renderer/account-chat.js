@@ -1318,6 +1318,7 @@
       try { await Promise.all([loadAccountStatus(), loadDialogs()]); }
       catch { /* loader'lar o'z xatosini connection'ga yozadi */ }
       startLivePolling();
+      window.AccountAttach?.resume();
     }
   }
 
@@ -1621,7 +1622,7 @@
       m.text && !prot ? ["translate", "translate", "Tarjima qilish"] : null,
       media ? ["preview", "eye", "Ko'rish"] : null,
       media ? ["download", "download", "Yuklab olish"] : null,
-      !prot ? ["forward", "forward", "Forward qilish"] : null,
+      !prot ? ["forward", "forward", "Ulashish"] : null,
       !prot ? ["copy", "send", "Nusxa yuborish"] : null,
       !prot ? ["saved", "send", "Saqlanganlarga yuborish"] : null,
       messageLink(m) ? ["link", "link", "Xabar havolasini nusxalash"] : null,
@@ -1818,6 +1819,8 @@
     window.MediaStudio.open({
       attachment: current,
       onSave: (staged) => {
+        const sheet = window.AccountAttach;
+        if (sheet) { clearAttachment(true); window.desktopAPI.accountRead?.(staged.file).then((p) => sheet.open([{ ...sheet.item(staged), preview: p?.ok ? p.dataUrl : "" }])).catch(() => sheet.open([sheet.item(staged)])); return; }
         clearAttachment(true);
         S.attachment = staged;
         updateContextBars();
@@ -2277,7 +2280,7 @@
         if (own) { event.preventDefault(); openMessageAction("edit", messageId(own)); }
       }
     });
-    el("btnAccountAttach")?.addEventListener("click", attachFile);
+    el("btnAccountAttach")?.addEventListener("click", () => (window.AccountAttach ? window.AccountAttach.pick() : attachFile()));
     el("btnAccountMediaStudio")?.addEventListener("click", openMediaStudio);
     el("btnAccountStories")?.addEventListener("click", () => openStories().catch((e) => showToast(e.message || "Istoriyalarni yuklashda xato", "error")));
     el("btnAccountPoll")?.addEventListener("click", openPoll);
@@ -2326,6 +2329,7 @@
     try { await Promise.all([loadAccountStatus(), loadDialogs()]); }
     catch { /* alohida loader'lar o'z xatosini connection'ga yozadi */ }
     startLivePolling();
+    window.AccountAttach?.resume();
   }
   function deactivate() {
     S.active = false;
@@ -2355,6 +2359,13 @@
     bridge: {
       S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: setPending,
       action: openMessageAction, send: requestSend, isProtected, stage: stageMedia, clearAttachment, insert: insertAtCursor, status: (text) => setText("accountLiveStatus", text),
+      /** Yozilgan matn fayllar bilan ketdi: yozish maydoni, javob va vaqt tozalanadi. */
+      taken: (text) => {
+        const input = el("accountMessageInput"), schedule = el("accountScheduleInput");
+        if (input && input.value === text) { input.value = ""; keepDraft(S.currentPeer, ""); autoGrow(); }
+        if (schedule) schedule.value = "";
+        clearReply(); plus("sent", { tool: "files_send" }); updateContextBars();
+      },
       poll: ({ dialogs = false } = {}) => { if (dialogs) S.tick = 0; return pollLive(); },
     },
   };

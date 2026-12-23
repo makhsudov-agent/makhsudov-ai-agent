@@ -142,6 +142,10 @@ class UploadMixin:
         if len(files) > MAX_FILES:
             raise ToolError(f"Bir martada {MAX_FILES} tagacha fayl yuboring.")
         names = body.get("names") if isinstance(body.get("names"), list) else []
+        same = tuple(str(f) for f in files)
+        for old in self._uploads.values():  # javob yo'lda yo'qolib so'rov takrorlansa, ikkinchi marta yuborilmaydi
+            if old["same"] == same and old["state"] != "cancelled":
+                return self._upload_view(old)
         as_file, items = flag(body.get("asFile")), []
         for i, value in enumerate(files):
             path = self._staged(value)
@@ -160,7 +164,7 @@ class UploadMixin:
         for key in [k for k, j in self._uploads.items() if j["at"] < now - 900 and j["state"] in ("done", "cancelled")]:
             self._uploads.pop(key)
         groups = [{"items": g, "random": [secrets.randbits(62) + 1 for _ in g], "sent": False} for g in split(items)]
-        job = {"id": secrets.token_hex(8), "at": now, "peer": await self.client.get_input_entity(peer), "chat": str(body.get("peer") or ""), "state": "queued",
+        job = {"id": secrets.token_hex(8), "same": same, "at": now, "peer": await self.client.get_input_entity(peer), "chat": str(body.get("peer") or ""), "state": "queued",
                "error": "", "stop": False, "ids": [], "groups": groups, "text": text, "entities": found, "delivery": delivery, "reply": reply, "rest": rest,
                "spoiler": flag(body.get("spoiler")) and not as_file, "as_file": as_file, "scheduled": bool(delivery["schedule_date"])}
         self._uploads[job["id"]] = job

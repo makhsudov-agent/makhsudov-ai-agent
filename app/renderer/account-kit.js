@@ -22,7 +22,7 @@ window.AccountKit = (() => {
     if (d >= new Date(day.getTime() - 86400000) && d < day) return `kecha ${time}`;
     return `${d.getDate()}-${MONTHS[d.getMonth()]}${d.getFullYear() === day.getFullYear() ? "" : ` ${d.getFullYear()}`}, ${time}`;
   }
-  const size = (bytes) => { const n = Number(bytes) || 0; return !n ? "" : n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`; };
+  const size = (bytes) => { const n = Number(bytes) || 0; return !n ? "" : n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`; };
 
   const storeScope = () => {
     const id = window.AccountChat?.accountId?.() || window.AccountManager?.selectedId?.() || "primary";
@@ -56,7 +56,7 @@ window.AccountKit = (() => {
     window.addEventListener("keydown", (event) => {
       const top = stack[stack.length - 1];
       // Oyna ustida ochilgan media ko'rish o'z tugmalarini o'zi boshqaradi
-      if (!top || document.getElementById("accountMediaModal")?.hidden === false) return;
+      if (!top || document.getElementById("accountMediaModal")?.hidden === false || document.getElementById("mediaStudioModal")?.hidden === false) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); top.close(); return; }
       if (event.key !== "Tab") return;
       const nodes = [...top.root.querySelectorAll("button, input, select, textarea, a[href]")].filter((n) => !n.disabled && n.offsetParent !== null);

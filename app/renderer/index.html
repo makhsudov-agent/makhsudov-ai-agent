@@ -563,11 +563,16 @@
               <button type="button" class="tg-btn danger" data-selection-action="delete">O‘chirish</button>
               <button type="button" class="tg-btn" data-selection-action="clear">Bekor</button>
             </div>
+            <div id="accountDrop" class="ta-drop" hidden>
+              <div data-zone="media"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M16 9h.01"/></svg><b>Rasm yoki video sifatida</b><span>Tez ochiladi, albom bo'lib ketadi</span></div>
+              <div data-zone="file"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg><b>Fayl sifatida</b><span>Asl sifatida, siqilmasdan</span></div>
+            </div>
             <div class="tg-messages-wrap">
               <div id="accountMessages" class="tg-messages account-messages"><div class="account-empty tg-empty">Chapdagi suhbatni tanlang.</div></div>
               <button type="button" class="tg-fab tg-only" id="btnAccountScrollDown" title="Eng yangi xabarlarga" aria-label="Eng yangi xabarlarga" hidden><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9.5 6 6 6-6"/></svg><span id="accountNewCount" hidden></span></button>
             </div>
             <div class="tg-bottom">
+              <div id="accountUploads" class="ta-jobs tg-only" data-raw-emoji hidden></div>
               <div id="accountAiCard" class="tg-ai-card tg-only" data-raw-emoji hidden></div>
               <div id="accountVoiceBar" class="account-voice-bar tg-bar tg-only" role="group" aria-label="Ovoz yozish" hidden></div>
               <div id="accountReplyBar" class="tg-bar tg-reply-bar tg-only" hidden><span class="tg-bar-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h9a6 6 0 0 1 6 6v1"/></svg></span><span class="tg-bar-body"><b id="accountReplyName">Javob</b><span id="accountReplyText"></span></span><button type="button" class="tg-icon-btn" id="btnAccountReplyCancel" title="Javobni bekor qilish" aria-label="Javobni bekor qilish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div>
@@ -584,7 +589,7 @@
                 <div class="tg-pop-wrap tg-only">
                   <button type="button" class="tg-icon-btn" id="btnAccountAttachMenu" title="Biriktirish va boshqa amallar" aria-label="Biriktirish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
                   <div class="tg-popover tg-attach-menu" id="accountLiveToolbar" hidden>
-                    <button type="button" id="btnAccountAttach" title="Fayl relay papkaga ko'chiriladi va ✅ tasdiq bilan yuboriladi"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M16 9h.01"/></svg></span><span>Fayl, rasm yoki video</span></button>
+                    <button type="button" id="btnAccountAttach" title="Bir nechta fayl tanlash mumkin; yuborishdan oldin ko'rib chiqasiz"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M16 9h.01"/></svg></span><span>Fayl, rasm yoki video</span></button>
                     <button type="button" id="btnAccountRound" title="60 soniyagacha dumaloq video"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 11l6-3.500v9L15 13"/></svg></span><span>Dumaloq video yozish</span></button>
                     <button type="button" id="btnAccountMediaStudio" title="Lokal rasm tahrirlash"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2.200-.5-1.300.300-2.800 2-2.800H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10zM7.500 11h.01M11 7.500h.01M15.500 8.500h.01"/></svg></span><span>Media Studio</span></button>
                     <button type="button" id="btnAccountTemplates"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 8-10h-6z"/></svg></span><span>Tayyor javoblar</span></button>
@@ -1889,6 +1894,7 @@
   <script src="account-viewer.js"></script>
   <script src="account-recorder.js"></script>
   <script src="account-forward.js"></script>
+  <script src="account-attach.js"></script>
   <script src="account-settings.js"></script>
   <script src="account-plus.js"></script>
   <script src="account-plus-sheets.js"></script>

@@ -47,6 +47,7 @@ window.StudioIcons = (() => {
     restore: 'M8 8h11v11H8zM5 16V5h11',
     check: 'M5 12l4 4L19 6',
     x: 'M6 6l12 12M18 6 6 18',
+    plus: 'M12 5v14M5 12h14',
     alert: 'M12 3 2.5 20h19zM12 9v5M12 17h.01',
     info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7h.01',
     download: 'M12 3v12M7 10l5 5 5-5M4 21h16',

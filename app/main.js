@@ -2408,6 +2408,7 @@ app.whenReady().then(() => {
   startBot();
   callWatch.start();
   updateWatch.start();
+  setTimeout(() => sweepRelay(getRuntimeDirs().dataDir), 60000); // yuborilmay qolgan eski nusxalar
   powerMonitor.on('resume', () => updateWatch.soon());
 
   app.on('activate', () => {

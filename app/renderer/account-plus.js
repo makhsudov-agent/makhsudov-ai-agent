@@ -354,28 +354,28 @@ window.AccountPlus = (() => {
   const hasMarkup = (text) => MARKUP.test(text);
 
   /** requestSend: maxsus yuborish kerak bo'lsa { tool, args, note }, aks holda null (oddiy yo'l o'zgarmaydi). */
-  function compose({ text, replyTo = 0, scheduleAt = 0, attachment = false }) {
+  function compose({ text, replyTo = 0, scheduleAt = 0, attachment = false, files = false }) {
     const markup = hasMarkup(text), t = sendThread();
     if (attachment) {
       if (optionsOn() || markup) toast("Fayl bilan matn bezagi va ovozsiz/onlayn sozlamalari qo'llanmaydi.", "info");
       return t && !replyTo ? { replyTo: t } : null; // fayl ham shu mavzu/izohga tushsin
     }
-    if (!markup && !t && !optionsOn() && !X.quote) return null;
+    if (!files && !markup && !t && !optionsOn() && !X.quote) return null;
     const args = { text, ...(markup ? { markup: true } : {}), ...(replyTo ? { replyTo } : {}), ...(t ? { thread: t } : {}) };
     const notes = [];
     if (markup) notes.push("bezakli");
     if (X.quote && Number(X.quote.id) === Number(replyTo)) { args.quote = X.quote.text; args.quoteOffset = X.quote.offset; notes.push("iqtibos bilan"); }
     if (X.opts.silent) { args.silent = true; notes.push("ovozsiz"); }
-    if (X.opts.noPreview) { args.noPreview = true; notes.push("havola ko'rinishisiz"); }
+    if (X.opts.noPreview && !files) { args.noPreview = true; notes.push("havola ko'rinishisiz"); }
     if (scheduleAt) args.schedule = Math.floor(scheduleAt / 1000);
     else if (X.opts.whenOnline) { args.whenOnline = true; notes.push("onlayn bo'lganda"); }
     if (t) notes.push(thread().kind === "comments" ? "izoh" : `mavzu: ${thread().title}`);
-    return { tool: "send_rich", args, note: notes.length ? ` (${notes.join(", ")})` : "" };
+    return { tool: files ? "files_send" : "send_rich", args, note: notes.length ? ` (${notes.join(", ")})` : "" };
   }
   /** Yuborish muvaffaqiyatli tugadi. */
   function sent(pending) {
-    if (pending?.tool === "send_rich" || pending?.payload?.action === "send" || pending?.payload?.action === "reply" || !pending?.tool) { X.quote = null; X.opts.whenOnline = false; }
-    if (["send_rich", "sticker_send", "dice", "inline_send"].includes(pending?.tool)) X.around = 0;
+    if (["send_rich", "files_send"].includes(pending?.tool) || pending?.payload?.action === "send" || pending?.payload?.action === "reply" || !pending?.tool) { X.quote = null; X.opts.whenOnline = false; }
+    if (["send_rich", "files_send", "sticker_send", "dice", "inline_send"].includes(pending?.tool)) X.around = 0;
     closeSuggest(); bars(); updateFormat();
   }
   /** Yozish maydonidan tashqaridagi narsa (stiker, zar, inline natija): odatdagi tasdiq paneli orqali. */

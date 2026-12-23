@@ -132,6 +132,14 @@ class UploadTest(Base):
         await self.refused("Bo'sh fayl", "files_send", files=self.stage("b.pdf", data=b""))
         self.assertEqual(self.client.sent, [])
 
+    async def test_repeated_request_is_one_job(self):
+        files = self.stage("a.pdf")
+        one, two = await self.ask("files_send", files=files), await self.ask("files_send", files=files)
+        self.assertEqual(one["job"], two["job"])
+        await self.plus.uploads[one["job"]]["task"]
+        self.assertEqual((await self.ask("files_send", files=files))["state"], "done")  # javob kech qolib takrorlansa ham
+        self.assertEqual(len(self.client.sent), 1)
+
     async def test_cancel_sends_nothing(self):
         self.gate = asyncio.Event()
         files = self.stage("a.pdf")
