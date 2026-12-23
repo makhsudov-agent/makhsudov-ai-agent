@@ -10,7 +10,7 @@ import time
 from array import array
 from pathlib import Path
 
-from video import kill, spawn
+from video import VideoError, kill, spawn
 
 RATE = 8000
 BARS = 100
@@ -48,7 +48,7 @@ async def run(args: list[str], timeout: float) -> bytes | None:
         proc = await spawn(os.environ.get("FFMPEG_BIN") or "ffmpeg", args)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
         return out if proc.returncode == 0 else None
-    except (asyncio.TimeoutError, OSError, ValueError, RuntimeError):
+    except (asyncio.TimeoutError, OSError, ValueError, RuntimeError, VideoError):
         return None
     finally:
         if proc is not None and proc.returncode is None:

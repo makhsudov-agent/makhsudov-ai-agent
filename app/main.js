@@ -24,7 +24,7 @@ const { normalizeDialerTarget } = require('./dialer');
 const { createCallWatch, textExport } = require('./call-watch');
 const mediaProtocol = require('./media-protocol');
 const { downloadPackage, packageProblem, isDownloaded, busyReason, createUpdateWatch, cleanOld } = require('./update-download');
-const { stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
+const { stageAccountUpload, sweepRelay, stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
 const { createAccount2faSignalParser, normalizeAccount2faPassword } = require('./account-auth');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -1878,6 +1878,34 @@ ipcMain.handle('account:attach', async (event) => {
     const staged = stageAccountFile(picked.filePaths[0], getRuntimeDirs().dataDir);
     return { ok: true, ...staged };
   } catch (e) { return { ok: false, error: e.message }; }
+});
+
+/** Suhbat uchun fayl: nusxa + kichik ko'rinish (Windows'ning o'zi rasm va video uchun beradi). */
+async function stageForChat(source) {
+  const staged = await stageAccountUpload(source, getRuntimeDirs().dataDir);
+  let preview = '';
+  if (/\.(jpe?g|png|webp|gif|bmp|mp4|mov|m4v|mkv|webm|avi)$/i.test(staged.name)) {
+    try { preview = (await nativeImage.createThumbnailFromPath(path.resolve(source), { width: 480, height: 480 })).toDataURL(); } catch { /* belgi ko'rsatiladi */ }
+  }
+  return { ok: true, ...staged, preview };
+}
+
+ipcMain.handle('account:attachMany', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const picked = await dialog.showOpenDialog(mainWindow, { title: 'Yuboriladigan fayllarni tanlang', properties: ['openFile', 'multiSelections'] });
+    if (picked.canceled || !picked.filePaths.length) return { ok: true, canceled: true };
+    const files = [];
+    for (const file of picked.filePaths.slice(0, 50)) files.push(await stageForChat(file).catch((e) => ({ ok: false, name: path.basename(file), error: e.message })));
+    return { ok: true, files, extra: Math.max(0, picked.filePaths.length - 50) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// Yo'l preload'da haqiqiy File obyektidan olinadi: sahifa ixtiyoriy yo'l bera olmaydi
+ipcMain.handle('account:stagePath', async (event, { file } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return typeof file === 'string' && path.isAbsolute(file) ? await stageForChat(file) : { ok: false, error: 'Fayl topilmadi' }; }
+  catch (e) { return { ok: false, error: e.message }; }
 });
 
 ipcMain.handle('account:release', async (event, { file } = {}) => {

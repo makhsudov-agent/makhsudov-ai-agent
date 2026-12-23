@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MAX_ACCOUNT_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_ACCOUNT_UPLOAD_BYTES = 2000 * 1024 * 1024; // Telegramning o'z chegarasi
 const MAX_ACCOUNT_AUDIO_BYTES = 20 * 1024 * 1024;
 const MAX_ACCOUNT_MEDIA_BYTES = 20 * 1024 * 1024;
 const stagedFiles = new Map();
@@ -61,6 +62,45 @@ function stageAccountFile(source, dataDir) {
     throw e;
   }
   return { file: target, name: path.basename(input), size: stat.size };
+}
+
+/** Suhbatga yuboriladigan fayl (2 GB gacha): nusxa olish fonda ketadi, ilova qotmaydi. */
+async function stageAccountUpload(source, dataDir) {
+  const input = path.resolve(String(source || ''));
+  const stat = await fs.promises.stat(input);
+  if (stat.isDirectory()) throw new Error('Papkani yuborib bo\'lmaydi. Avval ZIP qiling.');
+  if (!stat.isFile()) throw new Error('Faqat oddiy faylni tanlash mumkin');
+  if (!stat.size) throw new Error('Fayl bo\'sh');
+  if (stat.size > MAX_ACCOUNT_UPLOAD_BYTES) throw new Error('Fayl 2 GB dan oshmasligi kerak');
+  const target = relayTarget(dataDir, 'desktop', path.extname(input).slice(0, 16));
+  if (stat.size > 64 * 1024 * 1024) {
+    const disk = await fs.promises.statfs(path.dirname(target)).catch(() => null);
+    if (disk && disk.bavail * disk.bsize < stat.size + 200 * 1024 * 1024) throw new Error('Diskda joy yetmaydi');
+  }
+  try {
+    await fs.promises.copyFile(input, target, fs.constants.COPYFILE_EXCL);
+    registerStaged(target, dataDir);
+  } catch (e) {
+    fs.rmSync(target, { force: true });
+    throw e;
+  }
+  return { file: target, name: path.basename(input), size: stat.size };
+}
+
+/** Ilova yopilib qolganda yuborilmay qolgan nusxalar (faqat o'zimiz yaratgan nomlar, 2 kundan eski). */
+function sweepRelay(dataDir, maxAge = 48 * 3600000) {
+  let removed = 0;
+  let names = [];
+  try { names = fs.readdirSync(relayDirectory(dataDir)); } catch { return 0; }
+  for (const name of names) {
+    if (!/^(desktop|studio|voice)-\d{13}-[a-z0-9]{1,6}(\.[^.\\/]*)?$/.test(name)) continue;
+    const file = path.join(relayDirectory(dataDir), name);
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isFile() && Date.now() - stat.mtimeMs > maxAge && !stagedFiles.has(keyFor(file))) { fs.rmSync(file); removed += 1; }
+    } catch { /* band yoki allaqachon yo'q */ }
+  }
+  return removed;
 }
 
 function releaseAccountFile(file, dataDir) {
@@ -182,6 +222,7 @@ function readAccountFile(file, dataDir) {
 
 module.exports = {
   MAX_ACCOUNT_FILE_BYTES, MAX_ACCOUNT_AUDIO_BYTES, MAX_ACCOUNT_MEDIA_BYTES,
+  MAX_ACCOUNT_UPLOAD_BYTES, stageAccountUpload, sweepRelay,
   relayDirectory, stageAccountFile, releaseAccountFile, stageAccountAudio,
   stageAccountData, readAccountFile, validImageBuffer, validAudioBuffer, decodeAccountMedia,
 };

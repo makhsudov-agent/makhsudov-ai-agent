@@ -103,6 +103,12 @@ contextBridge.exposeInMainWorld('desktopAPI', {
     return () => ipcRenderer.removeListener('account:2fa-close', handler);
   },
   accountAttach: () => ipcRenderer.invoke('account:attach'),
+  accountAttachMany: () => ipcRenderer.invoke('account:attachMany'),
+  accountStageDropped: (file) => {
+    let real = '';
+    try { real = webUtils.getPathForFile(file); } catch { /* File emas */ }
+    return real ? ipcRenderer.invoke('account:stagePath', { file: real }) : Promise.resolve({ ok: false, error: 'no-path' });
+  },
   accountRelease: (file) => ipcRenderer.invoke('account:release', { file }),
   accountStageData: (dataUrl) => ipcRenderer.invoke('account:stageData', { dataUrl }),
   accountStageAudio: (dataUrl) => ipcRenderer.invoke('account:stageAudio', { dataUrl }),

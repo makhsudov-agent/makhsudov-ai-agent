@@ -20,6 +20,7 @@ from typing import Any
 from account_groups import GROUP_READ, GROUP_WRITE, GroupsMixin
 from account_media import MEDIA_READ, MEDIA_WRITE, MediaMixin
 from account_settings import SETTINGS_READ, SETTINGS_WRITE, SettingsMixin
+from account_upload import UPLOAD_READ, UPLOAD_WRITE, UploadMixin
 from account_viewer import VIEW_READ, VIEW_WRITE, ViewerMixin
 from live_actions import _protected_message
 from plus_common import ToolError, card, flag, friendly, ids, stamp, text_arg, title_of, whole
@@ -27,17 +28,17 @@ from plus_common import ToolError, card, flag, friendly, ids, stamp, text_arg, t
 READ = frozenset({
     "folders", "topics", "thread_read", "comments", "find_public", "resolve_link", "similar", "transcribe", "msg_info",
     "msg_link", "mentions", "pinned", "at_date", "pulse", "bot_info", "inline_query",
-}) | GROUP_READ | MEDIA_READ | VIEW_READ | SETTINGS_READ
+}) | GROUP_READ | MEDIA_READ | VIEW_READ | SETTINGS_READ | UPLOAD_READ
 WRITE = frozenset({
     "folder_save", "folder_delete", "folder_add", "folder_remove", "folder_order", "topic_create", "topic_edit", "join", "join_invite",
     "draft_save", "autodelete", "send_rich", "edit_rich", "button_press", "inline_send", "dice", "save_message", "unpin_all",
     "clear_history", "create_group", "create_channel",
-}) | GROUP_WRITE | MEDIA_WRITE | VIEW_WRITE | SETTINGS_WRITE
+}) | GROUP_WRITE | MEDIA_WRITE | VIEW_WRITE | SETTINGS_WRITE | UPLOAD_WRITE
 # Bu amallarda suhbat (peer) bo'lmaydi
 NO_PEER = frozenset({
     "folders", "folder_save", "folder_delete", "folder_order", "find_public", "resolve_link", "join_invite", "pulse", "create_group",
     "create_channel", "stickers", "sticker_set", "sticker_thumbs", "sticker_search", "sticker_fave", "sticker_add", "sticker_remove",
-    "gifs", "stories", "media_stop", "cache_info", "cache_clear", "search_all",
+    "gifs", "stories", "media_stop", "cache_info", "cache_clear", "search_all", "files_state", "files_cancel", "files_retry",
 }) | SETTINGS_READ | (SETTINGS_WRITE - {"unblock"})
 FOLDER_FLAGS = ("contacts", "non_contacts", "groups", "broadcasts", "bots", "exclude_muted", "exclude_read", "exclude_archived")
 TTL_PERIODS = {0, 86400, 604800, 2678400}
@@ -95,7 +96,7 @@ def parse_markup(text: str):
     return del_surrogate("\n".join(out)), sorted((e for e in found if e.length > 0), key=lambda e: (e.offset, -e.length))
 
 
-class AccountPlus(GroupsMixin, MediaMixin, ViewerMixin, SettingsMixin):
+class AccountPlus(GroupsMixin, MediaMixin, ViewerMixin, SettingsMixin, UploadMixin):
     """AccountTools ichidan chaqiriladi: klient, peer aniqlash va oflayn holat o'shaniki."""
 
     def __init__(self, base):
