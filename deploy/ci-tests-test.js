@@ -1,8 +1,10 @@
 const assert = require('assert');
-const { parse, annotation, run } = require('./ci-tests');
+const { parse, gist, annotation, run } = require('./ci-tests');
 
 assert.deepStrictEqual(parse('  node a.js \r\n\n# izoh\n python -m x\n'), ['node a.js', 'python -m x']);
 assert.strictEqual(annotation('a:b,c', 1, '50%\nxato'), '::error title=a%3Ab%2Cc::chiqish kodi 1%0A50%25%0Axato');
+const py = `...F.\n${'='.repeat(70)}\nFAIL: test_x (a.B)\nAssertionError: 1 != 2\n` + 'shovqin\n'.repeat(900);
+assert(gist(py).startsWith('=====') && gist(py).includes('AssertionError: 1 != 2'));
 
 // O'rtadagi xato ham, ishga tushmagan buyruq ham yo'qolmaydi, qolganlari baribir yuradi
 const seen = [], lines = [];

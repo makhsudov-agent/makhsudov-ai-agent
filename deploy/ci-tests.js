@@ -6,8 +6,13 @@ const { spawnSync } = require('child_process');
 const parse = (text) => String(text || '').split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
 // Workflow buyruqlari qoidasi: %, CR va LF kodlanadi, sarlavhada yana : va ,
 const esc = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A');
+// Python hisobotida asosiy xato oxirida emas, "=====" dan keyin turadi (undan keyin asyncio shovqini keladi)
+function gist(out) {
+  const text = out.replace(/\r/g, '').trim(), at = text.search(/^={20,}\n(?:FAIL|ERROR): /m);
+  return at < 0 ? text.slice(-3000) : text.slice(at, at + 3000);
+}
 const annotation = (cmd, code, out) =>
-  `::error title=${esc(cmd).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${esc(`chiqish kodi ${code}\n${out.trim().slice(-3000)}`)}`;
+  `::error title=${esc(cmd).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${esc(`chiqish kodi ${code}\n${gist(out)}`)}`;
 
 function run(list, { exec = spawnSync, log = console.log } = {}) {
   const failed = [];
@@ -24,7 +29,7 @@ function run(list, { exec = spawnSync, log = console.log } = {}) {
   return failed;
 }
 
-module.exports = { parse, annotation, run };
+module.exports = { parse, gist, annotation, run };
 
 if (require.main === module) {
   const list = parse(process.env.TESTS);
