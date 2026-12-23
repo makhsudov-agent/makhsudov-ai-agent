@@ -85,6 +85,52 @@ def web_preview(message: Any) -> dict | None:
             "photo": type(getattr(page, "photo", None)).__name__ == "Photo"}
 
 
+def waveform(raw: Any) -> list[int]:
+    """Telegram to'lqini: 5 bitli 100 ta qiymat (0–31), baytlarga ketma-ket joylangan."""
+    data = bytes(raw or b"")[:63]
+    bits = int.from_bytes(data, "little")
+    return [(bits >> (i * 5)) & 31 for i in range(min(100, len(data) * 8 // 5))]
+
+
+def media_details(message: Any) -> dict | None:
+    """Pleyer va ko'rish oynasi uchun: o'lcham, davomiylik, to'lqin, qo'shiq nomi."""
+    media = getattr(message, "media", None)
+    name = type(media).__name__
+    if name == "MessageMediaPhoto":
+        sizes = [s for s in (getattr(getattr(media, "photo", None), "sizes", None) or []) if getattr(s, "w", 0)]
+        best = max(sizes, key=lambda s: s.w * s.h, default=None)
+        return {"kind": "photo", "w": int(best.w), "h": int(best.h)} if best else {"kind": "photo"}
+    if name != "MessageMediaDocument" or type(getattr(media, "document", None)).__name__ != "Document":
+        return None
+    out: dict[str, Any] = {"kind": "file"}
+    for a in media.document.attributes or []:
+        kind = type(a).__name__
+        if kind == "DocumentAttributeAudio":
+            out.update(kind="voice" if a.voice else "music", dur=round(float(a.duration or 0), 1))
+            if a.waveform:
+                out["wave"] = waveform(a.waveform)
+            if a.title:
+                out["title"] = str(a.title)[:120]
+            if a.performer:
+                out["performer"] = str(a.performer)[:120]
+        elif kind == "DocumentAttributeVideo":
+            out.update(kind="round" if a.round_message else "gif" if out["kind"] == "gif" else "video",
+                       dur=round(float(a.duration or 0), 1), w=int(a.w or 0), h=int(a.h or 0))
+        elif kind == "DocumentAttributeAnimated":
+            out["kind"] = "gif"
+        elif kind == "DocumentAttributeSticker":
+            return None
+        elif kind == "DocumentAttributeImageSize":
+            out.update(w=int(a.w or 0), h=int(a.h or 0))
+    if out["kind"] == "file" and str(media.document.mime_type or "").startswith("image/"):
+        out["kind"] = "photo"
+    if out["kind"] == "file":
+        return None
+    if getattr(media, "spoiler", False):
+        out["spoiler"] = True
+    return out
+
+
 def _peer_id(peer: Any) -> int:
     if peer is None:
         return 0
@@ -102,6 +148,9 @@ def message_extras(message: Any) -> dict:
     if rows:
         out["entities"] = rows
     out.update(buttons(message))
+    details = media_details(message)
+    if details:
+        out["av"] = details
     web = web_preview(message)
     if web:
         out["web"] = web

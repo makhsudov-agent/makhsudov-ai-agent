@@ -44,6 +44,21 @@ class Pure(unittest.TestCase):
         self.assertIn("topilmadi", V.explain_ffmpeg("Could not find video device with name [x]"))
 
 
+@unittest.skipUnless(os.name == "nt", "faqat Windows")
+class Shim(unittest.IsolatedAsyncioTestCase):
+    async def test_child_of_launcher_is_killed_too(self):
+        """Chocolatey ffmpeg'i kabi: ishga tushirgich ichidagi jarayon ham to'xtashi kerak."""
+        proc = await asyncio.create_subprocess_exec("cmd.exe", "/c", "ping -n 30 127.0.0.1", stdout=asyncio.subprocess.PIPE)
+        await proc.stdout.readline()
+        proc.tree = V.is_shim("cmd.exe")
+        self.assertTrue(proc.tree)
+        t = time.monotonic()
+        await V.kill(proc)
+        self.assertLess(time.monotonic() - t, 3)
+        self.assertIsNotNone(proc.returncode)
+        await proc.stdout.read()  # quvur yopilgan: ichki jarayon qolmagan
+
+
 @unittest.skipUnless(FFMPEG, "ffmpeg yo'q")
 class Pipes(unittest.IsolatedAsyncioTestCase):
     async def _until(self, cond, s=12):

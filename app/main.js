@@ -11,7 +11,7 @@
  * - Fayl tizimi, audio va tashqi vositalar bilan integratsiya
  */
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Notification, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Notification, powerMonitor, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
@@ -22,6 +22,7 @@ const setupTools = require('./setup-tools');
 const { mergeMissingEnv, migrateSession } = require('./runtime-config');
 const { normalizeDialerTarget } = require('./dialer');
 const { createCallWatch, textExport } = require('./call-watch');
+const mediaProtocol = require('./media-protocol');
 const { downloadPackage, packageProblem, isDownloaded, busyReason, createUpdateWatch, cleanOld } = require('./update-download');
 const { stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
 const { createAccount2faSignalParser, normalizeAccount2faPassword } = require('./account-auth');
@@ -1917,6 +1918,27 @@ ipcMain.handle('account:saveMedia', async (event, { dataUrl, name } = {}) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
+let lastSavedMedia = '';
+ipcMain.handle('account:saveCached', async (event, { key } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const entry = mediaProtocol.cached(getRuntimeDirs().dataDir, key);
+    if (!entry) return { ok: false, error: 'Media keshda yo\'q. Uni qayta oching.' };
+    if (entry.have < entry.size) return { ok: false, error: 'Media hali to\'liq yuklanmadi.' };
+    const picked = await dialog.showSaveDialog(mainWindow, { title: 'Telegram media’ni saqlang', defaultPath: path.join(app.getPath('downloads'), mediaProtocol.saveName(entry.name)) });
+    if (picked.canceled || !picked.filePath) return { ok: true, canceled: true };
+    await fs.promises.copyFile(entry.file, picked.filePath);
+    lastSavedMedia = picked.filePath;
+    return { ok: true, name: path.basename(picked.filePath), size: entry.size };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('account:showSaved', (event) => {
+  if (!isTrustedSender(event) || !lastSavedMedia || !fs.existsSync(lastSavedMedia)) return { ok: false };
+  shell.showItemInFolder(lastSavedMedia);
+  return { ok: true };
+});
+
 ipcMain.handle('account:saveText', async (event, payload = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
@@ -2343,7 +2365,11 @@ ipcMain.handle('app:getInfo', () => ({
 }));
 
 // Ilova ishga tushishi
+// Telegram media keshi uchun oqim manzili (app/media-protocol.js): faqat bosh oyna, faqat kesh papkasi
+protocol.registerSchemesAsPrivileged([mediaProtocol.PRIVILEGES]);
+
 app.whenReady().then(() => {
+  protocol.handle(mediaProtocol.SCHEME, (request) => mediaProtocol.respond(request, getRuntimeDirs().dataDir));
   // Bildirishnomalar va Windows ishga tushish ro'yxati o'rnatuvchi yorliqlari bilan bir xil ID'dan foydalansin
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
   initAutoStart();

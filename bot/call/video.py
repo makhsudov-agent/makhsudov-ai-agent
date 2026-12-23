@@ -10,6 +10,7 @@ Hech narsa diskka yozilmaydi: kadrlar faqat xotirada turadi va oxirgisi saqlanad
 import asyncio
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -79,6 +80,14 @@ def source_candidates(source, quality, platform=None):
     raise VideoError("Video manbasi noma'lum.")
 
 
+def is_shim(program):
+    """Chocolatey/Scoop «ffmpeg.exe» i kichik ishga tushirgich: haqiqiy ffmpeg uning ichida alohida jarayon bo'lib yuradi."""
+    try:
+        return os.name == "nt" and os.path.getsize(shutil.which(str(program)) or str(program)) < 1024 * 1024
+    except OSError:
+        return False
+
+
 async def spawn(ffmpeg, args, stdin=False):
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -86,6 +95,7 @@ async def spawn(ffmpeg, args, stdin=False):
             stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             limit=4 * 1024 * 1024, creationflags=NO_WINDOW)
+        proc.tree = is_shim(ffmpeg)
         power.boost_child(proc.pid)
         return proc
     except (FileNotFoundError, PermissionError) as e:
@@ -95,6 +105,14 @@ async def spawn(ffmpeg, args, stdin=False):
 async def kill(proc):
     if proc is None:
         return
+    if proc.returncode is None and getattr(proc, "tree", False):
+        # Faqat ishga tushirgich o'chsa, ichidagi ffmpeg kamera yoki faylni band qilib qolaverardi
+        try:
+            killer = await asyncio.create_subprocess_exec("taskkill", "/T", "/F", "/PID", str(proc.pid), stdout=asyncio.subprocess.DEVNULL,
+                                                          stderr=asyncio.subprocess.DEVNULL, creationflags=NO_WINDOW)
+            await asyncio.wait_for(killer.wait(), 4)
+        except (asyncio.TimeoutError, OSError):
+            pass
     if proc.returncode is None:
         try:
             proc.kill()

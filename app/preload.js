@@ -107,6 +107,8 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   accountStageData: (dataUrl) => ipcRenderer.invoke('account:stageData', { dataUrl }),
   accountStageAudio: (dataUrl) => ipcRenderer.invoke('account:stageAudio', { dataUrl }),
   accountSaveMedia: (dataUrl, name) => ipcRenderer.invoke('account:saveMedia', { dataUrl, name }),
+  accountSaveCached: (key) => ipcRenderer.invoke('account:saveCached', { key }),
+  accountShowSaved: () => ipcRenderer.invoke('account:showSaved'),
   accountSaveText: (text, name, format) => ipcRenderer.invoke('account:saveText', { text, name, format }),
   accountNotify: (note) => ipcRenderer.invoke('account:notify', note),
   onAccountNotify: (cb) => {
