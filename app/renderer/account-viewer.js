@@ -19,7 +19,7 @@ window.AccountViewer = (() => {
     root.innerHTML = `<div class="tv-back"></div><div class="tv-stage" data-v-stage><div class="tv-media"></div></div>
       <header class="tv-top"><button type="button" class="tv-who" data-v="jump" title="Xabarga o'tish"><span class="tv-ava"></span><span><b></b><small></small></span></button><span class="tv-count"></span>
         <div class="tv-acts">${b("out", "zoomOut", "Kichraytirish (-)", "ph")}${b("in", "zoomIn", "Kattalashtirish (+)", "ph")}${b("rotate", "rotate", "Burish (R)")}${b("forward", "forward", "Ulashish")}${b("save", "download", "Saqlash (Ctrl+S)")}${b("close", "x", "Yopish (Esc)")}</div></header>
-      ${b("prev", "back", "Oldingi (←)", "tv-nav prev")}${b("next", "next", "Keyingi (→)", "tv-nav next")}
+      ${b("prev", "prev", "Oldingi (←)", "tv-nav prev")}${b("next", "next", "Keyingi (→)", "tv-nav next")}
       <footer class="tv-bottom"><p class="tv-text" hidden></p>
         <div class="tv-ctl" hidden><button type="button" class="tv-btn" data-v="play" aria-label="Ijro / pauza"><span class="tm-i play">${ico("play")}</span><span class="tm-i pause">${ico("pause")}</span></button>
           <span class="tv-time" data-now>0:00</span><div class="tv-seek" data-v-seek role="slider" aria-label="Video vaqti" tabindex="0"><i class="load"></i><i class="now"></i><em></em></div><span class="tv-time" data-all>0:00</span>
@@ -206,10 +206,10 @@ window.AccountViewer = (() => {
   function strip() {
     const box = $(".tv-strip"); box.hidden = V.list.length < 2;
     if (box.hidden) return;
-    const a = Math.max(0, V.i - 30), rows = V.list.slice(a, V.i + 31), sig = rows.map((m) => M.midOf(m)).join();
+    const a = Math.max(0, V.i - 30), rows = V.list.slice(a, V.i + 31), pic = (m) => chat().thumb?.(M.midOf(m), V.peer) || M.still(V.peer, M.midOf(m)), sig = rows.map((m) => M.midOf(m) + (pic(m) ? "+" : "")).join();
     if (sig !== V.strip) {
       V.strip = sig;
-      box.innerHTML = rows.map((m) => { const id = M.midOf(m), t = chat().thumb?.(id, V.peer); return `<button type="button" data-v-go="${esc(id)}" aria-label="Media ${esc(id)}">${t ? `<img src="${t}" alt="">` : ico(isVideo(m) ? "video" : "image", "sm")}${isVideo(m) ? `<i>${ico("play", "sm")}</i>` : ""}</button>`; }).join("");
+      box.innerHTML = rows.map((m) => { const id = M.midOf(m), t = pic(m); return `<button type="button" data-v-go="${esc(id)}" aria-label="Media ${esc(id)}">${t ? `<img src="${t}" alt="">` : ico(isVideo(m) ? "video" : "image", "sm")}${t && isVideo(m) ? `<i>${ico("play", "sm")}</i>` : ""}</button>`; }).join("");
     }
     const id = M.midOf(row());
     box.querySelectorAll("button").forEach((b) => { const on = b.dataset.vGo === id; b.classList.toggle("on", on); if (on) box.scrollTo({ left: b.offsetLeft - box.clientWidth / 2 + b.offsetWidth / 2, behavior: calm() ? "auto" : "smooth" }); });

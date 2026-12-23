@@ -66,6 +66,8 @@ jobs:
             node server/cloud/test.js
             node app/account-files.test.js
             node app/account-chat.test.js
+            node app/account-media.test.js
+            node app/media-protocol.test.js
             node app/account-connection.test.js
             node app/account-auth.test.js
             node app/media-studio.test.js

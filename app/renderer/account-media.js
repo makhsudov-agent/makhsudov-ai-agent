@@ -73,6 +73,8 @@ window.AccountMedia = (() => {
     }
     return sources.get(key);
   }
+  /** Chatda allaqachon yuklangan rasm manzili (qayta so'ramasdan). */
+  function still(peer, id) { const s = sources.get(`${accountId()}:${peer}:${id}`); return s?.done && /^image\//.test(s.state.mime) ? s.url : ""; }
   /** Kesh tozalanganda eski manzillar ishlamaydi: hammasi qayta so'raladi. */
   function forget() { sources.clear(); live.clear(); }
 
@@ -206,7 +208,7 @@ window.AccountMedia = (() => {
   function mount(target, el) {
     if (el.parentNode === target) return;
     target.prepend(el); target.classList.add("has-thumb", "has-live");
-    if (el.tagName === "VIDEO" && el.dataset.loop) el.play().catch(() => {});
+    if (el.dataset.loop) el.play().catch(() => {});
   }
   function targets(id) { return [...(node("accountMessages")?.querySelectorAll(`[data-auto][data-thumb-id="${CSS.escape(String(id))}"]`) || [])]; }
 
@@ -335,7 +337,8 @@ window.AccountMedia = (() => {
   }
 
   // ---------- Ovoz va qo'shiq pleyeri ----------
-  const A = { el: null, item: null, src: null, queue: [], rate: 1, repeat: false, wait: false, seek: null };
+  const A = { el: null, item: null, src: null, queue: [], rate: 1, repeat: 0, shuffle: false, order: [], volume: 1, muted: false, wait: false, seek: null };
+  const REPEAT = ["Takrorlash o'chiq", "Ro'yxatni takrorlash", "Shu qo'shiqni takrorlash"];
   const RATES = [1, 1.25, 1.5, 2, 0.75];
   function itemOf(m) {
     const music = kindOf(m) === "audio", av = m.av || {};
@@ -352,11 +355,13 @@ window.AccountMedia = (() => {
     if (A.el) return;
     A.el = new Audio(); A.el.preload = "auto";
     A.rate = Number(K.store.get("media.rate", 1)) || 1;
+    A.repeat = [0, 1, 2].includes(K.store.get("media.repeat", 0)) ? K.store.get("media.repeat", 0) : 0; A.shuffle = K.store.get("media.shuffle", false) === true;
+    const loud = Number(K.store.get("media.volume", 1)); A.volume = loud > 0 && loud <= 1 ? loud : 1; A.el.volume = A.volume;
     let frame = 0;
     const loop = () => { paintAudio(); frame = A.el.paused ? 0 : requestAnimationFrame(loop); };
     A.el.addEventListener("play", () => { if (!frame) loop(); });
     ["pause", "waiting", "playing", "seeked", "durationchange"].forEach((type) => A.el.addEventListener(type, () => { A.wait = type === "waiting"; paintAudio(); }));
-    A.el.addEventListener("ended", () => { if (A.repeat && A.item?.music) { A.el.currentTime = 0; return A.el.play(); } if (!step(1, true)) stopAudio(); });
+    A.el.addEventListener("ended", () => { if (A.item?.music && (A.repeat === 2 || (A.repeat === 1 && A.queue.length < 2))) { A.el.currentTime = 0; return A.el.play(); } if (!step(1, true)) stopAudio(); });
     A.el.addEventListener("error", () => { if (A.item && A.el.getAttribute("src")) { toast("Bu audio formatini ochib bo'lmadi. Uni saqlab, boshqa dasturda oching.", "error"); stopAudio(); } });
     const session = navigator.mediaSession;
     [["play", toggleAudio], ["pause", toggleAudio], ["previoustrack", () => step(-1)], ["nexttrack", () => step(1)], ["stop", stopAudio]].forEach(([name, fn]) => { try { session?.setActionHandler(name, fn); } catch { /* qo'llanmaydi */ } });
@@ -387,11 +392,26 @@ window.AccountMedia = (() => {
     paintRow(old, false); paintBar();
     try { if (navigator.mediaSession) navigator.mediaSession.metadata = null; } catch { /* ixtiyoriy */ }
   }
+  /** Aralash tartib: hozirgisi birinchi, yangi kelgan qo'shiqlar oxiriga qo'shiladi, har biri bir martadan chiqadi. */
+  function mix(ids, old, now) {
+    const kept = old.filter((id) => ids.includes(id)), fresh = ids.filter((id) => !kept.includes(id));
+    for (let i = fresh.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [fresh[i], fresh[j]] = [fresh[j], fresh[i]]; }
+    return kept.length ? [...kept, ...fresh] : [...fresh.filter((id) => id === now), ...fresh.filter((id) => id !== now)];
+  }
+  function ordered(list) {
+    if (!A.shuffle || !A.item?.music) return list;
+    A.order = mix(list.map((x) => x.id), A.order, A.item.id);
+    return A.order.map((id) => list.find((x) => x.id === id));
+  }
+  function neighbour(dir) {
+    const list = ordered(queueOf(A.item)), i = list.findIndex((x) => x.id === A.item.id);
+    if (i < 0 || list.length < 2) return null;
+    return list[i + dir] || (A.item.music && A.repeat === 1 ? list[(i + dir + list.length) % list.length] : null);
+  }
   function step(dir, ended = false) {
     if (!A.item || (ended && !A.item.music && !auto().voice)) return false;
     if (dir < 0 && A.el.currentTime > 4) { A.el.currentTime = 0; return true; }
-    const list = queueOf(A.item), i = list.findIndex((x) => x.id === A.item.id), next = list[i + dir];
-    if (i < 0 || !next) return false;
+    const next = neighbour(dir); if (!next) return false;
     const old = A.item; start(next); paintRow(old, false);
     return true;
   }
@@ -404,6 +424,18 @@ window.AccountMedia = (() => {
     const m = rowOf(id);
     if (!m || isProtected(m)) return;
     const old = A.item; start(itemOf(m), at); if (old) paintRow(old, false);
+  }
+  function setVolume(value) {
+    A.volume = Math.min(1, Math.max(0, value)); A.muted = A.volume === 0; A.el.volume = A.volume; A.el.muted = A.muted;
+    if (A.volume) K.store.set("media.volume", A.volume);
+    paintVolume();
+  }
+  function mute() { A.muted = !A.muted; if (!A.muted && !A.volume) { A.volume = 0.6; A.el.volume = 0.6; } A.el.muted = A.muted; paintVolume(); }
+  function paintVolume() {
+    const box = node("accountPlayer")?.querySelector(".tm-vol"); if (!box) return;
+    const now = A.muted ? 0 : Math.round(A.volume * 100), range = box.querySelector("input");
+    range.value = String(now); range.style.setProperty("--v", `${now}%`); box.classList.toggle("off", !now);
+    box.querySelector("button").setAttribute("aria-pressed", String(!now));
   }
   function rate() { A.rate = RATES[(RATES.indexOf(A.rate) + 1) % RATES.length]; if (A.el) { A.el.playbackRate = A.rate; A.el.defaultPlaybackRate = A.rate; } K.store.set("media.rate", A.rate); paintBar(true); }
 
@@ -423,17 +455,18 @@ window.AccountMedia = (() => {
     const bar = node("accountPlayer");
     if (!bar) return;
     if (!A.item) { if (barSig) { barSig = ""; bar.classList.remove("on"); setTimeout(() => { if (!A.item) { bar.hidden = true; bar.innerHTML = ""; } }, 180); } return; }
-    const sig = `${A.item.peer}:${A.item.id}:${A.rate}:${A.repeat}:${A.queue.length}`;
+    const sig = `${A.item.peer}:${A.item.id}:${A.rate}:${A.repeat}:${A.shuffle}:${A.queue.length}`;
     if (sig !== barSig || force || !bar.firstChild) {
-      const i = A.queue.findIndex((x) => x.id === A.item.id);
-      bar.innerHTML = `<button type="button" class="tm-pb" data-p="prev" title="Oldingi" aria-label="Oldingi"${i > 0 ? "" : " disabled"}>${ico("skipBack")}</button>
+      bar.innerHTML = `<button type="button" class="tm-pb" data-p="prev" title="Oldingi" aria-label="Oldingi"${neighbour(-1) ? "" : " disabled"}>${ico("skipBack")}</button>
         <button type="button" class="tm-pb main" data-p="toggle" aria-label="Ijro / pauza"><span class="tm-i play">${ico("play")}</span><span class="tm-i pause">${ico("pause")}</span></button>
-        <button type="button" class="tm-pb" data-p="next" title="Keyingi" aria-label="Keyingi"${i >= 0 && i < A.queue.length - 1 ? "" : " disabled"}>${ico("skipNext")}</button>
+        <button type="button" class="tm-pb" data-p="next" title="Keyingi" aria-label="Keyingi"${neighbour(1) ? "" : " disabled"}>${ico("skipNext")}</button>
         <button type="button" class="tm-pt" data-p="jump" title="Xabarga o'tish"><b>${esc(A.item.title)}</b><small>${esc(A.item.sub)}</small></button>
-        <span class="tm-ptime"></span>${A.item.music ? `<button type="button" class="tm-pb${A.repeat ? " on" : ""}" data-p="repeat" title="Takrorlash" aria-pressed="${A.repeat}">${ico("repeat")}</button>` : ""}
+        <span class="tm-ptime"></span>${A.item.music ? `<button type="button" class="tm-pb${A.shuffle ? " on" : ""}" data-p="shuffle" title="Aralash tartib" aria-label="Aralash tartib" aria-pressed="${A.shuffle}">${ico("shuffle")}</button><button type="button" class="tm-pb${A.repeat ? " on" : ""}${A.repeat === 2 ? " one" : ""}" data-p="repeat" title="${REPEAT[A.repeat]}" aria-label="${REPEAT[A.repeat]}">${ico("repeat")}</button>` : ""}
+        <span class="tm-vol"><button type="button" class="tm-pb" data-p="mute" title="Ovoz" aria-label="Ovozni o'chirish">${ico("volume")}</button><input type="range" min="0" max="100" step="1" data-p-volume aria-label="Ovoz balandligi"></span>
         <button type="button" class="tm-rate" data-p="rate" title="Tezlik">${A.rate}x</button><button type="button" class="tm-pb" data-p="close" title="Pleyerni yopish" aria-label="Pleyerni yopish">${ico("x")}</button><span class="tm-pline" data-p-seek><i></i></span>`;
       if (bar.hidden) { bar.hidden = false; requestAnimationFrame(() => bar.classList.add("on")); }
-      barSig = sig;
+      bar.querySelector("[data-p-volume]").addEventListener("input", (e) => setVolume(Number(e.target.value) / 100));
+      paintVolume(); barSig = sig;
     }
     const all = total();
     bar.classList.toggle("playing", !A.el.paused); bar.style.setProperty("--p", `${all ? (A.el.currentTime / all) * 100 : 0}%`);
@@ -445,7 +478,9 @@ window.AccountMedia = (() => {
     if (line) { const r = line.getBoundingClientRect(); return seekTo((event.clientX - r.left) / r.width); }
     const act = event.target.closest("[data-p]")?.dataset.p;
     if (act === "toggle") toggleAudio(); else if (act === "prev") { if (!step(-1)) seekTo(0); } else if (act === "next") step(1);
-    else if (act === "rate") rate(); else if (act === "repeat") { A.repeat = !A.repeat; paintBar(); } else if (act === "close") stopAudio();
+    else if (act === "rate") rate(); else if (act === "mute") mute();
+    else if (act === "shuffle") { A.shuffle = !A.shuffle; A.order = []; K.store.set("media.shuffle", A.shuffle); paintBar(); }
+    else if (act === "repeat") { A.repeat = (A.repeat + 1) % 3; K.store.set("media.repeat", A.repeat); paintBar(); } else if (act === "close") stopAudio();
     else if (act === "jump" && A.item) {
       const { peer, id, chat: name, account } = A.item;
       if (account !== accountId()) return toast("Bu audio boshqa hisobdan ijro etilyapti.", "info");
@@ -483,6 +518,6 @@ window.AccountMedia = (() => {
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true }); else init();
 
-  return { source, forget, snack, block, album, width, rendered, click, open, save, viewable, kindOf, midOf, playAudio, pauseAudio, stopAudio, stopRound, auto, saveAuto, bars, mosaic, fit,
+  return { source, still, forget, snack, block, album, width, rendered, click, open, save, viewable, kindOf, midOf, playAudio, pauseAudio, stopAudio, stopRound, auto, saveAuto, bars, mosaic, mix, fit,
     pauseAll() { pauseAudio(); if (R.el && !R.el.paused) R.el.pause(); }, playing: () => A.item };
 })();

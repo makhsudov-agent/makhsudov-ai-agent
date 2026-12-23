@@ -25,7 +25,7 @@ window.AccountForward = (() => {
     let query = "";
     const paint = () => {
       const q = norm(query.replace(/^@/, "")), list = all.filter((d) => !q || norm(d.name).includes(q) || norm(d.sub).includes(q)).slice(0, 80);
-      box.$(".tf-list").innerHTML = list.map((d) => `<button type="button" class="tf-row${picked.has(d.peer) ? " on" : ""}" role="option" aria-selected="${picked.has(d.peer)}" data-peer="${esc(d.peer)}"><span class="tf-ava">${d.me ? `<span class="tg-avatar tf-saved">${ico("pin")}</span>` : K.avatar(d.peer, d.name)}<i>${ico("check", "sm")}</i></span><span><b>${esc(d.name)}</b><small>${esc(d.me ? "O'zingiz uchun" : d.sub)}</small></span></button>`).join("") || K.empty("search", "Bunday suhbat topilmadi.");
+      box.$(".tf-list").innerHTML = list.map((d) => `<button type="button" class="tf-row${picked.has(d.peer) ? " on" : ""}" role="option" aria-selected="${picked.has(d.peer)}" data-peer="${esc(d.peer)}"><span class="tf-ava">${d.me ? `<span class="tg-avatar tf-saved">${ico("bookmark")}</span>` : K.avatar(d.peer, d.name)}<i>${ico("check", "sm")}</i></span><span><b>${esc(d.name)}</b><small>${esc(d.me ? "O'zingiz uchun" : d.sub)}</small></span></button>`).join("") || K.empty("search", "Bunday suhbat topilmadi.");
       list.forEach((d) => { if (!d.me) window.AccountChat.wantAvatar?.(d.peer); });
       state();
     };

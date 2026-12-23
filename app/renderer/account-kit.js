@@ -99,10 +99,10 @@ window.AccountKit = (() => {
   }
 
   /** Orqaga qaytarib bo'lmaydigan yoki boshqalar ko'radigan amal oldidan so'rov. */
-  function confirm({ title, text, ok = "Tasdiqlash", danger = false, icon = "" }) {
+  function confirm({ title, text, ok = "Tasdiqlash", danger = false, icon = "", image = "" }) {
     return new Promise((resolve) => {
       const box = sheet({
-        title, icon: icon || (danger ? "alert" : "info"), cls: "ak-confirm", body: `<p class="ak-text">${esc(text)}</p>`,
+        title, icon: icon || (danger ? "alert" : "info"), cls: "ak-confirm", body: `${image ? `<img class="ak-shot" src="${esc(image)}" alt="">` : ""}<p class="ak-text">${esc(text)}</p>`,
         foot: `<button type="button" class="tg-btn" data-no>Bekor</button><button type="button" class="tg-btn ${danger ? "danger" : "primary"}" data-yes data-autofocus>${esc(ok)}</button>`,
         onClose: (result) => resolve(result === true),
       });

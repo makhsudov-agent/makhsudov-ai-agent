@@ -6,15 +6,17 @@ egasining telefoni tasodifan chiqib ketmasin. Telefon raqami to'liq ko'rsatilmay
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 from datetime import date
+from pathlib import Path
 
 from plus_common import ToolError, card, flag, stamp, text_arg, whole
 
 SETTINGS_READ = frozenset({"settings_get", "privacy_get", "sessions", "blocked", "username_check"})
 SETTINGS_WRITE = frozenset({"profile_save", "username_save", "privacy_set", "session_end", "sessions_ttl", "unblock", "notify_set",
-                            "default_ttl", "account_ttl"})
+                            "default_ttl", "account_ttl", "profile_photo", "profile_photo_delete"})
 PRIVACY = {
     "last_seen": "StatusTimestamp", "photo": "ProfilePhoto", "phone": "PhoneNumber", "phone_find": "AddedByPhone", "about": "About",
     "birthday": "Birthday", "forwards": "Forwards", "calls": "PhoneCall", "calls_p2p": "PhoneP2P", "invites": "ChatInvite",
@@ -22,6 +24,7 @@ PRIVACY = {
 }
 NOTIFY = {"users": "InputNotifyUsers", "groups": "InputNotifyChats", "channels": "InputNotifyBroadcasts"}
 MUTED = 0x7FFFFFFF
+PHOTO_BYTES = 10 * 1024 * 1024
 USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 SESSION_DAYS = {7, 30, 90, 180, 365}
 ACCOUNT_DAYS = {30, 90, 180, 365, 548, 730}
@@ -76,7 +79,7 @@ class SettingsMixin:
                 rows[key] = {"on": until <= time.time(), "preview": getattr(value, "show_previews", None) is not False}
         return {
             "profile": {"id": str(me.id), "first": me.first_name or "", "last": me.last_name or "", "username": me.username or "",
-                        "about": info.about or "", "phone": hide_phone(me.phone), "premium": bool(me.premium),
+                        "about": info.about or "", "phone": hide_phone(me.phone), "premium": bool(me.premium), "photo": type(getattr(me, "photo", None)).__name__ == "UserProfilePhoto",
                         "about_max": 140 if me.premium else 70,
                         "birthday": {"d": born.day, "m": born.month, "y": born.year or 0} if born else None},
             "password": None if password is None else {"on": bool(password.has_password), "recovery": bool(password.has_recovery)},
@@ -102,6 +105,45 @@ class SettingsMixin:
                 born = t.Birthday(day=day, month=month, year=year or None)
             await self.client(a.UpdateBirthdayRequest(birthday=born))
         return {"saved": True}
+
+    def _photo_file(self, value) -> Path:
+        """Faqat dastur tayyorlagan rasm: tmp/relay papkasining bevosita ichida, haqiqiy JPEG yoki PNG, 10 MB gacha."""
+        relay = os.environ.get("ACCOUNT_RELAY_DIR")
+        folder = Path(relay) if relay else Path(self.base.data_dir or ".") / "tmp" / "relay"
+        try:
+            raw = Path(str(value or ""))
+            real = raw.resolve(strict=True)
+            good = not raw.is_symlink() and real.is_file() and real.parent == folder.resolve() and 0 < real.stat().st_size <= PHOTO_BYTES
+            if good:
+                with open(real, "rb") as f:
+                    good = f.read(8).startswith((b"\xff\xd8\xff", b"\x89PNG"))
+        except (OSError, ValueError):
+            good = False
+        if not good:
+            raise ToolError("Rasm yaroqsiz: JPEG yoki PNG, 10 MB gacha bo'lsin.")
+        return real
+
+    async def _forget_photo(self):
+        me = await self.client.get_me()
+        cache = getattr(self.ghost, "_avatar_cache", None)
+        if isinstance(cache, dict):
+            for key in (str(me.id), "me"):
+                cache.pop(key, None)
+
+    async def _profile_photo(self, _peer, body):
+        from telethon.tl.functions.photos import UploadProfilePhotoRequest
+        file = await self.client.upload_file(str(self._photo_file(body.get("file"))))
+        await self.client(UploadProfilePhotoRequest(file=file))
+        await self._forget_photo()
+        return {"saved": True}
+
+    async def _profile_photo_delete(self, _peer, _body):
+        """Hozirgi profil rasmi olib tashlanadi."""
+        from telethon.tl.functions.photos import UpdateProfilePhotoRequest
+        from telethon.tl.types import InputPhotoEmpty
+        await self.client(UpdateProfilePhotoRequest(id=InputPhotoEmpty()))
+        await self._forget_photo()
+        return {"removed": True}
 
     @staticmethod
     def _username_arg(body) -> str:

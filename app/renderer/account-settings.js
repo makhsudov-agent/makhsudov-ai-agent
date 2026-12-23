@@ -28,6 +28,7 @@ window.AccountSettings = (() => {
   const LOOK = "account.look", BASE = { size: 14, tone: "blue", wall: "dots", round: 16, motion: true };
   const TONES = [["blue", "Ko'k"], ["violet", "Binafsha"], ["green", "Yashil"], ["rose", "Pushti"], ["graphite", "Grafit"]];
   const WALLS = [["dots", "Nuqtalar"], ["plain", "Tekis"], ["sky", "Osmon"], ["dusk", "Shom"], ["mint", "Yalpiz"]];
+  const fill = (value, min) => `${((value - min) / (20 - min)) * 100}%`; // surgich rangi shu joygacha
   function look() {
     try { return { ...BASE, ...JSON.parse(localStorage.getItem(LOOK) || "{}") }; } catch { return { ...BASE }; }
   }
@@ -45,6 +46,30 @@ window.AccountSettings = (() => {
     const next = { ...look(), ...patch };
     try { localStorage.setItem(LOOK, JSON.stringify(next)); } catch { toast("Saqlanmadi: xotira to'lgan", "error"); }
     applyLook(next);
+  }
+
+  /** Rasm tanlash: o'rtasidan kvadrat qirqib, 800 px JPEG qaytaradi. Bekor qilinsa null. */
+  function pickPhoto() {
+    return new Promise((resolve) => {
+      const input = document.createElement("input"); input.type = "file"; input.accept = "image/png,image/jpeg,image/webp";
+      input.addEventListener("cancel", () => resolve(null));
+      input.addEventListener("change", () => {
+        const file = input.files?.[0]; if (!file) return resolve(null);
+        const url = URL.createObjectURL(file), img = new Image();
+        const fail = (text) => { URL.revokeObjectURL(url); toast(text, "error"); resolve(null); };
+        img.onerror = () => fail("Rasm ochilmadi");
+        img.onload = () => {
+          const side = Math.min(img.naturalWidth, img.naturalHeight), size = Math.min(800, side);
+          if (side < 160) return fail("Rasm juda kichik: tomoni kamida 160 px bo'lsin");
+          const c = document.createElement("canvas"); c.width = c.height = size;
+          const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = "high";
+          g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+          URL.revokeObjectURL(url); resolve(c.toDataURL("image/jpeg", 0.92));
+        };
+        img.src = url;
+      });
+      input.click();
+    });
   }
 
   // ---------- Oyna ----------
@@ -84,7 +109,8 @@ window.AccountSettings = (() => {
       profile() {
         const p = S.data.profile, b = p.birthday || {};
         pane.innerHTML = `${head("Profil", "Bu ma'lumot Telegramda boshqalarga ham ko'rinadi.")}
-          <div class="ts-hero">${K.avatar(p.id, `${p.first} ${p.last}`, { photo: true })}<div><b>${esc([p.first, p.last].filter(Boolean).join(" "))}${p.premium ? ico("spark", "sm") : ""}</b><small>${esc(p.phone)}</small></div></div>
+          <div class="ts-hero">${K.avatar(p.id, `${p.first} ${p.last}`, { photo: true })}<div><b>${esc([p.first, p.last].filter(Boolean).join(" "))}${p.premium ? ico("spark", "sm") : ""}</b><small>${esc(p.phone)}</small></div>
+            <div class="ts-photo"><button type="button" class="tg-btn" data-photo>${ico("image", "sm")} ${p.photo ? "Rasmni almashtirish" : "Rasm qo'yish"}</button>${p.photo ? `<button type="button" class="tg-btn danger" data-photo-off aria-label="Rasmni olib tashlash" title="Rasmni olib tashlash">${ico("trash", "sm")}</button>` : ""}</div></div>
           <form class="ts-form" data-profile><div class="ts-two"><label class="ak-field"><span>Ism</span><input name="first" maxlength="64" required value="${esc(p.first)}"></label><label class="ak-field"><span>Familiya</span><input name="last" maxlength="64" value="${esc(p.last)}"></label></div>
             <label class="ak-field"><span>Haqida <em data-left>${p.about_max - p.about.length}</em></span><textarea name="about" rows="2" maxlength="${p.about_max}">${esc(p.about)}</textarea></label>
             <div class="ak-field"><span>Tug'ilgan kun</span><div class="ts-born"><select name="day" aria-label="Kun"><option value="0">Kun</option>${options(Array.from({ length: 31 }, (_, i) => [i + 1, i + 1]), b.d)}</select><select name="month" aria-label="Oy"><option value="0">Oy</option>${options(MONTHS.map((m, i) => [i + 1, m]), b.m)}</select><input name="year" inputmode="numeric" maxlength="4" placeholder="Yil (ixtiyoriy)" aria-label="Yil" value="${esc(b.y || "")}"></div></div>
@@ -128,14 +154,14 @@ window.AccountSettings = (() => {
         const swatch = (attr, rows, now) => `<div class="ts-swatch" role="group">${rows.map(([id, label]) => `<button type="button" data-${attr}="${id}" class="${attr} ${id}${id === now ? " on" : ""}" aria-pressed="${id === now}" title="${esc(label)}"><i></i><span>${esc(label)}</span></button>`).join("")}</div>`;
         pane.innerHTML = `${head("Chat ko'rinishi", "Faqat shu kompyuterda ko'rinadi, darhol qo'llanadi.")}
           <div class="ts-demo tg-messages" aria-hidden="true"><div class="tg-row in first last"><div class="tg-bubble"><div class="tg-text">Yangi ko'rinish yoqdimi?</div><span class="tg-meta">10:24</span></div></div><div class="tg-row out first last"><div class="tg-bubble"><div class="tg-text">Juda chiroyli bo'libdi!</div><span class="tg-meta">10:25</span></div></div></div>
-          <div class="ts-card"><label class="ts-range"><span>Matn o'lchami <b data-size>${v.size}</b></span><input type="range" min="12" max="20" step="1" value="${v.size}" data-look="size"></label><label class="ts-range"><span>Burchaklar <b data-round>${v.round}</b></span><input type="range" min="6" max="20" step="1" value="${v.round}" data-look="round"></label></div>
+          <div class="ts-card"><label class="ts-range"><span>Matn o'lchami <b data-size>${v.size}</b></span><input type="range" min="12" max="20" step="1" value="${v.size}" data-look="size" style="--v:${fill(v.size, 12)}"></label><label class="ts-range"><span>Burchaklar <b data-round>${v.round}</b></span><input type="range" min="6" max="20" step="1" value="${v.round}" data-look="round" style="--v:${fill(v.round, 6)}"></label></div>
           <h5>Rang</h5>${swatch("tone", TONES, v.tone)}<h5>Fon</h5>${swatch("wall", WALLS, v.wall)}
           <div class="ts-card">${toggle('data-motion', v.motion !== false, "Animatsiyalar", "Kuchsiz kompyuterda o'chirib qo'yish mumkin")}</div>`;
       },
       async blocked(turn) {
         const r = await call("blocked"); if (turn !== S.turn || !box.open) return;
         if (!r?.ok) { pane.innerHTML = K.empty("alert", r?.error || "Ro'yxat yuklanmadi", true); return; }
-        pane.innerHTML = `${head("Bloklanganlar", "Ular sizga yoza olmaydi, qo'ng'iroq qila olmaydi va onlayn holatingizni ko'rmaydi.")}${r.items.length ? `<div class="ts-card">${r.items.map((x) => `<div class="ts-row ts-dev">${K.avatar(x.id, x.name, { photo: x.has_photo })}<span><b>${esc(x.name)}</b><small>${esc([x.username ? `@${x.username}` : "", K.when(x.date)].filter(Boolean).join(" · "))}</small></span><button type="button" class="tg-btn" data-unblock="${esc(x.id)}" data-name="${esc(x.name)}">Ochish</button></div>`).join("")}</div>${r.count > r.items.length ? `<p class="ak-note">Jami ${r.count} ta, oxirgi ${r.items.length} tasi ko'rsatildi.</p>` : ""}` : K.empty("block", "Hech kim bloklanmagan.")}`;
+        pane.innerHTML = `${head("Bloklanganlar", "Ular sizga yoza olmaydi, qo'ng'iroq qila olmaydi va onlayn holatingizni ko'rmaydi.")}${r.items.length ? `<div class="ts-card">${r.items.map((x) => `<div class="ts-row ts-dev">${K.avatar(x.id, x.name, { photo: x.has_photo })}<span><b>${esc(x.name)}</b><small>${esc([x.username ? `@${x.username}` : "", K.when(x.date)].filter(Boolean).join(" · "))}</small></span><button type="button" class="tg-btn" data-unblock="${esc(x.id)}" data-name="${esc(x.name)}">Chiqarish</button></div>`).join("")}</div>${r.count > r.items.length ? `<p class="ak-note">Jami ${r.count} ta, oxirgi ${r.items.length} tasi ko'rsatildi.</p>` : ""}` : K.empty("block", "Hech kim bloklanmagan.")}`;
       },
     };
     async function show(id) {
@@ -162,6 +188,22 @@ window.AccountSettings = (() => {
       if (!await write(form.querySelector("[type=submit]"), "profile_save", { ...next, ...(birthdayChanged ? { birthdayChanged, day, month, year } : {}) }, "Profil saqlandi")) return;
       Object.assign(old, next, birthdayChanged ? { birthday: day ? { d: day, m: month, y: year } : null } : {}); paintMe();
       if (S.now === "profile") paint.profile();
+    });
+    // Profil rasmi: kvadrat qirqilgan nusxa ko'rsatiladi, tasdiqdan keyingina Telegramga ketadi
+    box.on("click", "[data-photo]", async (b) => {
+      const image = await pickPhoto(); if (!image || !box.open) return;
+      const yes = await K.confirm({ title: "Yangi profil rasmi", text: "Shu rasm Telegramda boshqalarga ham ko'rinadi.", ok: "Qo'yish", icon: "image", image });
+      if (!yes || !b.isConnected) return;
+      b.disabled = true;
+      const staged = await window.desktopAPI?.accountStageData?.(image).catch(() => null);
+      if (!staged?.file) { b.disabled = false; return void toast(staged?.error || "Rasm tayyorlanmadi", "error"); }
+      const r = await write(b, "profile_photo", { file: staged.file }, "Profil rasmi yangilandi");
+      window.desktopAPI.accountRelease?.(staged.file);
+      if (r) { S.data.profile.photo = true; window.AccountChat?.setAvatar?.(S.data.profile.id, image); paintMe(); if (S.now === "profile") paint.profile(); }
+    });
+    box.on("click", "[data-photo-off]", async (b) => {
+      if (!await K.confirm({ title: "Profil rasmi olib tashlansinmi?", text: "Hozirgi rasm profilingizdan o'chadi.", ok: "Olib tashlash", danger: true })) return;
+      if (await write(b, "profile_photo_delete", {}, "Rasm olib tashlandi")) { S.data.profile.photo = false; window.AccountChat?.setAvatar?.(S.data.profile.id, ""); paintMe(); if (S.now === "profile") paint.profile(); }
     });
     box.on("input", "[name=username]", (n) => {
       clearTimeout(S.check); const note = box.$("[data-state]"), ok = n.form.querySelector("[type=submit]"), name = n.value.trim().replace(/^@/, ""), now = S.data.profile.username;
@@ -215,7 +257,7 @@ window.AccountSettings = (() => {
       if (r) { media()?.forget?.(); if (S.now === "data") show("data"); }
     });
     // Ko'rinish
-    box.on("input", "[data-look]", (n) => { saveLook({ [n.dataset.look]: Number(n.value) }); box.$(`[data-${n.dataset.look}]`).textContent = n.value; });
+    box.on("input", "[data-look]", (n) => { saveLook({ [n.dataset.look]: Number(n.value) }); box.$(`[data-${n.dataset.look}]`).textContent = n.value; n.style.setProperty("--v", fill(n.value, n.min)); });
     const swatches = (key) => (b) => { saveLook({ [key]: b.dataset[key] }); b.parentElement.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); };
     box.on("click", "[data-tone]", swatches("tone")).on("click", "[data-wall]", swatches("wall")).on("change", "[data-motion]", (n) => saveLook({ motion: n.checked }));
     show(section);

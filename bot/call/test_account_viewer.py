@@ -164,6 +164,30 @@ class ViewerTest(Base):
         await self.ask("session_end", None, session="55")
         self.assertEqual((type(self.last).__name__, self.last.hash), ("ResetAuthorizationRequest", 55))
 
+    async def test_profile_photo_only_from_the_relay_folder(self):
+        relay = Path(self.tmp.name) / "tmp" / "relay"
+        relay.mkdir(parents=True, exist_ok=True)
+        good, text, outside = relay / "a.jpg", relay / "b.jpg", Path(self.tmp.name) / "c.jpg"
+        for path in (good, outside):
+            path.write_bytes(b"\xff\xd8\xff" + b"0" * 64)
+        text.write_bytes(b"salom")
+        sent = []
+
+        async def upload_file(path):
+            sent.append(path)
+            return t.InputFile(1, 1, "a.jpg", "")
+
+        self.client.upload_file = upload_file
+        self.plus.ghost._avatar_cache = {str(ME.id): (1, b"x"), "7": (1, b"y")}
+        for bad in (text, outside, relay / "yoq.jpg", relay, ""):
+            await self.refused("Rasm yaroqsiz", "profile_photo", None, file=str(bad))
+        self.assertEqual(sent, [])
+        self.assertTrue((await self.ask("profile_photo", None, file=str(good)))["saved"])
+        self.assertEqual((type(self.last).__name__, sent), ("UploadProfilePhotoRequest", [str(good.resolve())]))
+        self.assertEqual(list(self.plus.ghost._avatar_cache), ["7"])
+        await self.ask("profile_photo_delete", None)
+        self.assertEqual((type(self.last).__name__, type(self.last.id).__name__), ("UpdateProfilePhotoRequest", "InputPhotoEmpty"))
+
     async def test_setting_writes(self):
         await self.ask("profile_save", None, first="Yangi", last="", about="men", birthdayChanged=True, day=31, month=1)
         self.assertEqual((type(self.last).__name__, self.last.birthday.day), ("UpdateBirthdayRequest", 31))

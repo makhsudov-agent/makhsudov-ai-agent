@@ -7,7 +7,7 @@
     panel API main jarayon orqali (desktopAPI.panelApi). Iframe faqat lokal panelning sandbox'langan
     loyiha previewi (/p/...) uchun. Audio: data:/blob:. Inline style atributlari dizaynda ko'p ishlatilgan.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: tgmedia:; media-src 'self' data: blob: tgmedia:; font-src 'self' data:; connect-src 'none'; frame-src http://127.0.0.1:*; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: tgmedia:; media-src 'self' data: blob: tgmedia:; font-src 'self' data:; connect-src tgmedia:; frame-src http://127.0.0.1:*; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Makhsudov AI Agent · Boshqaruv Markazi</title>
   <link rel="stylesheet" href="style.css">
@@ -558,7 +558,7 @@
             <button type="button" class="tg-pinned tg-only" id="accountPinnedBar" data-raw-emoji hidden></button>
             <div class="tg-selection-bar tg-only" id="accountSelectionBar" hidden>
               <span><b id="accountSelectionCount">0</b> tanlangan</span>
-              <button type="button" class="tg-btn" data-selection-action="forward">Forward</button>
+              <button type="button" class="tg-btn" data-selection-action="forward">Ulashish</button>
               <button type="button" class="tg-btn" data-selection-action="copy">Nusxa</button>
               <button type="button" class="tg-btn danger" data-selection-action="delete">O‘chirish</button>
               <button type="button" class="tg-btn" data-selection-action="clear">Bekor</button>
@@ -1884,6 +1884,8 @@
   <script src="account-manager.js"></script>
   <script src="account-chat.js"></script>
   <script src="account-media.js"></script>
+  <script src="vendor/lottie_light.min.js"></script>
+  <script src="account-sticker.js"></script>
   <script src="account-viewer.js"></script>
   <script src="account-recorder.js"></script>
   <script src="account-forward.js"></script>

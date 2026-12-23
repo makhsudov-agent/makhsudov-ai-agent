@@ -31,6 +31,12 @@ const { cacheDir, parseRange, respond, safeType, saveName } = require('./media-p
     assert.strictEqual(ask(key, null, 'POST').status, 404);
     for (const bad of ['b'.repeat(32), '..%2f..%2fsecret', 'A'.repeat(32), '']) assert.strictEqual(ask(bad).status, 404, bad);
 
+    // Sahifa kodi faqat stiker baytlarini o'qiy oladi
+    assert.strictEqual(ask(key).headers.get('access-control-allow-origin'), null);
+    const tgs = 'e'.repeat(32);
+    put(tgs, body, body.length, 'application/x-tgsticker');
+    assert.strictEqual(ask(tgs).headers.get('access-control-allow-origin'), '*');
+
     // Yuklanayotgan fayl: qolgan baytlar kelishini kutadi
     const live = 'c'.repeat(32);
     put(live, body.subarray(0, 300));

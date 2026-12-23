@@ -11,13 +11,14 @@ const WRITE = ['folder_save', 'folder_delete', 'folder_add', 'folder_remove', 'f
   'autodelete', 'send_rich', 'edit_rich', 'button_press', 'inline_send', 'dice', 'save_message', 'unpin_all', 'clear_history', 'create_group', 'create_channel',
   'edit_chat', 'leave_chat', 'delete_chat', 'member_kick', 'member_ban', 'member_mute', 'member_free', 'member_promote', 'member_demote', 'members_add', 'chat_rights',
   'slowmode', 'group_toggle', 'request_answer', 'invite_create', 'invite_revoke', 'sticker_send', 'sticker_fave', 'sticker_add', 'sticker_remove', 'gif_save',
-  'cache_clear', 'forward_to', 'profile_save', 'username_save', 'privacy_set', 'session_end', 'sessions_ttl', 'unblock', 'notify_set', 'default_ttl', 'account_ttl'];
+  'cache_clear', 'forward_to', 'profile_save', 'username_save', 'privacy_set', 'session_end', 'sessions_ttl', 'unblock', 'notify_set', 'default_ttl', 'account_ttl',
+  'profile_photo', 'profile_photo_delete'];
 const PLUS_TOOLS = Object.fromEntries([...READ.map((n) => [n, 'read']), ...WRITE.map((n) => [n, 'write'])]);
 
 const KEYS = ['kind', 'limit', 'offset', 'msgId', 'msgIds', 'query', 'hours', 'title', 'about', 'aboutChanged', 'folder', 'flags', 'peers', 'order', 'thread', 'around', 'beforeId',
   'closed', 'link', 'invite', 'date', 'since', 'forum', 'text', 'markup', 'replyTo', 'quote', 'quoteOffset', 'silent', 'whenOnline', 'schedule', 'noPreview', 'emoji', 'period',
   'revoke', 'remove', 'row', 'col', 'label', 'bot', 'queryId', 'resultId', 'user', 'users', 'rights', 'rank', 'can', 'seconds', 'key', 'on', 'uses', 'doc', 'docs', 'set', 'story',
-  'dropAuthor', 'dropCaptions', 'first', 'last', 'username', 'birthdayChanged', 'day', 'month', 'year', 'value', 'session', 'preview'];
+  'dropAuthor', 'dropCaptions', 'first', 'last', 'username', 'birthdayChanged', 'day', 'month', 'year', 'value', 'session', 'preview', 'file'];
 
 const plain = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 /** Faqat tanish kalitlar; qiymat: oddiy, oddiylar ro'yxati yoki bir qavatli {kalit: true/false}. */

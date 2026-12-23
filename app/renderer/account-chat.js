@@ -196,6 +196,14 @@
     });
   }
 
+  /** O'z rasmi almashganda: hamma joyda darhol yangisi (bo'sh url = olib tashlandi). */
+  function setAvatar(peer, url) {
+    const id = String(peer || ""); if (!/^-?\d+$/.test(id)) return;
+    avatarCache.set(id, url || "");
+    document.querySelectorAll(`[data-avatar-peer="${id}"] img`).forEach((img) => img.remove());
+    if (url) paintAvatar(id, url);
+  }
+
   function wantAvatar(peer) {
     const id = String(peer || "");
     if (S.avatarOff || !hasIO || !/^-?\d+$/.test(id) || avatarCache.has(id) || avatarPending.has(id)) return;
@@ -794,7 +802,7 @@
     const wide = visual ? MD()?.width(m, album) || 0 : 0;
     const kind = String(m.media_kind || "").toLowerCase();
     const bare = visual && (kind === "stiker" || kind === "dumaloq video"); // Telegramdagidek pufaksiz
-    const bubbleCls = ["tg-bubble", body ? "" : "no-text", bare ? "bare" : visual && !body && !reactions && !under ? "media-only" : "", wide ? "with-media" : ""].filter(Boolean).join(" ");
+    const bubbleCls = ["tg-bubble", body ? "" : "no-text", !body && !reactions && !under && !visual && !prot && (kind === "ovozli xabar" || kind === "audio" || kind === "fayl") ? "tight" : "", bare ? "bare" : visual && !body && !reactions && !under ? "media-only" : "", wide ? "with-media" : ""].filter(Boolean).join(" ");
     const cls = ["tg-row", out ? "out" : "in", ctx.first ? "first" : "", ctx.last ? "last" : "", prot ? "protected" : "", m.has_media || m.media_kind ? "has-media" : "", big ? "big-emoji" : "", selected ? "selected" : "", "account-message"].filter(Boolean).join(" ");
     const selectButton = S.selectMode || selected ? `<button type="button" class="tg-select-message" data-select-message="${esc(id)}" aria-pressed="${selected}" title="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}" aria-label="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}">${selected ? "✓" : ""}</button>` : "";
     return `<div class="${cls}" data-message-id="${esc(id)}">${selectButton}${outside ? '<div class="px-wrap">' : ""}<div class="${bubbleCls}${under ? " px-under" : ""}" style="--mw:${metaWidth}px${wide ? `;--media-w:${wide}px` : ""}">${sender}${fwd}${replyQuote(m)}${media}${body}${under}${reactions}<span class="tg-meta">${meta}</span>${toolsHtml(m, out)}</div>${outside ? `${outside}</div>` : ""}</div>`;
@@ -2340,7 +2348,7 @@
     accountId: () => S.accountId,
     // account-calls.js va account-profile.js uchun
     current: () => ({ peer: S.mode === "telegram" ? S.currentPeer : null, name: S.currentName, dialog: currentDialog() }),
-    avatar: avatarHtml, wantAvatar, thumb: (id, peer = S.currentPeer) => thumbCache.get(`${peer}:${id}`) || "", insert: insertAtCursor, jumpToMessage, openMediaPreview, runAssist, copyText, closePopovers,
+    avatar: avatarHtml, wantAvatar, setAvatar, thumb: (id, peer = S.currentPeer) => thumbCache.get(`${peer}:${id}`) || "", insert: insertAtCursor, jumpToMessage, openMediaPreview, runAssist, copyText, closePopovers,
     refreshHeader: renderHeader, searchHere: () => setSearchOpen(true),
     messageLink, selectedIds, toggleSelection, clearSelection,
     // account-plus*.js uchun ichki ko'prik

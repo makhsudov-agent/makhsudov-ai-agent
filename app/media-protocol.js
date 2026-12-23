@@ -9,7 +9,7 @@ const path = require('path');
 const SCHEME = 'tgmedia';
 const KEY = /^[0-9a-f]{32}$/;
 const CHUNK = 256 * 1024;
-const PRIVILEGES = { scheme: SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: false, corsEnabled: false } };
+const PRIVILEGES = { scheme: SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } };
 
 const cacheDir = (dataDir) => path.resolve(path.join(dataDir, 'tmp', 'account-media'));
 
@@ -89,6 +89,8 @@ function respond(request, dataDir, options) {
   const [start, end] = range || [0, entry.size - 1];
   const headers = { 'Content-Type': safeType(entry.mime), 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  // Sahifa kodi faqat stikerni o'qiy oladi (harakatlantirish uchun); boshqa media img/video orqali ko'rinadi, xolos
+  if (entry.mime === 'application/x-tgsticker') headers['Access-Control-Allow-Origin'] = '*';
   if (range) headers['Content-Range'] = `bytes ${start}-${end}/${entry.size}`;
   return new Response(growingStream(entry.file, start, end, options), { status: range ? 206 : 200, headers });
 }
