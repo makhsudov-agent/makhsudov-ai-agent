@@ -48,6 +48,7 @@
   const el = (id) => document.getElementById(id);
   const esc = (value) => escapeHtml(String(value ?? ""));
   const ico = (name) => window.AccountKit?.ico?.(name, "sm") || "";
+  const MD = () => window.AccountMedia;
   const hasIO = typeof IntersectionObserver === "function";
   const docOk = typeof document !== "undefined" && typeof document.addEventListener === "function";
   const setText = (id, value) => { const node = el(id); const text = String(value ?? ""); if (node && node.textContent !== text) node.textContent = text; };
@@ -109,7 +110,8 @@
   function toggleSelection(id) {
     const key = String(id || "");
     if (!key) return;
-    if (S.selected.has(key)) S.selected.delete(key); else S.selected.add(key);
+    const ids = albumOf(key), on = ids.some((x) => S.selected.has(x));
+    ids.forEach((x) => (on ? S.selected.delete(x) : S.selected.add(x)));
     S.selectMode = true;
     renderMessages({ force: true });
     updateSelectionBar();
@@ -118,7 +120,7 @@
     const key = String(id || "");
     if (!key) return;
     S.selectMode = true;
-    S.selected.add(key);
+    albumOf(key).forEach((x) => S.selected.add(x));
     renderMessages({ force: true });
     updateSelectionBar();
   }
@@ -389,7 +391,7 @@
       setText("navAccountBadge", unread ? (unread > 99 ? "99+" : String(unread)) : "Live");
       badge.title = unread ? `${unread} ta o'qilmagan xabar` : "Telegram hisob ulangan";
     }
-    if (S.mode === "telegram" && S.currentPeer) setText("accountPeerChip", S.connected ? "👻 Ghost · Live" : "● Offline");
+    if (S.mode === "telegram" && S.currentPeer) setText("accountPeerChip", S.connected ? "Ghost · Live" : "● Offline");
     renderAccountOverview();
   }
 
@@ -447,7 +449,7 @@
     closePopovers();
     if (agent) {
       stopLivePolling();
-      if (S.voice.recording) cancelVoiceRecording();
+      recorder()?.cancel();
       closeMediaPreview();
       hideConfirm(); closeModal();
       setHidden("accountReplyBar", true);
@@ -569,14 +571,14 @@
       if (avatar) avatar.innerHTML = '<span class="tg-avatar tg-agent" aria-hidden="true">🤖</span>';
       setText("accountChatTitle", "AI Agent");
       setText("accountChatSubtitle", S.agentBusy ? "yozmoqda..." : "Makhsudov agents jamoasi bilan suhbat");
-      setText("accountPeerChip", "🤖 AI");
+      setText("accountPeerChip", "AI");
       return;
     }
     if (!S.currentPeer) {
       if (avatar) { avatar.innerHTML = ""; avatar.dataset.sig = ""; }
       setText("accountChatTitle", "Suhbatni tanlang");
       setText("accountChatSubtitle", "Chapdagi ro'yxatdan suhbat oching");
-      setText("accountPeerChip", "👻 Ghost");
+      setText("accountPeerChip", "Ghost");
       return;
     }
     const avatarSig = `${S.currentPeer}|${S.currentName}|${avatarCache.get(String(S.currentPeer)) ? 1 : 0}`;
@@ -590,7 +592,7 @@
     if (d?.username) parts.push(`@${d.username}`);
     if (d?.muted) parts.push("🔇 ovozsiz");
     setText("accountChatSubtitle", S.messageQuery ? `«${S.messageQuery}» bo'yicha natijalar` : parts.join(" · "));
-    setText("accountPeerChip", S.connected ? "👻 Ghost · Live" : "● Offline");
+    setText("accountPeerChip", S.connected ? "Ghost · Live" : "● Offline");
     if (S.infoOpen) renderInfo();
     plus("rendered");
   }
@@ -628,7 +630,7 @@
         <button type="button" data-info-action="reply">💡 AI javob taklifi</button>
         ${d?.username ? '<button type="button" data-info-action="copy-username">📋 Username nusxalash</button><button type="button" data-info-action="open-web">🌐 t.me da ochish</button>' : ""}
       </div>
-      <p class="tg-info-note">👻 Ghost rejim: bu yerda o'qilgan xabarlar Telegramda «o'qilgan» deb belgilanmaydi. Har bir yuborish va amal faqat ✅ tasdiqdan keyin bajariladi.</p>`}`;
+      <p class="tg-info-note">Ghost rejim: bu yerda o'qilgan xabarlar Telegramda «o'qilgan» deb belgilanmaydi. Har bir yuborish va amal faqat ✅ tasdiqdan keyin bajariladi.</p>`}`;
   }
 
   function toggleInfo(force) {
@@ -714,26 +716,13 @@
     if (m.poll) return pollBlock(m);
     if (!m.has_media && !m.media_kind) return "";
     const kind = String(m.media_kind || m.kind || "").toLowerCase();
-    const id = messageId(m);
     const [icon, label] = kindInfo(kind);
-    const size = formatSize(m.media_size);
     if (isProtected(m)) {
       return `<div class="tg-media tg-protected account-media-badge protected"><span class="tg-lock">🔒</span><span><b>Maxfiy media</b><small>${esc(label)} · ko'rish, yuklab olish va forward taqiqlangan</small></span></div>`;
     }
     if (kind === "matn" || !kind) return ""; // havola ko'rinishi (web preview): matnning o'zi yetarli
-    if (VISUAL_KINDS.has(kind)) {
-      const key = `${S.currentPeer}:${id}`;
-      const cached = thumbCache.get(key) || "";
-      const play = ["video", "gif", "dumaloq video"].includes(kind) ? '<span class="tg-play-badge">▶</span>' : "";
-      return `<button type="button" class="tg-media tg-visual${kind === "dumaloq video" ? " round" : ""}${kind === "stiker" ? " sticker" : ""}${cached ? " has-thumb" : ""}" data-open-media="${esc(id)}" data-thumb-id="${esc(id)}" title="Kattaroq ko'rish">
-        ${cached ? `<img class="tg-thumb" src="${cached}" alt="">` : ""}<span class="tg-media-ph"><span class="tg-media-icon">${icon}</span><small>${esc(label)}${size ? ` · ${esc(size)}` : ""}</small></span>${play}</button>`;
-    }
-    if (kind === "ovozli xabar" || kind === "audio") {
-      return `<div class="tg-audio" data-audio-id="${esc(id)}"><button type="button" class="tg-play" data-play-media="${esc(id)}" title="Tinglash">▶</button><span><b>${esc(kind === "audio" && m.file_name ? m.file_name : label)}</b><small>${esc(size || "audio")}</small></span></div>`;
-    }
-    if (DOWNLOADABLE.has(kind)) {
-      return `<button type="button" class="tg-file" data-open-media="${esc(id)}" title="Ochish"><span class="tg-file-icon">${icon}</span><span><b>${esc(m.file_name || label)}</b><small>${esc([size, m.mime].filter(Boolean).join(" · "))}</small></span></button>`;
-    }
+    const html = MD()?.block(m);
+    if (html) return html;
     return `<div class="tg-media-chip">${icon} ${esc(label)}</div>`;
   }
 
@@ -774,14 +763,15 @@
     }
     const out = !!m.out;
     const id = messageId(m);
-    const selected = S.selected.has(id);
+    const selected = S.selected.has(id) || !!ctx.album?.some((row) => S.selected.has(messageId(row)));
     const ms = toMs(m.date);
     const prot = isProtected(m);
     const text = m.poll ? "" : String(m.text || "");
     const big = text && !m.has_media && !m.reply_to && emojiOnly(text);
     const sender = ctx.showSender ? `<span class="tg-sender tg-n${hashIndex(m.from_id || m.from_name)}">${esc(m.from_name || "Noma'lum")}</span>` : "";
     const fwd = m.forwarded ? `<span class="tg-fwd">↪ Forward: <b>${esc(m.fwd_name || "yashirin")}</b></span>` : m.via_bot ? `<span class="tg-fwd">@${esc(String(m.via_bot).replace(/^@/, ""))} orqali</span>` : "";
-    const media = (mediaBlock(m) || callHtml(m)) + (plus("above", m) || "");
+    const album = ctx.album?.length > 1 ? ctx.album : null;
+    const media = (album ? MD().album(album) : mediaBlock(m) || callHtml(m)) + (plus("above", m) || "");
     const under = plus("below", m) || "";
     const outside = plus("outside", m) || "";
     const author = String(m.author || "").slice(0, 24);
@@ -801,17 +791,20 @@
     // Vaqt matn oxiriga Telegram kabi «oqib» joylashishi uchun taxminiy kenglik.
     const metaWidth = 44 + (out ? 20 : 0) + (author ? 8 + author.length * 7 : 0) + (m.edited ? 80 : 0) + (m.pinned ? 18 : 0) + (m.scheduled ? 18 : 0) + (views ? 26 + views.length * 7 : 0);
     const visual = VISUAL_KINDS.has(String(m.media_kind || "").toLowerCase()) && !prot;
-    const bubbleCls = ["tg-bubble", body ? "" : "no-text", visual && !body && !reactions && !under ? "media-only" : ""].filter(Boolean).join(" ");
+    const wide = visual ? MD()?.width(m, album) || 0 : 0;
+    const kind = String(m.media_kind || "").toLowerCase();
+    const bare = visual && (kind === "stiker" || kind === "dumaloq video"); // Telegramdagidek pufaksiz
+    const bubbleCls = ["tg-bubble", body ? "" : "no-text", bare ? "bare" : visual && !body && !reactions && !under ? "media-only" : "", wide ? "with-media" : ""].filter(Boolean).join(" ");
     const cls = ["tg-row", out ? "out" : "in", ctx.first ? "first" : "", ctx.last ? "last" : "", prot ? "protected" : "", m.has_media || m.media_kind ? "has-media" : "", big ? "big-emoji" : "", selected ? "selected" : "", "account-message"].filter(Boolean).join(" ");
     const selectButton = S.selectMode || selected ? `<button type="button" class="tg-select-message" data-select-message="${esc(id)}" aria-pressed="${selected}" title="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}" aria-label="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}">${selected ? "✓" : ""}</button>` : "";
-    return `<div class="${cls}" data-message-id="${esc(id)}">${selectButton}${outside ? '<div class="px-wrap">' : ""}<div class="${bubbleCls}${under ? " px-under" : ""}" style="--mw:${metaWidth}px">${sender}${fwd}${replyQuote(m)}${media}${body}${under}${reactions}<span class="tg-meta">${meta}</span>${toolsHtml(m, out)}</div>${outside ? `${outside}</div>` : ""}</div>`;
+    return `<div class="${cls}" data-message-id="${esc(id)}">${selectButton}${outside ? '<div class="px-wrap">' : ""}<div class="${bubbleCls}${under ? " px-under" : ""}" style="--mw:${metaWidth}px${wide ? `;--media-w:${wide}px` : ""}">${sender}${fwd}${replyQuote(m)}${media}${body}${under}${reactions}<span class="tg-meta">${meta}</span>${toolsHtml(m, out)}</div>${outside ? `${outside}</div>` : ""}</div>`;
   }
 
   function messagesSignature() {
     const visible = S.messages.map((m) => [
       messageId(m), m.out ? 1 : 0, m.from_id || "", m.from_name || "", m.username || "", m.date || "",
       String(m.text || ""), m.edited ? 1 : 0, m.pinned ? 1 : 0, m.scheduled ? 1 : 0, m.views || 0,
-      m.has_media ? 1 : 0, m.kind || "", m.media_kind || "", m.file_name || "", m.media_size || 0, m.mime || "", m.call ? `${m.call.outcome}:${m.call.seconds}` : "",
+      m.has_media ? 1 : 0, m.grouped || "", m.av ? `${m.av.w || 0}x${m.av.h || 0}:${m.av.dur || 0}` : "", m.kind || "", m.media_kind || "", m.file_name || "", m.media_size || 0, m.mime || "", m.call ? `${m.call.outcome}:${m.call.seconds}` : "",
       m.protected ? 1 : 0, m.view_once ? 1 : 0, m.ttl || 0, m.ttl_period || 0, m.noforwards ? 1 : 0,
       m.reply_to || "", m.reply_text || "", m.reply_protected ? 1 : 0,
       m.forwarded ? 1 : 0, m.fwd_name || "",
@@ -821,6 +814,22 @@
     return [S.currentPeer, plus("thread")?.id || 0, S.messageQuery, S.unreadFromId, S.loadingOlder ? 1 : 0, S.selectMode ? 1 : 0, [...S.selected].sort().join(","), visible.join("\u0002")].join("#");
   }
 
+  const albums = new Map(); // xabar id -> albomdagi hamma id
+  /** Ketma-ket kelgan bitta albom rasmlari bitta guruhga yig'iladi. */
+  function albumRows(list) {
+    const rows = [];
+    list.forEach((m) => {
+      const last = rows[rows.length - 1];
+      const visual = !!m.grouped && !isProtected(m) && !!MD() && ["rasm", "video"].includes(String(m.media_kind || "").toLowerCase());
+      if (visual && last?.visual && last[0].grouped === m.grouped && last.length < 10) return last.push(m);
+      const row = [m];
+      row.visual = visual;
+      return rows.push(row);
+    });
+    return rows;
+  }
+  const albumOf = (id) => albums.get(String(id)) || [String(id)];
+
   function messagesListHtml() {
     const d = currentDialog();
     const groupChat = !!(d?.is_group);
@@ -828,16 +837,20 @@
     if (S.loadingOlder) parts.push('<div class="tg-older">⏳ Eski xabarlar yuklanmoqda...</div>');
     else if (!S.hasMore && S.messages.length >= READ_LIMIT) parts.push('<div class="tg-older">Suhbat boshi</div>');
     let prev = null;
-    S.messages.forEach((m, index) => {
+    albums.clear();
+    albumRows(S.messages).forEach((rows, index, all) => {
+      const m = rows.find((row) => row.text) || rows[0]; // albom: izohli rasm asosiy
+      if (rows.length > 1) rows.forEach((row) => albums.set(messageId(row), rows.map(messageId)));
       const ms = toMs(m.date);
-      const next = S.messages[index + 1];
+      const next = all[index + 1]?.[0];
       if (ms && (!prev || dayKey(toMs(prev.date)) !== dayKey(ms))) parts.push(`<div class="tg-day"><span>${esc(dayLabel(ms))}</span></div>`);
-      if (S.unreadFromId && messageId(m) === S.unreadFromId) parts.push('<div class="tg-unread-divider" id="accountUnreadDivider"><span>O\'qilmagan xabarlar</span></div>');
+      const unreadHere = !!S.unreadFromId && rows.some((row) => messageId(row) === S.unreadFromId);
+      if (unreadHere) parts.push('<div class="tg-unread-divider" id="accountUnreadDivider"><span>O\'qilmagan xabarlar</span></div>');
       const same = (a, b) => !!a && !!b && !!a.out === !!b.out && String(a.from_id || a.from_name) === String(b.from_id || b.from_name)
         && Math.abs(toMs(b.date) - toMs(a.date)) < 10 * 60000 && dayKey(toMs(a.date)) === dayKey(toMs(b.date));
-      const first = !same(prev, m) || (S.unreadFromId && messageId(m) === S.unreadFromId);
+      const first = !same(prev, m) || unreadHere;
       const last = !same(m, next) || (S.unreadFromId && messageId(next) === S.unreadFromId);
-      parts.push(messageHtml(m, false, { first, last, showSender: groupChat && !m.out && first }));
+      parts.push(messageHtml(m, false, { first, last, showSender: groupChat && !m.out && first, album: rows }));
       prev = m;
     });
     return parts.join("");
@@ -902,6 +915,7 @@
     } else box.scrollTop = stickToBottom ? box.scrollHeight : oldTop;
     if (stickToBottom && !keepOffset) S.newCount = 0;
     observeThumbs(box);
+    MD()?.rendered(box);
     updateFab();
     updateSelectionBar();
     plus("rendered");
@@ -926,7 +940,7 @@
     setText("accountAttachmentText", "");
     const preview = el("accountAttachmentPreview");
     if (preview) {
-      preview.querySelectorAll("audio").forEach((audio) => audio.pause());
+      preview.querySelectorAll("audio, video").forEach((audio) => audio.pause());
       preview.textContent = "";
     }
     if (old?.previewUrl?.startsWith("blob:")) {
@@ -948,14 +962,16 @@
     if (attachmentBar) attachmentBar.hidden = !S.attachment;
     const preview = el("accountAttachmentPreview");
     if (preview) {
-      preview.querySelectorAll("audio").forEach((audio) => audio.pause());
+      preview.querySelectorAll("audio, video").forEach((audio) => audio.pause());
       preview.textContent = "";
       if (S.attachment?.previewUrl && S.attachment.kind === "photo") {
         const image = document.createElement("img"); image.src = S.attachment.previewUrl; image.alt = "Tanlangan rasm"; preview.appendChild(image);
-      } else if (S.attachment?.previewUrl && ["voice", "audio"].includes(S.attachment.kind)) {
+      } else if (S.attachment?.previewUrl && ["voice", "video_note"].includes(S.attachment.kind) && recorder()) {
+        preview.appendChild(recorder().player(S.attachment));
+      } else if (S.attachment?.previewUrl && S.attachment.kind === "audio") {
         const audio = document.createElement("audio"); audio.controls = true; audio.src = S.attachment.previewUrl; preview.appendChild(audio);
       } else if (S.attachment) {
-        preview.textContent = S.attachment.kind === "video" ? "🎬" : "📄";
+        preview.innerHTML = ico(S.attachment.kind === "video" ? "video" : "doc");
       }
     }
     if (S.attachment) setText("accountAttachmentText", `${S.attachment.name} · ${formatSize(S.attachment.size) || "0 KB"}`);
@@ -1283,7 +1299,7 @@
     S.links = { account: null, dialogs: null, messages: null }; S.linkReasons = { account: "", dialogs: "", messages: "" };
     S.connected = false; S.connectionReason = "";
     S.selected.clear(); S.selectMode = false; S.ai.busy = false; S.ai.peer = "";
-    if (S.voice.recording) cancelVoiceRecording(); else resetVoice(false);
+    recorder()?.cancel();
     clearReply(); clearAttachment(true); hideConfirm(); closeMediaPreview(); closeModal(); closeContextMenu();
     if (el("accountMessageSearch")) el("accountMessageSearch").value = "";
     if (input) { input.value = ""; autoGrow(); }
@@ -1393,7 +1409,7 @@
         const input = el("accountMessageInput"); if (input) { input.value = ""; S.composerRevision += 1; autoGrow(); }
         const schedule = el("accountScheduleInput"); if (schedule) schedule.value = "";
         keepDraft(p.peer, "");
-        clearReply(); clearAttachment(false); resetVoice(false);
+        clearReply(); clearAttachment(false);
       } else if (isMessage) {
         // Eski chat'ning faqat eski yuborilgan draft'i tozalanadi; yangi qoralama saqlanadi.
         const sentText = String(p.tool ? p.args?.text || "" : p.live ? p.payload?.text || "" : p.text || "");
@@ -1483,16 +1499,7 @@
   function openForwardModal(action, ids) {
     const list = [...new Set(ids.map((id) => String(id)).filter(Boolean))];
     if (!list.length) return showToast("Avval xabarlarni tanlang.", "warn");
-    openModal(action === "forward" ? "Xabarlarni forward qilish" : "Xabarlarni nusxa yuborish", `
-      <label>Kimga? <input id="accountLivePeer" placeholder="@username yoki Telegram ID" autocomplete="off" list="accountPeerSuggestions"></label>
-      <datalist id="accountPeerSuggestions">${S.dialogs.filter((d) => d.username).slice(0, 40).map((d) => `<option value="@${esc(d.username)}">${esc(d.name)}</option>`).join("")}</datalist>
-      <p class="account-modal-note">${list.length} ta xabar. ${action === "copy" ? "Forward sarlavhasisiz nusxa yuboriladi; maxfiylik cheklovi saqlanadi." : "Telegram forward sarlavhasi saqlanadi."}</p>`,
-    () => {
-      const peer = requirePeer(modalValue("accountLivePeer"));
-      const payload = { peer, fromPeer: S.currentPeer };
-      if (list.length > 1) payload.msgIds = list; else payload.msgId = list[0];
-      queueLive(action, payload, `${action === "forward" ? "Forward" : "Nusxa"}: ${list.length} xabar -> ${peer}`);
-    });
+    window.AccountForward?.open({ peer: S.currentPeer, ids: list, copy: action === "copy" });
   }
 
   function openDeleteModal(ids) {
@@ -1530,7 +1537,7 @@
     }
     if (action === "saved") {
       if (isProtected(m)) return showToast("Maxfiy xabarni Saved Messages’ga yuborish mumkin emas.", "warn");
-      return queueLive("forward", { peer: "me", fromPeer: S.currentPeer, msgId }, `Saqlangan xabarlar: #${msgId}`);
+      return queueLive("forward", { peer: "me", fromPeer: S.currentPeer, ...(albumOf(msgId).length > 1 ? { msgIds: albumOf(msgId) } : { msgId }) }, `Saqlangan xabarlar: #${msgId}`);
     }
     if (action === "reply") {
       S.composerRevision += 1;
@@ -1552,7 +1559,7 @@
     }
     if (action === "forward" || action === "copy") {
       if (isProtected(m)) return showToast("Bu maxfiy kontent forward/copy qilinmaydi.", "warn");
-      return openForwardModal(action, [msgId]);
+      return openForwardModal(action, albumOf(msgId));
     }
     if (action === "edit") {
       if (!m.out) return showToast("Faqat o'z xabaringizni tahrirlash mumkin.", "warn");
@@ -1565,7 +1572,7 @@
       return;
     }
     if (action === "remind") return window.AccountFocus?.remind({ peer: S.currentPeer, name: window.AccountChat.current().name, msgId, text: isProtected(m) ? "" : m.text || "" });
-    if (action === "delete") return openDeleteModal([msgId]);
+    if (action === "delete") return openDeleteModal(albumOf(msgId));
     if (action === "reaction") {
       openModal("Reaksiya qo'shish", `<label>Emoji <input id="accountLiveReaction" value="👍" maxlength="64"></label><p class="account-modal-note">Bo'sh qoldirsangiz reaksiyani olib tashlaysiz.</p>`, () => {
         queueLive("reaction", { peer: S.currentPeer, msgId, reaction: modalValue("accountLiveReaction") }, `Reaksiya: #${msgId}`);
@@ -1957,206 +1964,30 @@
     });
   }
 
-  // ---------- Ovozli xabar ----------
-  function blobDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("Audio o'qib bo'lmadi"));
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  function resetVoice(release = true) {
-    const voice = S.voice;
-    if (voice.timer) clearInterval(voice.timer);
-    if (voice.recorder && voice.recorder.state === "recording") {
-      voice.cancelled = true;
-      try { voice.recorder.stop(); } catch { /* allaqachon to'xtagan */ }
-    }
-    voice.stream?.getTracks().forEach((track) => track.stop());
-    if (release && voice.url) { try { URL.revokeObjectURL(voice.url); } catch { /* allaqachon */ } }
-    S.voice = { recorder: null, stream: null, chunks: [], blob: null, url: "", recording: false, timer: null, startedAt: 0, cancelled: false };
-    setHidden("accountVoiceBar", true);
-    setText("accountVoiceStatus", "");
-    el("btnAccountVoice")?.classList.toggle("recording", false);
-  }
-
-  function stopVoiceRecording() {
-    if (!S.voice.recording) return;
-    S.voice.recording = false;
-    if (S.voice.timer) clearInterval(S.voice.timer);
-    el("btnAccountVoice")?.classList.toggle("recording", false);
-    setText("accountVoiceStatus", "Ovoz tayyorlanmoqda...");
-    try { S.voice.recorder?.stop(); } catch (e) { showToast(e.message || "Ovoz to'xtatilmadi", "error"); }
-  }
-
-  function cancelVoiceRecording() {
-    S.voice.cancelled = true;
-    resetVoice(true);
-    showToast("Ovoz yozish bekor qilindi.", "info");
-  }
-
-  async function stageRecordedVoice(voice, blob) {
-    if (!window.desktopAPI?.accountStageAudio) throw new Error("Audio saqlash API mavjud emas");
-    const dataUrl = await blobDataUrl(blob);
-    if (S.voice !== voice) return;
-    const staged = await window.desktopAPI.accountStageAudio(dataUrl);
-    if (!staged?.ok) throw new Error(staged?.error || "Ovoz saqlanmadi");
-    if (S.voice !== voice) { await window.desktopAPI.accountRelease?.(staged.file); return; }
+  // ---------- Ovozli va dumaloq xabar (yozish oynasi account-recorder.js da) ----------
+  const recorder = () => window.AccountRecorder;
+  /** Yozilgan media biriktiriladi; yuborish odatdagi ✅ tasdiqdan o'tadi. */
+  function stageMedia(attachment) {
     clearAttachment(true);
-    S.attachment = {
-      file: staged.file, name: staged.name || `voice-${Date.now()}.webm`, size: Number(staged.size) || blob.size,
-      kind: "voice", mime: staged.mime || blob.type || "audio/webm", previewUrl: voice.url,
-    };
+    S.attachment = attachment;
     updateContextBars();
-    setText("accountLiveStatus", "Ovoz tayyor: yuborishda ✅ tasdiq so'raladi");
-    setText("accountVoiceStatus", "Ovoz tayyor. Matnga o'girilmoqda...");
-    try {
-      const stt = await apiCall("/api/stt", "POST", { audioBase64: dataUrl.split(",")[1] || "", mime: blob.type || "audio/webm" });
-      if (S.voice !== voice) return;
-      if (stt?.ok && stt.text) {
-        const input = el("accountMessageInput");
-        if (input && !input.value.trim()) { input.value = stt.text; autoGrow(); }
-        setText("accountLiveStatus", "Ovoz va matni tayyor: ✅ tasdiqdan keyin yuboriladi");
-      } else {
-        setText("accountLiveStatus", "Ovoz tayyor (matnga o'girish mavjud emas): ✅ bilan yuborishingiz mumkin");
-      }
-    } catch {
-      setText("accountLiveStatus", "Ovoz tayyor (matnga o'girish mavjud emas): ✅ bilan yuborishingiz mumkin");
-    }
+    setText("accountLiveStatus", "Tayyor: yuborishda ✅ tasdiq so'raladi");
   }
 
-  async function toggleVoiceRecording() {
-    if (S.voice.recording) return stopVoiceRecording();
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return showToast("Bu qurilmada mikrofon yozish qo'llab-quvvatlanmaydi.", "error");
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const supported = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((type) => MediaRecorder.isTypeSupported?.(type));
-      const recorder = supported ? new MediaRecorder(stream, { mimeType: supported }) : new MediaRecorder(stream);
-      const voice = { recorder, stream, chunks: [], blob: null, url: "", recording: true, timer: null, startedAt: Date.now(), cancelled: false };
-      S.voice = voice;
-      recorder.ondataavailable = (event) => { if (event.data?.size) voice.chunks.push(event.data); };
-      recorder.onerror = () => { showToast("Mikrofon yozish xatosi.", "error"); resetVoice(true); };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        if (voice.timer) clearInterval(voice.timer);
-        if (voice.cancelled) return;
-        const blob = new Blob(voice.chunks, { type: recorder.mimeType || "audio/webm" });
-        if (!blob.size) return showToast("Ovoz bo'sh yozildi.", "warn");
-        voice.blob = blob; voice.url = URL.createObjectURL(blob); voice.recording = false;
-        setHidden("accountVoiceBar", true);
-        try { await stageRecordedVoice(voice, blob); }
-        catch (e) { showToast(e.message || "Ovozni saqlashda xato", "error"); setText("accountLiveStatus", "Ovoz saqlanmadi. Qayta yozib ko'ring."); }
-      };
-      clearAttachment(true);
-      recorder.start(1000);
-      setHidden("accountVoiceBar", false);
-      el("btnAccountVoice")?.classList.toggle("recording", true);
-      setText("accountVoiceStatus", "Ovoz yozilmoqda... 00:00 (maks 5 daqiqa)");
-      voice.timer = setInterval(() => {
-        const seconds = Math.floor((Date.now() - voice.startedAt) / 1000);
-        setText("accountVoiceStatus", `Ovoz yozilmoqda... ${pad2(Math.floor(seconds / 60))}:${pad2(seconds % 60)}`);
-        if (seconds >= 300) stopVoiceRecording();
-      }, 1000);
-    } catch (e) {
-      stream?.getTracks().forEach((track) => track.stop());
-      showToast(`Mikrofon xatosi: ${e.message}`, "error");
-    }
-  }
-
-  // ---------- Media ko'rish / yuklab olish / tinglash ----------
-  async function fetchAccountMedia(message) {
-    const r = await accountApi("/api/account", "POST", { action: "media", peer: S.currentPeer, msgId: messageId(message) });
-    if (!r?.ok || !r.dataUrl) throw new Error(r?.error || "Media yuklanmadi");
-    return r;
-  }
-
-  function closeMediaPreview() {
-    S.mediaRequest += 1;
-    setHidden("accountMediaModal", true);
-    const box = el("accountMediaPreview");
-    if (box) { box.querySelectorAll("audio,video").forEach((media) => media.pause()); box.textContent = ""; }
-    setText("accountMediaMeta", "");
-    S.mediaPreview = null;
-  }
-
-  function paintMediaPreview(result) {
-    const box = el("accountMediaPreview"); if (!box) return;
-    box.textContent = "";
-    const mime = String(result.mime || "application/octet-stream").toLowerCase();
-    if (mime.startsWith("image/")) {
-      const image = document.createElement("img"); image.src = result.dataUrl; image.alt = result.name || "Telegram rasm"; box.appendChild(image);
-    } else if (mime.startsWith("audio/")) {
-      const audio = document.createElement("audio"); audio.controls = true; audio.src = result.dataUrl; box.appendChild(audio);
-    } else if (mime.startsWith("video/")) {
-      const video = document.createElement("video"); video.controls = true; video.playsInline = true; video.src = result.dataUrl; box.appendChild(video);
-    } else {
-      const file = document.createElement("div"); file.className = "account-media-file"; file.textContent = `📄 Fayl tayyor: ${result.name || "telegram-media"}`; box.appendChild(file);
-    }
-    setText("accountMediaMeta", `${result.name || "telegram-media"} · ${mime} · ${formatSize(result.size) || "—"}`);
-  }
-
-  async function openMediaPreview(message) {
+  // ---------- Media ko'rish / yuklab olish (account-media.js, account-viewer.js) ----------
+  /** list berilsa (masalan, umumiy media oynasidan) shu ro'yxat ichida varaqlanadi. */
+  function openMediaPreview(message, { peer = S.currentPeer, list = null, from = null } = {}) {
     if (isProtected(message)) return showToast("Maxfiy media ko'rsatilmaydi.", "warn");
-    const request = ++S.mediaRequest;
-    S.mediaPreview = null;
-    setHidden("accountMediaModal", false);
-    setText("accountMediaTitle", "Telegram media yuklanmoqda...");
-    const box = el("accountMediaPreview"); if (box) box.innerHTML = '<span class="tg-spinner"></span>';
-    try {
-      const result = await fetchAccountMedia(message);
-      if (request !== S.mediaRequest) return;
-      S.mediaPreview = result;
-      setText("accountMediaTitle", result.name || "Telegram media");
-      paintMediaPreview(result);
-    } catch (e) {
-      if (request === S.mediaRequest) { if (box) box.textContent = e.message; setText("accountMediaTitle", "Media ochilmadi"); }
-    }
+    const media = MD();
+    if (!media) return undefined;
+    const kind = media.kindOf(message);
+    if (["ovozli xabar", "audio"].includes(kind) && !list) return media.playAudio(messageId(message));
+    if (!media.viewable(message) && kind !== "dumaloq video" && kind !== "stiker") return media.save(message, peer);
+    media.pauseAll();
+    return window.AccountViewer?.open(message, { peer, list, from });
   }
-
-  async function saveCurrentMedia() {
-    if (!S.mediaPreview) return showToast("Avval media oching.", "warn");
-    if (!window.desktopAPI?.accountSaveMedia) return showToast("Saqlash API mavjud emas.", "error");
-    try {
-      const result = await window.desktopAPI.accountSaveMedia(S.mediaPreview.dataUrl, S.mediaPreview.name);
-      if (result?.canceled) return showToast("Saqlash bekor qilindi.", "info");
-      if (!result?.ok) throw new Error(result?.error || "Media saqlanmadi");
-      showToast(`Media saqlandi: ${result.name || result.path}`, "success");
-    } catch (e) { showToast(e.message || "Media saqlanmadi", "error"); }
-  }
-
-  async function downloadMedia(message) {
-    if (isProtected(message)) return showToast("Maxfiy media yuklab olinmaydi.", "warn");
-    if (!window.desktopAPI?.accountSaveMedia) return showToast("Saqlash API mavjud emas.", "error");
-    try {
-      const result = await fetchAccountMedia(message);
-      const saved = await window.desktopAPI.accountSaveMedia(result.dataUrl, result.name);
-      if (saved?.canceled) return showToast("Yuklab olish bekor qilindi.", "info");
-      if (!saved?.ok) throw new Error(saved?.error || "Media saqlanmadi");
-      showToast(`Yuklab olindi: ${saved.name || saved.path}`, "success");
-    } catch (e) { showToast(e.message || "Yuklab bo'lmadi", "error"); }
-  }
-
-  async function playInline(id, button) {
-    const m = S.messages.find((row) => messageId(row) === String(id));
-    if (!m || isProtected(m)) return;
-    const holder = button?.closest?.(".tg-audio");
-    if (!holder) return;
-    button.disabled = true; button.textContent = "⏳";
-    try {
-      const result = await fetchAccountMedia(m);
-      if (!/^data:(audio|video)\//.test(String(result.dataUrl || "")) && !/^audio\/|^video\//.test(String(result.mime || ""))) throw new Error("Audio formati qo'llanmaydi");
-      const audio = document.createElement("audio");
-      audio.controls = true; audio.src = result.dataUrl; audio.className = "tg-audio-player";
-      holder.replaceChildren(audio);
-      audio.play?.().catch(() => {});
-    } catch (e) {
-      button.disabled = false; button.textContent = "▶";
-      showToast(e.message || "Audio yuklanmadi", "error");
-    }
-  }
+  const closeMediaPreview = () => window.AccountViewer?.close();
+  const downloadMedia = (message) => MD()?.save(message);
 
   async function jumpToMessage(id) {
     const find = () => [...(el("accountMessages")?.querySelectorAll("[data-message-id]") || [])].find((node) => node.dataset.messageId === String(id));
@@ -2300,17 +2131,15 @@
       if (jump) return jumpToMessage(jump.dataset.jumpTo);
       const react = event.target.closest("[data-react]");
       if (react) return quickReact(react.dataset.msgId, react.dataset.react);
-      const play = event.target.closest("[data-play-media]");
-      if (play) return playInline(play.dataset.playMedia, play);
+      if (S.selectMode && event.target.closest(".tg-bubble") && !event.target.closest(".tg-tools")) {
+        const row = event.target.closest("[data-message-id]");
+        if (row) return toggleSelection(row.dataset.messageId);
+      }
+      if (MD()?.click(event)) return;
       const again = event.target.closest("[data-call-back]");
       if (again) {
         window.AccountCalls?.dial?.({ peer: S.currentPeer, name: S.currentName, video: again.dataset.callBack === "video" });
         return;
-      }
-      const media = event.target.closest("[data-open-media]");
-      if (media) {
-        const m = S.messages.find((row) => messageId(row) === media.dataset.openMedia);
-        if (m) return openMediaPreview(m);
       }
       const button = event.target.closest("[data-live-action]");
       if (button) {
@@ -2420,9 +2249,8 @@
       const input = el("accountScheduleInput"); if (input) input.value = "";
       scheduleChanged();
     });
-    el("btnAccountVoice")?.addEventListener("click", toggleVoiceRecording);
-    el("btnAccountVoiceStop")?.addEventListener("click", stopVoiceRecording);
-    el("btnAccountVoiceCancel")?.addEventListener("click", cancelVoiceRecording);
+    el("btnAccountVoice")?.addEventListener("click", () => (recorder()?.active() ? recorder().finish() : S.currentPeer ? recorder()?.voice() : showToast("Avval suhbatni tanlang.", "warn")));
+    el("btnAccountRound")?.addEventListener("click", () => { closePopovers(); if (S.currentPeer) recorder()?.round(); else showToast("Avval suhbatni tanlang.", "warn"); });
     el("btnAccountTelegramMode")?.addEventListener("click", () => setMode("telegram"));
     el("btnAccountAgentMode")?.addEventListener("click", () => setMode("agent"));
     el("btnAccountSend")?.addEventListener("click", requestSend);
@@ -2463,10 +2291,10 @@
       if (event.key === "Enter" && event.target.tagName === "INPUT") { event.preventDefault(); el("btnAccountLiveApply")?.click(); }
     });
     el("accountLiveModal")?.addEventListener("click", (event) => { if (event.target === el("accountLiveModal")) closeModal(); });
-    el("btnAccountMediaClose")?.addEventListener("click", closeMediaPreview);
-    el("btnAccountMediaCancel")?.addEventListener("click", closeMediaPreview);
-    el("btnAccountMediaDownload")?.addEventListener("click", saveCurrentMedia);
-    el("accountMediaModal")?.addEventListener("click", (event) => { if (event.target === el("accountMediaModal")) closeMediaPreview(); });
+
+
+
+
     if (docOk) {
       document.addEventListener("keydown", onKeydown);
       document.addEventListener("click", (event) => {
@@ -2503,8 +2331,8 @@
     updateSelectionBar();
     stopLivePolling();
     renderConnection();
-    if (S.voice.recording) cancelVoiceRecording(); else resetVoice(false);
-    closeMediaPreview(); hideConfirm(); closeModal(); closePopovers(); closeContextMenu();
+    recorder()?.cancel();
+    MD()?.stopRound(); closeMediaPreview(); hideConfirm(); closeModal(); closePopovers(); closeContextMenu();
   }
 
   window.AccountChat = {
@@ -2512,13 +2340,13 @@
     accountId: () => S.accountId,
     // account-calls.js va account-profile.js uchun
     current: () => ({ peer: S.mode === "telegram" ? S.currentPeer : null, name: S.currentName, dialog: currentDialog() }),
-    avatar: avatarHtml, wantAvatar, insert: insertAtCursor, jumpToMessage, openMediaPreview, runAssist, copyText, closePopovers,
+    avatar: avatarHtml, wantAvatar, thumb: (id, peer = S.currentPeer) => thumbCache.get(`${peer}:${id}`) || "", insert: insertAtCursor, jumpToMessage, openMediaPreview, runAssist, copyText, closePopovers,
     refreshHeader: renderHeader, searchHere: () => setSearchOpen(true),
     messageLink, selectedIds, toggleSelection, clearSelection,
     // account-plus*.js uchun ichki ko'prik
     bridge: {
       S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: setPending,
-      action: openMessageAction, send: requestSend, isProtected,
+      action: openMessageAction, send: requestSend, isProtected, stage: stageMedia, clearAttachment, insert: insertAtCursor, status: (text) => setText("accountLiveStatus", text),
       poll: ({ dialogs = false } = {}) => { if (dialogs) S.tick = 0; return pollLive(); },
     },
   };

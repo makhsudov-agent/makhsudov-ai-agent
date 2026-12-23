@@ -389,7 +389,7 @@ window.AccountProfile = (() => {
       else if (b.dataset.copy) chat().copyText?.(b.dataset.copy);
       else if (b.dataset.retry !== undefined) load();
     });
-    document.getElementById("btnAccountGlobalSearch")?.addEventListener("click", globalSearch);
+    document.getElementById("btnAccountGlobalSearch")?.addEventListener("click", () => (window.AccountSettings?.search || globalSearch)());
     document.getElementById("btnAccountTemplates")?.addEventListener("click", () => { chat().closePopovers?.(); templates(); });
   }
   init();

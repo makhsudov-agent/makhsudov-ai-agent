@@ -57,7 +57,7 @@ async function run() {
     URL, Blob, FileReader: function () {}, MediaRecorder: function () {},
   };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'renderer', 'account-chat.js'), 'utf8'), context);
+  for (const file of ['account-kit.js', 'account-media.js', 'account-chat.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, 'renderer', file), 'utf8'), context);
   const chat = context.window.AccountChat;
   assert(chat && typeof chat.openDialog === 'function');
 
