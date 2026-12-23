@@ -79,15 +79,15 @@ function load() {
 
   // Oynalar ulangan, eski modal qolmagan, tashqi tarmoq yopiq
   const html = read('index.html');
-  for (const f of ['account-media.js', 'account-sticker.js', 'account-viewer.js', 'account-recorder.js', 'account-forward.js', 'account-settings.js', 'vendor/lottie_light.min.js']) {
+  for (const f of ['account-media.js', 'account-sticker.js', 'account-viewer.js', 'account-recorder.js', 'account-forward.js', 'account-settings.js', 'account-rich.js', 'account-stats.js', 'vendor/lottie_light.min.js']) {
     assert.ok(html.includes(`src="${f}"`), f); assert.ok(fs.existsSync(path.join(R, f)), f);
   }
-  for (const f of ['account-media.css', 'account-settings.css']) assert.ok(html.includes(`href="${f}"`), f);
+  for (const f of ['account-media.css', 'account-settings.css', 'account-rich.css']) assert.ok(html.includes(`href="${f}"`), f);
   const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
   assert.ok(/connect-src tgmedia:;/.test(csp) && /script-src 'self';/.test(csp) && !/https?:\/\/(?!127\.0\.0\.1)/.test(csp), 'CSP kengayib ketgan');
   // Yozadigan amallar faqat tasdiq bilan
   assert.ok(/tool: "forward_to"[^}]*confirm: true/.test(read('account-forward.js')));
-  for (const f of ['account-media.js', 'account-viewer.js', 'account-recorder.js', 'account-settings.js']) assert.ok(!/fetch\(|XMLHttpRequest|eval\(/.test(read(f)), f);
+  for (const f of ['account-media.js', 'account-viewer.js', 'account-recorder.js', 'account-settings.js', 'account-rich.js', 'account-stats.js']) assert.ok(!/fetch\(|XMLHttpRequest|eval\(/.test(read(f)), f);
   // Yozuvni kesish va bir martalik belgisi yuborishga to'g'ri qo'shiladi
   const S = { currentPeer: '5', dialogs: [{ id: 5, is_user: true }, { id: 6, is_group: true }, { id: 7, is_user: true, is_self: true }, { id: 8, is_user: true, is_bot: true }] };
   ctx.window.AccountChat = { bridge: { S } };

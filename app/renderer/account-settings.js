@@ -122,7 +122,7 @@ window.AccountSettings = (() => {
         const d = S.data;
         pane.innerHTML = `${head("Maxfiylik", "O'zgarish shu zahoti Telegramga yoziladi. Istisno qilingan odamlar saqlanib qoladi.")}
           <div class="ts-card">${PRIVACY.filter(([k]) => S.privacy[k]).map(([k, title, sub]) => { const r = S.privacy[k], more = [r.allow ? `+${r.allow}` : "", r.deny ? `−${r.deny}` : ""].filter(Boolean).join(" ");
-    return choice(`data-privacy="${k}"`, options(k === "phone_find" ? WHO.slice(0, 2) : WHO, r.value), title, more ? `${sub} · istisno: ${more}` : sub); }).join("")}</div>
+    return `<div class="ts-exc">${choice(`data-privacy="${k}"`, options(k === "phone_find" ? WHO.slice(0, 2) : WHO, r.value), title, sub)}${k === "phone_find" ? "" : `<button type="button" class="rx-exc" data-except="${k}">${more ? `Istisnolar: ${more}` : "Istisno qo'shish"}</button>`}</div>`; }).join("")}</div>
           <h5>Xavfsizlik</h5><div class="ts-card">
             <div class="ts-row"><span><b>Ikki bosqichli parol</b><small>${!d.password ? "Holatini bilib bo'lmadi" : d.password.on ? `Yoqilgan${d.password.recovery ? ", tiklash emaili bor" : ", tiklash emaili yo'q"}` : "O'chiq. Uni telefondagi Telegram sozlamalaridan yoqing."}</small></span><em class="ts-tag ${d.password?.on ? "good" : "warn"}">${d.password?.on ? "Yoqilgan" : d.password ? "O'chiq" : "Noma'lum"}</em></div>
             ${choice("data-default-ttl", options(TTL.some(([v]) => v === d.default_ttl) ? TTL : [...TTL, [d.default_ttl, `${Math.round(d.default_ttl / 86400)} kundan keyin`]], d.default_ttl), "Yangi chatlarda avto-o'chirish", "Faqat keyin ochiladigan chatlarga ta'sir qiladi")}
@@ -227,6 +227,33 @@ window.AccountSettings = (() => {
     });
     // Tanlovlar: xato bo'lsa eski qiymat qaytadi
     const pickers = { defaultTtl: ["default_ttl", "default_ttl"], accountTtl: ["account_ttl", "account_days"], sessionsTtl: ["sessions_ttl", "session_days"] };
+    /** Istisnolar: kim har doim ko'radi, kim hech qachon. Faqat "Saqlash" bosilganda yoziladi. */
+    async function exceptions(key) {
+      const title = PRIVACY.find(([k]) => k === key)?.[1] || key, lists = { allow: [], deny: [] };
+      const sheet = K.sheet({ title: "Istisnolar", sub: title, icon: "users", cls: "rx-exc-sheet", body: K.loading("Ro'yxat olinmoqda..."), foot: '<button type="button" class="tg-btn" data-sheet-close>Bekor</button><button type="button" class="tg-btn primary" data-save disabled>Saqlash</button>' });
+      const list = (side, label, none) => `<section><h5>${label}<button type="button" class="rx-exc" data-add="${side}">Qo'shish</button></h5>${lists[side].length ? lists[side].map((p) => `<div class="rx-person">${K.avatar(p.id, p.name, { photo: p.has_photo })}<b>${esc(p.name)}</b><button type="button" class="tg-icon-btn" data-drop="${side}" data-id="${esc(p.id)}" aria-label="${esc(p.name)}: istisnodan olish" title="Istisnodan olish">${ico("close", "sm")}</button></div>`).join("") : `<p class="ak-note">${none}</p>`}</section>`;
+      const draw = () => { sheet.body.innerHTML = `<div class="rx-people">${list("allow", "Har doim ruxsat", "Hech kim qo'shilmagan.")}${list("deny", "Hech qachon", "Hech kim qo'shilmagan.")}${sheet.chats ? `<p class="ak-note">Telefonda qo'shilgan ${sheet.chats} ta guruh istisnosi o'zgarmaydi.</p>` : ""}</div>`; };
+      const load = async () => {
+        const r = await call("privacy_people", { key }); if (!sheet.open) return;
+        if (!r?.ok) { sheet.body.innerHTML = K.empty("alert", r?.error || "Istisnolar yuklanmadi", true); return; }
+        lists.allow = r.allow; lists.deny = r.deny; sheet.chats = r.chats; draw();
+      };
+      sheet.on("click", "[data-retry]", load)
+        .on("click", "[data-add]", async (b) => {
+          const side = b.dataset.add, other = side === "allow" ? "deny" : "allow";
+          const got = await window.AccountPlusSheets?.pickPeople(side === "allow" ? "Har doim ruxsat" : "Hech qachon", "Qo'shish"); if (!got || !sheet.open) return;
+          got.forEach((p) => { lists[other] = lists[other].filter((x) => String(x.id) !== p.id); if (!lists[side].some((x) => String(x.id) === p.id)) lists[side].push({ id: p.id, name: p.name, has_photo: true }); });
+          sheet.$("[data-save]").disabled = false; draw();
+        })
+        .on("click", "[data-drop]", (b) => { lists[b.dataset.drop] = lists[b.dataset.drop].filter((x) => String(x.id) !== b.dataset.id); sheet.$("[data-save]").disabled = false; draw(); })
+        .on("click", "[data-save]", async (b) => {
+          const r = await write(b, "privacy_people_set", { key, allow: lists.allow.map((x) => String(x.id)), deny: lists.deny.map((x) => String(x.id)) }, "Istisnolar saqlandi");
+          if (!r) return;
+          sheet.close(); S.privacy[key] = r.rule; if (box.open && S.now === "privacy") paint.privacy(S.turn);
+        });
+      return load();
+    }
+    box.on("click", "[data-except]", (b) => exceptions(b.dataset.except));
     box.on("change", "[data-privacy]", async (n) => {
       const key = n.dataset.privacy, r = await write(n, "privacy_set", { key, value: n.value }, "Maxfiylik saqlandi");
       if (r) S.privacy[key] = r.rule || { ...S.privacy[key], value: n.value };

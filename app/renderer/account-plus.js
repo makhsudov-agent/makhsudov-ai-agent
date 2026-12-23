@@ -28,7 +28,7 @@ window.AccountPlus = (() => {
     if (first) return true;
     X.folders = []; X.thread = X.next = X.quote = null; X.around = 0; X.seq = -1; X.pulseAt = 0; X.commands.clear();
     [X.cards, X.typing, X.online, X.pressed].forEach((x) => x.clear());
-    window.AccountPlusMedia?.reset?.();
+    window.AccountPlusMedia?.reset?.(); window.AccountRich?.reset?.();
     return false;
   }
 
@@ -39,6 +39,7 @@ window.AccountPlus = (() => {
 
   function wrapPiece(html, piece, e) {
     if (WRAP[e.t]) return WRAP[e.t][0] + html + WRAP[e.t][1];
+    if (e.t === "emoji") return window.AccountRich?.emoji(e.d, piece) || html;
     if (e.t === "spoiler") return `<span class="px-spoiler" data-px="spoiler" title="Ko'rsatish">${html}</span>`;
     if (e.t === "code") return `<code class="px-code" data-px="copy" title="Nusxalash">${html}</code>`;
     if (e.t === "mention") return `<a class="tg-link" data-px="open" data-value="${esc(e.full)}">${html}</a>`;
@@ -93,7 +94,7 @@ window.AccountPlus = (() => {
     const put = [];
     (m?.entities || []).forEach((e, i) => {
       const end = e.o + e.l;
-      const pair = TOKENS[e.t] ? [TOKENS[e.t], TOKENS[e.t]] : e.t === "pre" ? [`\`\`\`${e.lang || ""}\n`, "\n```"] : e.t === "link" ? ["[", `](${e.u})`] : e.t === "user" ? ["[", `](tg://user?id=${e.id})`] : null;
+      const pair = TOKENS[e.t] ? [TOKENS[e.t], TOKENS[e.t]] : e.t === "pre" ? [`\`\`\`${e.lang || ""}\n`, "\n```"] : e.t === "link" ? ["[", `](${e.u})`] : e.t === "user" ? ["[", `](tg://user?id=${e.id})`] : e.t === "emoji" ? ["[", `](tg://emoji?id=${e.d})`] : null;
       if (pair) put.push({ at: e.o, open: 1, len: e.l, i, s: pair[0] }, { at: end, open: 0, len: e.l, i, s: pair[1] });
       if (e.t === "quote") {
         put.push({ at: e.o, open: 2, len: e.l, i, s: "> " });
@@ -107,7 +108,7 @@ window.AccountPlus = (() => {
     for (const x of put) { out += raw.slice(at, x.at) + x.s; at = x.at; }
     return out + raw.slice(at);
   }
-  const styled = (m) => (m?.entities || []).some((e) => TOKENS[e.t] || ["pre", "link", "quote", "user"].includes(e.t));
+  const styled = (m) => (m?.entities || []).some((e) => TOKENS[e.t] || ["pre", "link", "quote", "user", "emoji"].includes(e.t));
 
   // ---------- Xabar ostidagi qismlar ----------
   const BUTTON_ICON = { url: "link", copy: "copy", inline: "send", user: "user", app: "info" };
@@ -132,7 +133,7 @@ window.AccountPlus = (() => {
     return html;
   }
   /** Imzoga qo'shiladi: shu maydonlar o'zgarsa xabar qayta chiziladi. */
-  const signature = (m) => [m.entities?.length ? JSON.stringify(m.entities) : "", m.buttons ? JSON.stringify(m.buttons) : "", m.web ? `${m.web.title}|${m.web.text}` : "", m.dice?.v ?? "", m.replies?.n ?? "", m.quote || "", m.author || "", tick(m)].join("\u0002");
+  const signature = (m) => [m.entities?.length ? JSON.stringify(m.entities) : "", m.buttons ? JSON.stringify(m.buttons) : "", m.web ? `${m.web.title}|${m.web.text}` : "", m.dice?.v ?? "", m.replies?.n ?? "", m.quote || "", m.author || "", tick(m), window.AccountRich?.signature(m) || ""].join("\u0002");
   const read = (m) => { const max = Number(bridge()?.dialog?.()?.read_out) || 0; return max > 0 && Number(idOf(m)) <= max; };
   const tick = (m) => (!m?.out || m.scheduled ? "" : read(m) ? "2" : "1");
   const tickHtml = (m) => (tick(m) === "2" ? '<span class="tg-check px-read" title="O\'qilgan"><svg viewBox="0 0 22 12" aria-hidden="true"><path d="m1.500 6.500 3.500 3.500L13 1.500M9.500 9l1 1L19 1.500"/></svg></span>' : "");
@@ -254,11 +255,12 @@ window.AccountPlus = (() => {
     box.innerHTML = m ? m.keyboard.map((row) => `<div>${row.map((b) => `<button type="button" data-plus="key" data-kind="${esc(b.k)}" data-value="${esc(b.text)}">${esc(b.text)}</button>`).join("")}</div>`).join("") : "";
   }
   /** Har bir xabarlar chizilishidan keyin. */
-  function rendered() { bars(); keyboard(); updateFormat(); }
+  function rendered() { bars(); keyboard(); updateFormat(); window.AccountRich?.rendered(); }
 
   // ---------- Bosishlar ----------
   const find = (id) => (state().messages || []).find((m) => idOf(m) === String(id));
   function messageClick(event) {
+    if (window.AccountRich?.click(event)) return true;
     const link = event.target.closest?.("[data-external]");
     if (link && telegramUrl(link.dataset.external)) { event.preventDefault(); window.AccountPlusSheets?.openLink(link.dataset.external); return true; }
     const plain = event.target.closest?.(".tg-mention");
@@ -399,10 +401,12 @@ window.AccountPlus = (() => {
       kind === "stiker" && !prot ? ["px-pack", "sticker", "Stiker to'plami"] : null,
       kind === "gif" && !prot ? ["px-gif", "gif", "GIF larga saqlash"] : null,
       (d?.is_channel || d?.is_group) && !chat().messageLink?.(m) ? ["px-link", "link", "Xabar havolasi"] : null,
+      ...(window.AccountRich?.contextItems(m) || []),
       ["px-info", "info", "Xabar ma'lumoti"],
     ].filter(Boolean);
   }
   function messageAction(action, m) {
+    if (String(action).startsWith("rx-")) return !!window.AccountRich?.messageAction(action, m);
     if (!String(action).startsWith("px-")) return false;
     const S = state(), peer = String(S.currentPeer), name = S.currentName, sheets = window.AccountPlusSheets;
     if (action === "px-quote") quoteSheet(m);

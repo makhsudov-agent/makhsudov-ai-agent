@@ -182,7 +182,7 @@ window.StudioIcons = (() => {
   const BY_EMOJI = {
     '🏠': 'home', '💬': 'chat', '💭': 'chat', '🏢': 'office', '🎙': 'mic', '🎤': 'mic', '📞': 'phone', '☎': 'phone', '📱': 'phone',
     '✈': 'send', '🚀': 'rocket', '🧠': 'brain', '🤖': 'bot', '👻': 'bot', '🧑': 'users', '👨': 'users', '👥': 'users', '👔': 'crown', '👑': 'crown',
-    '📁': 'folder', '📂': 'folder', '🗂': 'folder', '🗃': 'folder', '📊': 'chart', '📈': 'trend', '📉': 'trend', '📡': 'activity',
+    '📁': 'folder', '📂': 'folder', '🗂': 'folder', '🗃': 'folder', '📊': 'chart', '☑': 'tasks', '📈': 'trend', '📉': 'trend', '📡': 'activity',
     '🖥': 'terminal', '⚙': 'settings', '🛠': 'settings', '🔧': 'settings', '🎛': 'settings', '🔍': 'search', '⚡': 'bolt',
     '🛡': 'shield', '🩺': 'shield', '🧪': 'shield', '💻': 'code', '🎨': 'pen', '✏': 'pen', '📝': 'doc', '📄': 'doc', '📜': 'doc', '📋': 'doc',
     '🔐': 'lock', '🔒': 'lock', '🔑': 'key', '🔄': 'refresh', '🔁': 'refresh', '🧹': 'refresh', '🆕': 'spark', '✨': 'spark', '🪄': 'spark',

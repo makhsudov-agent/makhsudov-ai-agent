@@ -18,7 +18,7 @@ window.AccountViewer = (() => {
     const b = (act, icon, title, cls = "") => `<button type="button" class="tv-btn ${cls}" data-v="${act}" title="${title}" aria-label="${title}">${ico(icon)}</button>`;
     root.innerHTML = `<div class="tv-back"></div><div class="tv-stage" data-v-stage><div class="tv-media"></div></div>
       <header class="tv-top"><button type="button" class="tv-who" data-v="jump" title="Xabarga o'tish"><span class="tv-ava"></span><span><b></b><small></small></span></button><span class="tv-count"></span>
-        <div class="tv-acts">${b("out", "zoomOut", "Kichraytirish (-)", "ph")}${b("in", "zoomIn", "Kattalashtirish (+)", "ph")}${b("rotate", "rotate", "Burish (R)")}${b("forward", "forward", "Ulashish")}${b("save", "download", "Saqlash (Ctrl+S)")}${b("close", "x", "Yopish (Esc)")}</div></header>
+        <div class="tv-acts">${b("out", "zoomOut", "Kichraytirish (-)", "ph")}${b("in", "zoomIn", "Kattalashtirish (+)", "ph")}${b("rotate", "rotate", "Burish (R)")}${b("text", "doc", "Rasmdagi matn (T)", "ph")}${b("forward", "forward", "Ulashish")}${b("save", "download", "Saqlash (Ctrl+S)")}${b("close", "x", "Yopish (Esc)")}</div></header>
       ${b("prev", "prev", "Oldingi (←)", "tv-nav prev")}${b("next", "next", "Keyingi (→)", "tv-nav next")}
       <footer class="tv-bottom"><p class="tv-text" hidden></p>
         <div class="tv-ctl" hidden><button type="button" class="tv-btn" data-v="play" aria-label="Ijro / pauza"><span class="tm-i play">${ico("play")}</span><span class="tm-i pause">${ico("pause")}</span></button>
@@ -248,6 +248,7 @@ window.AccountViewer = (() => {
     else if (name === "in") zoom(V.z * 1.5); else if (name === "out") zoom(V.z / 1.5);
     else if (name === "rotate") { V.rot = (V.rot + 90) % 360; V.x = V.y = 0; layout(); }
     else if (name === "save") M.save(m, V.peer); else if (name === "retry") show(0);
+    else if (name === "text") { if (!player()) window.AccountRich?.readPhoto(V.peer, m); }
     else if (name === "forward") { close(); chat().bridge.action("forward", M.midOf(m)); }
     else if (name === "jump") { const id = M.midOf(m); close(); chat().jumpToMessage(id); }
     else if (name === "play") toggle(); else if (name === "mute") mute(); else if (name === "speed") speed(); else if (name === "pip") pip(); else if (name === "full") full();
@@ -260,7 +261,7 @@ window.AccountViewer = (() => {
     if (e.target.closest(".tv-stage, .tv-back") && !modal().classList.contains("drag")) close();
   }
   function onKey(e) {
-    if (!V.open || modal().hidden) return;
+    if (!V.open || modal().hidden || document.querySelector(".rx-over")) return; // ustidagi oyna klaviaturani o'zi oladi
     const key = e.key, low = key.toLowerCase(), v = player();
     let done = true;
     if ((e.ctrlKey || e.metaKey) && low === "s") act("save");
@@ -270,7 +271,7 @@ window.AccountViewer = (() => {
     else if (key === " " || low === "k") toggle(); else if (low === "j" && v) seek(v.currentTime - 10); else if (low === "l" && v) seek(v.currentTime + 10);
     else if (key === "ArrowUp" && v) setVolume(V.volume + 0.05); else if (key === "ArrowDown" && v) setVolume(V.volume - 0.05);
     else if (key === "+" || key === "=") zoom(V.z * 1.3); else if (key === "-") zoom(V.z / 1.3); else if (key === "0") zoom(1);
-    else if (low === "r") act("rotate"); else if (low === "m" && v) mute(); else if (low === "f") full(); else if (low === "p" && v) pip();
+    else if (low === "r") act("rotate"); else if (low === "t") act("text"); else if (low === "m" && v) mute(); else if (low === "f") full(); else if (low === "p" && v) pip();
     else if (key === "Tab") { const nodes = [...modal().querySelectorAll("button:not([disabled]), input")].filter((n) => n.offsetParent); const at = nodes.indexOf(document.activeElement); nodes[(at + (e.shiftKey ? -1 : 1) + nodes.length) % nodes.length]?.focus(); }
     else done = false;
     if (done) e.preventDefault();

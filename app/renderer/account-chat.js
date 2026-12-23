@@ -30,7 +30,7 @@
   const KINDS = {
     "rasm": ["🖼", "Rasm"], "video": ["🎬", "Video"], "ovozli xabar": ["🎤", "Ovozli xabar"], "dumaloq video": ["📹", "Dumaloq video"],
     "gif": ["🎞", "GIF"], "stiker": ["🎭", "Stiker"], "audio": ["🎵", "Audio"], "fayl": ["📄", "Fayl"],
-    "joylashuv": ["📍", "Joylashuv"], "kontakt": ["👤", "Kontakt"], "so'rovnoma": ["📊", "So'rovnoma"],
+    "joylashuv": ["📍", "Joylashuv"], "kontakt": ["👤", "Kontakt"], "so'rovnoma": ["📊", "So'rovnoma"], "vazifalar": ["☑", "Vazifalar"],
     "qo'ng'iroq": ["📞", "Qo'ng'iroq"], "video qo'ng'iroq": ["📹", "Video qo'ng'iroq"], "xizmat xabari": ["📌", "Xizmat xabari"],
   };
   const VISUAL_KINDS = new Set(["rasm", "video", "gif", "dumaloq video", "stiker"]);
@@ -702,26 +702,9 @@
     return `<button type="button" class="account-reply-quote tg-quote" data-raw-emoji data-jump-to="${esc(m.reply_to)}" title="Asl xabarga o'tish"><b>${esc(who)}</b><span>${esc(String(snippet).replace(/\s+/g, " ").slice(0, 140))}</span></button>`;
   }
 
-  function pollBlock(m) {
-    const poll = m.poll;
-    if (!poll) return "";
-    const id = messageId(m);
-    if (poll.protected) return '<div class="tg-poll tg-poll-protected">🔒 Maxfiy so\'rovnoma: variantlar ko\'rsatilmaydi</div>';
-    const answers = Array.isArray(poll.answers) ? poll.answers : [];
-    const total = Number(poll.total_voters) || 0;
-    const rows = answers.map((answer, index) => {
-      const text = typeof answer === "string" ? answer : (answer?.text || "");
-      const voters = Number(answer?.voters) || 0;
-      const chosen = !!answer?.chosen;
-      const showCount = !!poll.can_view_stats || voters > 0 || chosen;
-      return `<button type="button" class="tg-poll-option${chosen ? " chosen" : ""}" data-poll-vote="${index}" data-msg-id="${esc(id)}" ${poll.closed ? "disabled" : ""} title="${poll.closed ? "So'rovnoma yopilgan" : "Ovoz berish"}"><span>${esc(text || `Variant ${index + 1}`)}</span><small>${showCount ? `${voters}${chosen ? " · sizning ovozingiz" : ""}` : ""}</small></button>`;
-    }).join("");
-    const canStop = !!m.out && !poll.closed;
-    return `<div class="tg-poll" data-poll-id="${esc(poll.id || id)}"><div class="tg-poll-question">${esc(poll.question || "So'rovnoma")}</div><div class="tg-poll-options">${rows || '<span class="tg-poll-meta">Variantlar mavjud emas</span>'}</div><div class="tg-poll-footer"><span>${poll.closed ? "Yopilgan" : "Ovoz berish"}${total ? ` · ${total} kishi` : ""}</span>${canStop ? `<button type="button" data-live-action="poll_stop" data-msg-id="${esc(id)}">To'xtatish</button>` : ""}</div></div>`;
-  }
-
   function mediaBlock(m) {
-    if (m.poll) return pollBlock(m);
+    if (m.poll) return window.AccountRich?.poll(m) || "";
+    if (m.todo) return window.AccountRich?.todo(m) || "";
     if (!m.has_media && !m.media_kind) return "";
     const kind = String(m.media_kind || m.kind || "").toLowerCase();
     const [icon, label] = kindInfo(kind);
@@ -756,8 +739,7 @@
     tools.push(["quick-react", "😊", "Reaksiya"]);
     if (media && !prot && kind !== "matn") tools.push(["preview", "👁", "Ko'rish"], ["download", "⬇", "Yuklab olish"]);
     if (!prot) tools.push(["forward", "↗", "Forward"]);
-    if (out && !m.call) tools.push(["edit", "✏", "Tahrirlash"]);
-    if (m.poll && !m.poll.protected && !m.poll.closed) tools.push(["poll_vote", "📊", "Ovoz berish"]);
+    if (out && !m.call && !m.poll && !m.todo) tools.push(["edit", "✏", "Tahrirlash"]);
     if (m.poll && out && !m.poll.closed) tools.push(["poll_stop", "■", "So'rovnomani to'xtatish"]);
     tools.push(["more", "⋯", "Boshqa amallar"]);
     return `<span class="tg-tools account-message-actions">${tools.map(([action, icon, label]) => `<button type="button" class="tg-tool account-message-action" data-live-action="${action}" data-msg-id="${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`).join("")}</span>`;
@@ -785,7 +767,7 @@
     const author = String(m.author || "").slice(0, 24);
     const body = text ? `<div class="tg-text account-message-text" data-raw-emoji>${plus("textHtml", m, (part) => highlightDialogName(part, S.messageQuery)) || richText(text)}</div>` : (!media && m.kind && m.kind !== "matn" ? `<div class="tg-text tg-muted-text">${esc(kindInfo(m.kind)[1])}</div>` : "");
     const reactions = Array.isArray(m.reactions) && m.reactions.length
-      ? `<div class="tg-reactions" data-raw-emoji>${m.reactions.slice(0, 8).map((r) => `<button type="button" class="tg-reaction${r.mine ? " mine" : ""}" data-react="${esc(r.e)}" data-msg-id="${esc(id)}" title="${r.mine ? "Reaksiyani olib tashlash" : "Shu reaksiyani qo'yish"}">${esc(r.e)}<span>${esc(r.n || 1)}</span></button>`).join("")}</div>` : "";
+      ? `<div class="tg-reactions" data-raw-emoji>${m.reactions.slice(0, 8).map((r) => `<button type="button" class="tg-reaction${r.mine ? " mine" : ""}" ${r.d ? `data-react-doc="${esc(r.d)}"` : `data-react="${esc(r.e)}"`} data-msg-id="${esc(id)}" title="${r.mine ? "Reaksiyani olib tashlash" : "Shu reaksiyani qo'yish"}">${window.AccountRich?.reactionFace(r) ?? esc(r.e)}<span>${esc(r.n || 1)}</span></button>`).join("")}</div>` : "";
     const views = Number(m.views) > 0 ? (m.views > 9999 ? `${(m.views / 1000).toFixed(1)}K` : String(m.views)) : "";
     const meta = [
       m.scheduled ? '<span title="Rejalashtirilgan">⏰</span>' : "",
@@ -1539,7 +1521,6 @@
     closeContextMenu();
     if (plus("messageAction", action, m)) return;
     if (action === "select") return beginSelection(msgId);
-    if (action === "poll_vote") return openPollVote(m);
     if (action === "poll_stop") {
       if (!m.poll || m.poll.protected || m.poll.closed) return showToast("Bu so'rovnomani to'xtatib bo'lmaydi.", "warn");
       if (!m.out) return showToast("Faqat o'zingiz yaratgan so'rovnomani to'xtatishingiz mumkin.", "warn");
@@ -1633,9 +1614,8 @@
       !prot ? ["saved", "send", "Saqlanganlarga yuborish"] : null,
       messageLink(m) ? ["link", "link", "Xabar havolasini nusxalash"] : null,
       ["select", "check", "Xabarlarni tanlash"],
-      m.out ? ["edit", "edit", "Tahrirlash"] : null,
+      m.out && !m.poll && !m.todo ? ["edit", "edit", "Tahrirlash"] : null,
       [m.pinned ? "unpin" : "pin", "tack", m.pinned ? "Qadashni olib tashlash" : "Qadash"],
-      m.poll && !m.poll.protected && !m.poll.closed ? ["poll_vote", "chart", "Ovoz berish"] : null,
       m.poll && m.out && !m.poll.closed ? ["poll_stop", "stop", "So'rovnomani to'xtatish"] : null,
       ["reaction", "smile", "Boshqa reaksiya"],
       window.AccountFocus ? ["remind", "clock", "Eslatma qo'yish"] : null,
@@ -1921,39 +1901,6 @@
     }
   }
 
-  function openPollVote(m) {
-    const poll = m.poll;
-    if (!poll || poll.protected) return showToast("Bu so'rovnoma variantlari maxfiy.", "warn");
-    if (poll.closed) return showToast("Bu so'rovnoma yopilgan.", "info");
-    const answers = Array.isArray(poll.answers) ? poll.answers : [];
-    if (!answers.length) return showToast("So'rovnoma variantlari topilmadi.", "warn");
-    const fields = answers.map((answer, index) => {
-      const text = typeof answer === "string" ? answer : (answer?.text || `Variant ${index + 1}`);
-      const voters = Number(answer?.voters) || 0;
-      return `<label class="account-check"><input type="checkbox" id="accountPollOption${index}" ${answer?.chosen ? "checked" : ""}> ${esc(text)}${voters ? ` <small>(${voters})</small>` : ""}</label>`;
-    }).join("");
-    openModal(`So'rovnoma: ${poll.question || messageId(m)}`, `${fields}<p class="account-modal-note">${poll.multiple_choice ? "Bir nechta variantni tanlash mumkin." : "Faqat bitta variantni tanlang."} Tanlanmagan bo'lsa ovozingiz qaytariladi.</p>`, () => {
-      const options = answers.map((_answer, index) => index).filter((index) => !!el(`accountPollOption${index}`)?.checked);
-      if (!poll.multiple_choice && options.length > 1) throw new Error("Faqat bitta variantni tanlang.");
-      queueLive("poll_vote", { peer: S.currentPeer, msgId: messageId(m), options }, `Ovoz berish: #${messageId(m)} [${options.join(", ")}]`);
-    });
-  }
-
-  function openPoll() {
-    closePopovers();
-    if (!S.currentPeer) return showToast("Avval suhbatni tanlang.", "warn");
-    openModal("So'rovnoma yaratish", `
-      <label>Savol <input id="accountLiveQuestion" maxlength="300" placeholder="Savolni yozing"></label>
-      <label>Variantlar (har biri yangi qatorda) <textarea id="accountLiveOptions" placeholder="Ha\nYo'q"></textarea></label>
-      <label class="account-check"><input type="checkbox" id="accountLiveMultiple"> Bir nechta variantni tanlash mumkin</label>`,
-    () => {
-      const question = modalValue("accountLiveQuestion").trim();
-      const options = modalValue("accountLiveOptions").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-      if (!question || options.length < 2) throw new Error("Savol va kamida 2 ta variant kiriting.");
-      queueLive("poll", { peer: S.currentPeer, question, options, multiple_choice: !!el("accountLiveMultiple")?.checked }, `So'rovnoma: ${question}`);
-    });
-  }
-
   function openContact() {
     closePopovers();
     if (!S.currentPeer) return showToast("Avval suhbatni tanlang.", "warn");
@@ -2129,13 +2076,6 @@
         toggleSelection(select.dataset.selectMessage);
         return;
       }
-      const pollVote = event.target.closest("[data-poll-vote]");
-      if (pollVote) {
-        event.preventDefault();
-        const pollMessage = S.messages.find((row) => messageId(row) === pollVote.dataset.msgId);
-        if (pollMessage) openPollVote(pollMessage);
-        return;
-      }
       if (plus("messageClick", event)) return;
       const link = event.target.closest("[data-external]");
       if (link) {
@@ -2289,7 +2229,8 @@
     el("btnAccountAttach")?.addEventListener("click", () => (window.AccountAttach ? window.AccountAttach.pick() : attachFile()));
     el("btnAccountMediaStudio")?.addEventListener("click", openMediaStudio);
     el("btnAccountStories")?.addEventListener("click", () => openStories().catch((e) => showToast(e.message || "Istoriyalarni yuklashda xato", "error")));
-    el("btnAccountPoll")?.addEventListener("click", openPoll);
+    el("btnAccountPoll")?.addEventListener("click", () => window.AccountRich?.openPoll());
+    el("btnAccountTodo")?.addEventListener("click", () => window.AccountRich?.openTodo());
     el("btnAccountContact")?.addEventListener("click", openContact);
     el("btnAccountLocation")?.addEventListener("click", openLocation);
     el("btnAccountReplyCancel")?.addEventListener("click", clearReply);
@@ -2363,7 +2304,7 @@
     messageLink, selectedIds, toggleSelection, clearSelection,
     // account-plus*.js uchun ichki ko'prik
     bridge: {
-      S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: setPending,
+      S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: setPending, live: queueLive,
       action: openMessageAction, send: requestSend, isProtected, stage: stageMedia, clearAttachment, unconfirm: hideConfirm, insert: insertAtCursor, status: (text) => setText("accountLiveStatus", text),
       /** Yozilgan matn fayllar bilan ketdi: yozish maydoni, javob va vaqt tozalanadi. */
       taken: (text) => {

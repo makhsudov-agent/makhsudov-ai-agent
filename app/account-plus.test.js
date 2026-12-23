@@ -45,8 +45,8 @@ function load() {
 function lists() {
   const { PLUS_TOOLS } = require('../bot/lib/account-plus');
   const js = (kind) => Object.entries(PLUS_TOOLS).filter(([, k]) => k === kind).map(([n]) => n).sort();
-  assert.deepStrictEqual(js('read'), python('READ', ['account_plus.py', 'READ'], ['account_groups.py', 'GROUP_READ'], ['account_media.py', 'MEDIA_READ'], ['account_viewer.py', 'VIEW_READ'], ['account_settings.py', 'SETTINGS_READ'], ['account_upload.py', 'UPLOAD_READ']));
-  assert.deepStrictEqual(js('write'), python('WRITE', ['account_plus.py', 'WRITE'], ['account_groups.py', 'GROUP_WRITE'], ['account_media.py', 'MEDIA_WRITE'], ['account_viewer.py', 'VIEW_WRITE'], ['account_settings.py', 'SETTINGS_WRITE'], ['account_upload.py', 'UPLOAD_WRITE']));
+  assert.deepStrictEqual(js('read'), python('READ', ['account_plus.py', 'READ'], ['account_groups.py', 'GROUP_READ'], ['account_media.py', 'MEDIA_READ'], ['account_viewer.py', 'VIEW_READ'], ['account_settings.py', 'SETTINGS_READ'], ['account_upload.py', 'UPLOAD_READ'], ['account_rich.py', 'RICH_READ']));
+  assert.deepStrictEqual(js('write'), python('WRITE', ['account_plus.py', 'WRITE'], ['account_groups.py', 'GROUP_WRITE'], ['account_media.py', 'MEDIA_WRITE'], ['account_viewer.py', 'VIEW_WRITE'], ['account_settings.py', 'SETTINGS_WRITE'], ['account_upload.py', 'UPLOAD_WRITE'], ['account_rich.py', 'RICH_WRITE']));
   // Ekrandagi chaqiruvlar: nomi bor va yozish amali K.tool orqali tasdiqsiz ketmaydi
   const files = ['account-plus.js', 'account-plus-sheets.js', 'account-plus-group.js', 'account-plus-media.js'];
   const known = new Set([...Object.keys(PLUS_TOOLS)]);

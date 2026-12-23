@@ -13,6 +13,7 @@ ENTITY_KINDS = {
     "MessageEntityUrl": "url", "MessageEntityMention": "mention", "MessageEntityMentionName": "user",
     "MessageEntityHashtag": "hashtag", "MessageEntityCashtag": "hashtag", "MessageEntityBotCommand": "command",
     "MessageEntityEmail": "email", "MessageEntityPhone": "phone",
+    "MessageEntityCustomEmoji": "emoji",
 }
 
 
@@ -38,8 +39,33 @@ def entities(message: Any) -> list[dict]:
             row["lang"] = str(e.language)[:30]
         elif kind == "quote" and getattr(e, "collapsed", False):
             row["c"] = 1
+        elif kind == "emoji":
+            row["d"] = str(e.document_id)
         out.append(row)
     return out
+
+
+def todo_list(message: Any) -> dict | None:
+    """Vazifalar ro'yxati (checklist): bajarilgani va kim bajargani."""
+    media = getattr(message, "media", None)
+    if type(media).__name__ != "MessageMediaToDo":
+        return None
+    from live_actions import _protected_message
+    if _protected_message(message):
+        return {"protected": True}
+    done = {c.id: c for c in media.completions or []}
+    names = {}
+    for x in done.values():
+        who = _peer_id(x.completed_by)
+        found = getattr(message, "_entities", None) or {}
+        entity = found.get(who) if isinstance(found, dict) else None
+        names[x.id] = str(getattr(entity, "first_name", None) or getattr(entity, "title", None) or "")[:40]
+    mine = bool(getattr(message, "out", False))
+    locked = type(getattr(message, "fwd_from", None)).__name__ == "MessageFwdHeader"
+    return {"title": _text(media.todo.title)[:255], "append": not locked and (mine or bool(media.todo.others_can_append)),
+            "complete": not locked and (mine or bool(media.todo.others_can_complete)),
+            "items": [{"id": int(i.id), "text": _text(i.title)[:200], **({"done": True, "by": names[i.id], "at": int(done[i.id].date.timestamp()) if done[i.id].date else 0} if i.id in done else {})}
+                      for i in (media.todo.list or [])[:60]]}
 
 
 BUTTON_KINDS = {
@@ -151,6 +177,9 @@ def message_extras(message: Any) -> dict:
     details = media_details(message)
     if details:
         out["av"] = details
+    todo = todo_list(message)
+    if todo:
+        out["todo"] = todo
     web = web_preview(message)
     if web:
         out["web"] = web

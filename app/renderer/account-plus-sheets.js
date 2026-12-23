@@ -333,6 +333,7 @@ window.AccountPlusSheets = (() => {
     menu(anchor, [
       d.forum ? ["hash", "Mavzular", topics] : null,
       room && inside ? ["users", d.is_channel && !d.is_group ? "Kanalni boshqarish" : "Guruh va a'zolar", () => window.AccountPlusGroup?.open({ peer, name })] : null,
+      room && (d.admin || d.creator) && d.is_channel ? ["trend", "Statistika", () => window.AccountStats?.open({ peer, name })] : null,
       d.is_bot || d.is_group ? ["terminal", "Bot buyruqlari", commands] : null, "-",
       ["calendar", "Sanaga o'tish", dateJump], ["tack", "Qadalgan xabarlar", pinned],
       d.is_group ? ["bell", "Meni eslatganlar", () => messageList({ title: "Meni eslatganlar", icon: "bell", tool: "mentions", none: "O'qilmagan eslatma yo'q." })] : null,

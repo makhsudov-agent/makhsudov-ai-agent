@@ -38,6 +38,7 @@ window.AccountSticker = (() => {
     const anim = window.lottie.loadAnimation({ container: el, renderer: "svg", loop: true, autoplay: false, animationData: data, rendererSettings: { progressiveLoad: true } });
     el.play = async () => { if (still()) anim.goToAndStop(0, true); else anim.play(); };
     el.pause = () => anim.pause();
+    el.destroy = () => anim.destroy();
     return el;
   }
   return { element, clean, unpack };

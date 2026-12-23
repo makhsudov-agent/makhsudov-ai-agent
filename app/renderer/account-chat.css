@@ -557,15 +557,3 @@
 .account-message.selected .tg-bubble { outline: 2px solid var(--tg-accent); outline-offset: 2px; }
 
 /* Telegram poll: variantlar va natijalar chat ichida */
-.tg-poll { display: grid; gap: 7px; min-width: min(320px, 62vw); margin: 3px 0 5px; }
-.tg-poll-question { color: var(--ink-primary); font-size: 13.5px; font-weight: 700; line-height: 1.35; }
-.tg-poll-meta { color: var(--ink-muted); font-size: 10.5px; }
-.tg-poll-options { display: grid; gap: 5px; }
-.tg-poll-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-surface); color: var(--ink-primary); text-align: left; cursor: pointer; }
-.tg-poll-option:hover:not(:disabled), .tg-poll-option.chosen { border-color: var(--tg-accent); background: var(--tg-accent-soft, rgba(56, 189, 248, .1)); }
-.tg-poll-option:disabled { cursor: default; opacity: .82; }
-.tg-poll-option > span:first-child { overflow: hidden; text-overflow: ellipsis; }
-.tg-poll-option > small { flex: none; color: var(--ink-muted); font-size: 10.5px; }
-.tg-poll-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink-muted); font-size: 10.5px; }
-.tg-poll-footer button { padding: 3px 7px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--ink-secondary); cursor: pointer; }
-.tg-poll-protected { color: var(--ink-muted); font-size: 12px; }

@@ -172,35 +172,28 @@ class SettingsMixin:
         found = await asyncio.gather(*[self._maybe(GetPrivacyRequest(getattr(t, f"InputPrivacyKey{n}")())) for n in PRIVACY.values()])
         return {"rules": {k: privacy_value(v.rules) for k, v in zip(PRIVACY, found) if v is not None}}
 
-    async def _privacy_set(self, _peer, body):
-        from telethon import utils
+    @staticmethod
+    def _privacy_key(body):
         from telethon.tl import types as t
-        from telethon.tl.functions.account import GetPrivacyRequest, SetPrivacyRequest
-        name, value = PRIVACY.get(str(body.get("key") or "")), str(body.get("value") or "")
+        name = PRIVACY.get(str(body.get("key") or ""))
         if not name:
             raise ToolError("Maxfiylik turi noto'g'ri.")
+        return getattr(t, f"InputPrivacyKey{name}")()
+
+    @staticmethod
+    def _privacy_row(rules):
+        return privacy_value(rules)
+
+    async def _privacy_set(self, _peer, body):
+        from telethon.tl.functions.account import GetPrivacyRequest, SetPrivacyRequest
+        from account_rich import privacy_rules
+        key, value = self._privacy_key(body), str(body.get("value") or "")
         if value not in ("everybody", "contacts", "nobody"):
             raise ToolError("Qiymat noto'g'ri.")
-        if name == "AddedByPhone" and value == "nobody":
+        if type(key).__name__ == "InputPrivacyKeyAddedByPhone" and value == "nobody":
             raise ToolError("Raqam orqali topishni Telegram faqat «Hamma» yoki «Kontaktlar» qilib beradi.")
-        key = getattr(t, f"InputPrivacyKey{name}")()
-        now = await self.client(GetPrivacyRequest(key))
-        people = {x.id: x for x in now.users}
         # Istisnolar (alohida ruxsat berilgan yoki taqiqlangan odamlar) saqlanib qoladi
-        rules = []
-        for rule in now.rules:
-            kind = type(rule).__name__
-            if kind in ("PrivacyValueAllowUsers", "PrivacyValueDisallowUsers"):
-                users = [utils.get_input_user(people[i]) for i in rule.users if i in people]
-                if users:
-                    rules.append(getattr(t, f"Input{kind}")(users=users))
-            elif kind in ("PrivacyValueAllowChatParticipants", "PrivacyValueDisallowChatParticipants"):
-                rules.append(getattr(t, f"Input{kind}")(chats=list(rule.chats)))
-        rules.append({"everybody": t.InputPrivacyValueAllowAll, "contacts": t.InputPrivacyValueAllowContacts,
-                      "nobody": t.InputPrivacyValueDisallowAll}[value]())
-        if value == "contacts":
-            rules.append(t.InputPrivacyValueDisallowAll())
-        done = await self.client(SetPrivacyRequest(key=key, rules=rules))
+        done = await self.client(SetPrivacyRequest(key=key, rules=privacy_rules(await self.client(GetPrivacyRequest(key)), value)))
         return {"rule": privacy_value(done.rules)}
 
     async def _sessions(self, _peer, _body):

@@ -1,4 +1,4 @@
-# Telegram bilan solishtirish (4.6.0)
+# Telegram bilan solishtirish (4.7.0)
 
 Asos: Telegram'ning rasmiy yangiliklar sahifasi (telegram.org/blog) va Telegram Desktop'ning ma'lum imkoniyatlari.
 Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'shimchasi bor, **Qisman** = asosiysi bor, **Yo'q** = hali qilinmagan.
@@ -13,9 +13,9 @@ Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'
 | Qoralama qurilmalar orasida | Bor | Teng |
 | Tarjima | AI tarjima, ohang, qisqartirish, javob taklifi | Ustun |
 | O'chirilgan va tahrirlangan xabarlar arxivi | Bor (himoyalanganlari bundan mustasno) | Ustun |
-| So'rovnoma | Oddiy, ovoz berish, yopish | Qisman: yangi turlari yo'q |
-| Maxsus (Premium) emoji | Oddiy emoji ko'rinadi | Yo'q |
-| Vazifa ro'yxati (checklist) | Eslatma va vazifalar bor, Telegram turi yo'q | Yo'q |
+| So'rovnoma | Viktorina, bir nechta tanlov, variant qo'shish, muddat, yashirin natija, ovoz berganlar, ovozni qaytarish | Teng (rasmli variant yaratish yo'q) |
+| Maxsus (Premium) emoji | Xabar va reaksiyada harakatli; borini nusxalab yuborish mumkin | Qisman: tanlash oynasi yo'q |
+| Vazifa ro'yxati (checklist) | Ko'rish, yaratish, belgilash, vazifa qo'shish (Telegram yaratishni Premium hisobga beradi) | Teng |
 
 ## 2. Fayl yuborish
 | Telegram | Bizda | Holat |
@@ -34,7 +34,7 @@ Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'
 | Kattalashtirish, surish, burish, oldingi va keyingi | Bor | Teng |
 | Video: oqim, tezlik, kichik oyna, to'liq ekran | Bor | Teng |
 | Saqlash, ulashish, xabarga o'tish | Bor | Teng |
-| Rasmdagi matnni o'qish | Alohida tugma yo'q | Yo'q |
+| Rasmdagi matnni o'qish | Bor: o'zbek (lotin), rus, ingliz; kompyuterning o'zida o'qiladi | Teng |
 
 ## 4. Ovoz va qo'shiq
 | Telegram | Bizda | Holat |
@@ -68,13 +68,14 @@ Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'
 |---|---|---|
 | Ochish, tahrirlash, a'zolar, huquqlar, adminlar, cheklash | Bor | Teng |
 | Mavzular, izohlar, sekin rejim, taklif havolalari, qo'shilish so'rovlari, amallar jurnali | Bor | Teng |
-| Statistika, taklif qilingan postlar, kanalga shaxsiy xabar, hamjamiyatlar | Alohida bo'lim yo'q | Yo'q |
+| Kanal, guruh va post statistikasi | Bor: jonli grafiklar (Telegram statistikani faqat yetarlicha katta kanalga beradi) | Teng |
+| Taklif qilingan postlar, kanalga shaxsiy xabar, hamjamiyatlar | Alohida bo'lim yo'q | Yo'q |
 
 ## 8. Sozlamalar
 | Telegram | Bizda | Holat |
 |---|---|---|
 | Profil, rasm, username, tug'ilgan kun | Bor | Teng |
-| Maxfiylik qoidalari, bloklanganlar | Bor; ayrim odamlar istisnosi saqlanadi, bu yerda tahrirlanmaydi | Qisman |
+| Maxfiylik qoidalari, bloklanganlar | Bor; ayrim odamlar istisnosi ham tahrirlanadi | Teng |
 | Qurilmalar, sessiya muddati | Bor | Teng |
 | Bildirishnoma, avto o'chirish, xotira, chat ko'rinishi | Bor | Teng |
 | Ikki bosqichli parol, passkey, raqamni almashtirish | Faqat holati ko'rinadi: xavfsizlik uchun Telegram'ning o'zida qilinadi | Yo'q (ataylab) |
@@ -93,7 +94,7 @@ Belgilar: **Teng** = Telegram'dagidek ishlaydi, **Ustun** = Telegram'da yo'q qo'
 AI yordamchi va avtomatik qoidalar, yashirin o'qish rejimi, o'chirilgan xabarlar arxivi, e'tibor markazi, yuborishdan oldingi tasdiq, qayta urinadigan fayl yuborish.
 
 ## Keyingi navbat
-1. Maxsus emoji. 2. Vazifa ro'yxati va yangi so'rovnomalar. 3. Kanal statistikasi. 4. Guruh qo'ng'iroqlari.
+1. Guruh qo'ng'iroqlari va jonli efir. 2. Premium emoji tanlash oynasi. 3. Videoni kesish. 4. Taklif qilingan postlar.
 
 ## Tekshiruv chegarasi
 Bu jadval kod, avtomatik sinovlar va namunaviy ma'lumotli oyna asosida tuzilgan. Haqiqiy hisobdan hech kimga sinov xabari yuborilmagan.

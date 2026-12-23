@@ -207,6 +207,8 @@ class Ghost:
             return "kontakt"
         if m.poll:
             return "so'rovnoma"
+        if type(getattr(m, "media", None)).__name__ == "MessageMediaToDo":
+            return "vazifalar"
         return "matn"
 
     @staticmethod
@@ -223,7 +225,7 @@ class Ghost:
         results_object = getattr(media, "results", None)
         result_rows = list(getattr(results_object, "results", None) or [])
         answers = []
-        for index, answer in enumerate(list(getattr(poll, "answers", None) or [])[:10]):
+        for index, answer in enumerate(list(getattr(poll, "answers", None) or [])[:32]):
             option = getattr(answer, "option", None)
             result = next((row for row in result_rows if getattr(row, "option", None) == option), None)
             answers.append({
@@ -244,7 +246,21 @@ class Ghost:
             "revoting_disabled": bool(getattr(poll, "revoting_disabled", False)),
             "total_voters": int(getattr(results_object, "total_voters", 0) or 0),
             "can_view_stats": bool(getattr(results_object, "can_view_stats", False)),
+            "public": bool(getattr(poll, "public_voters", False)),
+            "open": bool(getattr(poll, "open_answers", False)),
+            "shuffle": bool(getattr(poll, "shuffle_answers", False)),
+            "hidden": bool(getattr(poll, "hide_results_until_close", False)),
+            "close_at": Ghost._close_at(poll, m),
+            # Izoh faqat ovoz berilgach yoki yopilgach keladi: javobni oldindan aytib qo'ymaydi
+            "solution": str(getattr(results_object, "solution", None) or "")[:400],
         }
+
+    @staticmethod
+    def _close_at(poll, m):
+        date, period = getattr(poll, "close_date", None), getattr(poll, "close_period", None)
+        if date:
+            return int(date if isinstance(date, int) else date.timestamp())
+        return int(m.date.timestamp()) + int(period) if isinstance(period, int) and period and getattr(m, "date", None) else 0
 
     @staticmethod
     def _service(m):
@@ -482,8 +498,9 @@ class Ghost:
         for r in list(results)[:8]:
             reaction = getattr(r, "reaction", None)
             emoji = getattr(reaction, "emoticon", None) or ("⭐" if type(reaction).__name__ == "ReactionPaid" else "•")
+            custom = getattr(reaction, "document_id", None)
             rows.append({"e": str(emoji)[:8], "n": int(getattr(r, "count", 0) or 0),
-                         "mine": getattr(r, "chosen_order", None) is not None})
+                         "mine": getattr(r, "chosen_order", None) is not None, **({"d": str(custom)} if isinstance(custom, int) else {})})
         return rows
 
     @staticmethod

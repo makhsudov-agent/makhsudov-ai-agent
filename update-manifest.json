@@ -1,26 +1,23 @@
 {
-  "latestVersion": "4.6.0",
-  "currentVersion": "4.6.0",
-  "releaseName": "Makhsudov AI Agent 4.6.0",
+  "latestVersion": "4.7.0",
+  "currentVersion": "4.7.0",
+  "releaseName": "Makhsudov AI Agent 4.7.0",
   "releaseDate": "2026-12-23",
   "minAppVersion": "1.0.0",
-  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v4.6.0/Makhsudov-AI-Agent-Setup-4.6.0.exe",
-  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v4.6.0",
+  "downloadUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/download/v4.7.0/Makhsudov-AI-Agent-Setup-4.7.0.exe",
+  "releasesUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/tag/v4.7.0",
   "manifestUrl": "https://github.com/makhsudov-agent/makhsudov-ai-agent/releases/latest/download/update-manifest.json",
   "assetSize": "",
   "assetBytes": 0,
   "sha256": "",
   "urgent": false,
   "changelog": [
-    "Telegram media: rasm, video, GIF, harakatli stiker, albom, dumaloq video va fayllar chatning o'zida. Katta videolar oqim bilan ochiladi.",
-    "Yangi media ko'rish oynasi: kattalashtirish, aylantirish, keyingisiga o'tish, video tezligi, kichik oyna, to'liq ekran.",
-    "Ovoz va qo'shiq pleyeri: to'lqin, tezlik, navbat, takrorlash, aralash tartib, ovoz balandligi. Boshqa chatga o'tsangiz ham to'xtamaydi.",
-    "Ovozli va dumaloq video xabar: yozish, pauza, eshitib ko'rish, kesish, bir martalik qilib yuborish.",
-    "Fayl yuborish: sudrab tashlash, buferdan qo'yish, bir nechta fayl va albom, 2 GB gacha, foiz bilan, uzilsa davom ettirish.",
-    "Bir necha suhbatga birdan ulashish: izoh qo'shish, muallifni yoki izohni yashirish.",
-    "Telegram sozlamalari: profil va rasm, maxfiylik, qurilmalar, bildirishnomalar, xotira, chat ko'rinishi, bloklanganlar.",
-    "Hamma suhbatlar bo'yicha umumiy qidiruv.",
-    "Yangilanish: yangi versiya chiqqanda dastur o'zi xabar beradi, bir bosishda yuklab oladi, tekshiradi va o'rnatadi.",
-    "Ovozli va video qo'ng'iroqlar, jildlar, mavzular, izohlar, hikoyalar, guruh boshqaruvi, bir nechta hisob."
+    "Harakatli Premium emoji: xabarda, izohda va reaksiyada asl ko'rinishida chiqadi.",
+    "Yangi so'rovnomalar: natija ustunlari, bir nechta tanlov, viktorina va izohi, kim nimani tanlagani, variant qo'shish, muddat, ovozni qaytarib olish.",
+    "Vazifalar ro'yxati: yaratish, belgilash, yangi vazifa qo'shish, kim bajargani.",
+    "Kanal, guruh va post statistikasi: o'sish, ko'rishlar, faol soatlar, manbalar, eng faol a'zolar. Grafiklar jonli.",
+    "Rasmdagi matnni o'qish: o'zbek, rus va ingliz tilida, rasm kompyuterdan chiqmaydi.",
+    "Maxfiylik istisnolari: kimga doim ruxsat, kimga hech qachon.",
+    "Yorug' mavzuda bildirishnoma matni ko'rinmasligi tuzatildi."
   ]
 }

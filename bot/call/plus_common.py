@@ -67,6 +67,20 @@ def card(e: Any) -> dict:
 
 
 ERRORS = (
+    ("PollVoteRequired", "Natijani ko'rish uchun avval o'zingiz ovoz berishingiz kerak."),
+    ("PollQuestionInvalid", "So'rovnoma savoli noto'g'ri."),
+    ("PollAnswer", "So'rovnoma variantlari noto'g'ri yoki juda ko'p."),
+    ("PollOption", "So'rovnoma varianti noto'g'ri."),
+    ("BroadcastPublicVoters", "Kanalda so'rovnoma faqat anonim bo'ladi."),
+    ("QuizCorrect", "Viktorinaning to'g'ri javobi noto'g'ri belgilangan."),
+    ("QuizMultiple", "Telegram viktorinada bir nechta javobni qabul qilmadi."),
+    ("TodoItemDuplicate", "Ro'yxat hozirgina o'zgargan. Yana bir marta urinib ko'ring."),
+    ("Todo", "Telegram vazifalar ro'yxatini qabul qilmadi."),
+    ("GraphExpired", "Grafik eskirgan. Statistikani qayta oching."),
+    ("GraphInvalidReload", "Grafik eskirgan. Statistikani qayta oching."),
+    ("ReactionInvalid", "Bu suhbatda bunday reaksiyaga ruxsat yo'q."),
+    ("ReactionsTooMany", "Bu xabarda reaksiya turlari chegarasiga yetgan."),
+    ("DocumentInvalid", "Bu Premium emoji topilmadi yoki bu suhbatda taqiqlangan."),
     ("Premium", "Bu imkoniyat Telegram Premium talab qiladi."),
     ("ChatAdminRequired", "Buning uchun suhbatda admin huquqi kerak."),
     ("RightForbidden", "Bu hisobda yetarli admin huquqi yo'q."),
