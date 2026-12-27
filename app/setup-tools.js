@@ -73,9 +73,9 @@ function runCommand(command, args, env = process.env) {
   }
 }
 
-function which(bin, env = process.env) {
+function which(bin, env = process.env, run = spawnSync) {
   const win = process.platform === 'win32';
-  const r = spawnSync(win ? 'where' : 'which', win ? [bin] : ['-a', bin], {
+  const r = run(win ? 'where' : 'which', win ? [bin] : ['-a', bin], {
     encoding: 'utf8', timeout: 4000, windowsHide: true, env, stdio: ['ignore', 'pipe', 'ignore'],
   });
   if (r.error || r.status !== 0) return '';
@@ -130,14 +130,34 @@ async function checkToolAsync(def, env = process.env, home = os.homedir()) {
   return { ok: false, path: '', prefix: [], version: '', error: 'dastur topilmadi' };
 }
 
-/** Winget'ni System32'dan absolu yo'l bilan ochish: packaged Electron PATH'ga bog'liq bo'lmasin. */
-function wingetPath(env = process.env) {
+const APPINSTALLER_WINGET_QUERY = "$ErrorActionPreference = 'Stop'; $packages = @(); " +
+  "try { $packages += @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop) } catch { } " +
+  "try { $packages += @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -AllUsers -ErrorAction Stop) } catch { } " +
+  "foreach ($package in $packages) { try { $candidate = Join-Path $package.InstallLocation 'winget.exe'; " +
+  "if (Test-Path $candidate) { [Console]::Out.Write($candidate); break } } catch { } }; exit 0";
+
+/** Find Winget in the App Installer install directory, including elevated and custom-PATH processes. */
+function wingetPathFromAppInstaller(env = process.env, run = spawnSync) {
+  if (process.platform !== 'win32') return '';
+  const systemPowerShell = path.join(pathVars(env).systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const command = isFile(systemPowerShell) ? systemPowerShell : 'powershell.exe';
+  const r = run(command, ['-NoProfile', '-NonInteractive', '-Command', APPINSTALLER_WINGET_QUERY], {
+    encoding: 'utf8', timeout: 8000, windowsHide: true, env,
+  });
+  if (!r || r.error || r.status !== 0) return '';
+  return String(r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((p) => isFile(p)) || '';
+}
+
+/** Resolve Winget from System32, the user alias, PATH, or App Installer. */
+function wingetPath(env = process.env, run = spawnSync) {
   const vars = pathVars(env);
   const system = path.join(vars.systemRoot, 'System32', 'winget.exe');
   if (isFile(system)) return system;
   const alias = path.join(vars.local, 'Microsoft', 'WindowsApps', 'winget.exe'); // Windows 10/11 dagi odatiy joyi
   try { if (fs.lstatSync(alias)) return alias; } catch { /* yo'q */ }
-  return which('winget', env);
+  const found = which('winget', env, run);
+  if (found) return found;
+  return wingetPathFromAppInstaller(env, run);
 }
 
 function wingetInstallArgs(id, { location = '' } = {}) {
@@ -181,6 +201,6 @@ async function waitForTool(def, { timeoutMs = 30000, intervalMs = 1000, env = pr
 }
 
 module.exports = {
-  TOOL_DEFS, candidatePaths, checkTool, checkToolAsync, toolStatus, wingetPath, wingetInstallArgs,
+  TOOL_DEFS, candidatePaths, checkTool, checkToolAsync, toolStatus, wingetPath, wingetPathFromAppInstaller, wingetInstallArgs,
   refreshWindowsPath, waitForTool, runCommand, which,
 };

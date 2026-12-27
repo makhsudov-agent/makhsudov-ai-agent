@@ -16,9 +16,15 @@ window.StudioIcons = (() => {
     dice: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
     back: 'M19 12H5M11 6l-6 6 6 6',
     next: 'M9 5l7 7-7 7',
+    prev: 'M15 5l-7 7 7 7',
+    bookmark: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z',
     story: 'M12 21a9 9 0 0 1 0-18M15.500 3.700a9 9 0 0 1 3.300 2.400M20.700 9.800a9 9 0 0 1 0 4.400M18.800 17.900a9 9 0 0 1-3.300 2.400M12 8.500v7M8.500 12h7',
     logout: 'M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9',
     users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.3 2.7-6 6-6s6 2.700 6 6M16 4.500a3.500 3.500 0 0 1 0 6.400M18 14.500c1.800.900 3 2.900 3 5.500',
+    layers: 'M12 3 3 8l9 5 9-5zM3 12.500l9 5 9-5M3 17l9 5 9-5',
+    grid: 'M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z',
+    list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+    folderPlus: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.500v5M9.500 13h5',
     folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     chart: 'M4 20h16M6 20v-6h3v6M11 20V9h3v11M16 20V4h3v16',
     terminal: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 9l3 3-3 3M13 15h4',
@@ -45,6 +51,7 @@ window.StudioIcons = (() => {
     restore: 'M8 8h11v11H8zM5 16V5h11',
     check: 'M5 12l4 4L19 6',
     x: 'M6 6l12 12M18 6 6 18',
+    plus: 'M12 5v14M5 12h14',
     alert: 'M12 3 2.5 20h19zM12 9v5M12 17h.01',
     info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7h.01',
     download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
@@ -104,6 +111,20 @@ window.StudioIcons = (() => {
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     smile: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 14a5 5 0 0 0 8 0M9 9h.01M15 9h.01',
+    rotate: 'M20 11a8 8 0 1 0-2.300 5.700M20 4v7h-7',
+    zoomIn: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20.500 20.500 16 16M11 8v6M8 11h6',
+    zoomOut: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20.500 20.500 16 16M8 11h6',
+    expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+    pip: 'M3 5h18v14H3zM12 12h7v5h-7z',
+    shuffle: 'M17 4l3 3-3 3M17 14l3 3-3 3M4 7h3c6 0 5 10 11 10h2M4 17h3c1.800 0 3-.900 3.900-2.200M13.300 9C14.300 7.700 15.700 7 18 7h2',
+    repeat: 'M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4',
+    skipNext: 'M6 5l9 7-9 7zM18 5v14',
+    skipBack: 'M18 5l-9 7 9 7zM6 5v14',
+    devices: 'M3 5h13v9H3zM7 18h5M18 9h3v10h-5v-3',
+    camSwitch: 'M4 8h4l1.500-3h5L16 8h4v11H4zM9 13a3 3 0 0 1 5-1.500M15 14a3 3 0 0 1-5 1.500',
+    jump: 'M5 4h14v11H9l-4 4zM9 9h6M12 6.500v5',
+    palette: 'M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2.200-.5-1.300.300-2.800 2-2.800H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10zM7.500 11h.01M11 7.500h.01M15.500 8.500h.01',
   };
 
   function glyph(g, name, size, width) {
@@ -160,12 +181,13 @@ window.StudioIcons = (() => {
   };
   const VIEW_ICONS = Object.fromEntries(Object.entries(VIEWS).map(([key, value]) => [key, value[0]]));
   const AGENTS = { jarvis: 'brain', kibriddin: 'crown', reception: 'user', peter: 'doc', mark: 'pen', jackson: 'code', tester: 'shield', 'abbos-marketing': 'trend', gemini: 'bolt' };
+  const AGENT_AVATAR = { ...AGENTS, boss: 'crown', akkaunt: 'send' };
   const RAW = '[data-raw-emoji]';
   const LEAD = /^[\s\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u20e3\u200d\ufe0f◉✓✔↩↗↶⋯]+/u;
   const BY_EMOJI = {
     '🏠': 'home', '💬': 'chat', '💭': 'chat', '🏢': 'office', '🎙': 'mic', '🎤': 'mic', '📞': 'phone', '☎': 'phone', '📱': 'phone',
     '✈': 'send', '🚀': 'rocket', '🧠': 'brain', '🤖': 'bot', '👻': 'bot', '🧑': 'users', '👨': 'users', '👥': 'users', '👔': 'crown', '👑': 'crown',
-    '📁': 'folder', '📂': 'folder', '🗂': 'folder', '🗃': 'folder', '📊': 'chart', '📈': 'trend', '📉': 'trend', '📡': 'activity',
+    '📁': 'folder', '📂': 'folder', '🗂': 'folder', '🗃': 'folder', '📊': 'chart', '☑': 'tasks', '📈': 'trend', '📉': 'trend', '📡': 'activity',
     '🖥': 'terminal', '⚙': 'settings', '🛠': 'settings', '🔧': 'settings', '🎛': 'settings', '🔍': 'search', '⚡': 'bolt',
     '🛡': 'shield', '🩺': 'shield', '🧪': 'shield', '💻': 'code', '🎨': 'pen', '✏': 'pen', '📝': 'doc', '📄': 'doc', '📜': 'doc', '📋': 'doc',
     '🔐': 'lock', '🔒': 'lock', '🔑': 'key', '🔄': 'refresh', '🔁': 'refresh', '🧹': 'refresh', '🆕': 'spark', '✨': 'spark', '🪄': 'spark',
@@ -309,7 +331,7 @@ window.StudioIcons = (() => {
   }
 
   function scan(root = document) {
-    decorateHeaders(root); replaceTiles(root); replaceLeading(root); replaceClassIcons(root); replaceOptions(root); replaceInline(root);
+    decorateHeaders(root); replaceTiles(root); replaceLeading(root); replaceClassIcons(root); hydrateAvatars(root); replaceOptions(root); replaceInline(root);
   }
 
   function decorate() {
@@ -339,5 +361,39 @@ window.StudioIcons = (() => {
     else { decorate(); later(); }
   }
 
-  return { tile, svg, views: VIEWS, tileEl, glyphs: Object.keys(GLYPHS), paths: GLYPHS, refresh: scan, iconName: emojiName };
+  function avatarColor(value) {
+    return /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(value || '')) ? value : '#6366f1';
+  }
+
+  // Agent avatar'i yagona SVG manbaidan yaratiladi. Fallback matn faqat SVG
+  // mavjud bo'lmagandagi vaqtinchalik holat uchun ishlatiladi.
+  function avatar(key, name, color, cls = '') {
+    const safeKey = String(key || '');
+    const node = document.createElement('span');
+    node.className = `agent-avatar ${cls}`.trim();
+    node.dataset.agentAvatar = safeKey;
+    node.dataset.agent = safeKey;
+    node.dataset.name = String(name || safeKey);
+    node.dataset.color = avatarColor(color);
+    node.style.setProperty('--avatar-c', node.dataset.color);
+    node.setAttribute('aria-hidden', 'true');
+    node.appendChild(svg(AGENT_AVATAR[safeKey] || 'spark'));
+    return node;
+  }
+
+  // Dossier kabi template-string orqali chizilgan kartalar uchun fallback
+  // initialni tayyor SVG avatar'ga aylantiramiz.
+  function hydrateAvatars(root = document) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    for (const node of root.querySelectorAll('[data-agent-avatar]')) {
+      if (typeof node.querySelectorAll === 'function' && node.querySelectorAll(':scope > .si').length) continue;
+      const key = node.dataset.agentAvatar || node.dataset.agent || '';
+      const color = avatarColor(node.dataset.color);
+      node.dataset.color = color;
+      node.style.setProperty('--avatar-c', color);
+      node.replaceChildren(svg(AGENT_AVATAR[key] || 'spark'));
+    }
+  }
+
+  return { tile, svg, views: VIEWS, tileEl, avatar, hydrateAvatars, agentAvatarGlyph: (key) => AGENT_AVATAR[key] || 'spark', glyphs: Object.keys(GLYPHS), paths: GLYPHS, refresh: scan, iconName: emojiName };
 })();

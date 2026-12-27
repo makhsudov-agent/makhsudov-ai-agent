@@ -24,14 +24,21 @@ const { normalizeDialerTarget } = require('./dialer');
 const { createCallWatch, textExport } = require('./call-watch');
 const mediaProtocol = require('./media-protocol');
 const { downloadPackage, packageProblem, isDownloaded, busyReason, createUpdateWatch, cleanOld } = require('./update-download');
-const { stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
+const { freePath, saveTarget, stageAccountUpload, sweepRelay, stageAccountFile, releaseAccountFile, stageAccountData, readAccountFile, stageAccountAudio, decodeAccountMedia } = require('./account-files');
 const { createAccount2faSignalParser, normalizeAccount2faPassword } = require('./account-auth');
+const { createTrustedIpcMain } = require('./ipc-trust');
+const { ApkReaderService, publicError: apkReaderPublicError } = require('./apk-reader');
+const { AndroidRuntimeService, AndroidError } = require('./android-runtime');
+const { InstagramService, oauthResultEnv, refreshResultEnv, shouldAutoRefresh, publicError } = require('./instagram-service');
+const { runInstagramOAuthWindow, randomOAuthState } = require('./instagram-oauth');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BOT_DIR = (app.isPackaged && process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')))
   ? path.join(process.resourcesPath, 'app.asar.unpacked', 'bot')
   : path.join(ROOT_DIR, 'bot');
 const BOT_SCRIPT = path.join(BOT_DIR, 'bot.js');
+const envAccess = require(path.join(BOT_DIR, 'lib', 'env-access.js'));
+const desktopConfirm = require(path.join(BOT_DIR, 'lib', 'desktop-confirm.js'));
 const PACKAGED_ICONS_DIR = process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked', 'app', 'icons') : '';
 const ICONS_DIR = app.isPackaged && PACKAGED_ICONS_DIR && fs.existsSync(PACKAGED_ICONS_DIR)
   ? PACKAGED_ICONS_DIR
@@ -127,6 +134,7 @@ let botStartTime = 0;
 let botCrashTimes = [];
 let botRespawnTimer = null;
 let isQuitting = false;
+let androidQuitCleanup = false;
 const MAX_LOG_BUFFER = 2000;
 const logBuffer = [];
 let panelPort = 8787;
@@ -755,6 +763,12 @@ function isTrustedSender(event) {
   return isRendererIndexUrl(frame.url);
 }
 
+// Renderer'dan keluvchi har bir IPC so'rovi asosiy index.html frame'idan
+// ekanini markaziy tarzda tekshiradi; ichki handler check'lari ham qolaveradi.
+const trustedIpcMain = createTrustedIpcMain(ipcMain, isTrustedSender);
+const apkReader = new ApkReaderService();
+const androidRuntime = new AndroidRuntimeService();
+
 function openExternalSafe(targetUrl) {
   try {
     const { protocol } = new URL(targetUrl);
@@ -930,7 +944,7 @@ function updateTrayMenu() {
 }
 
 // IPC Handlers
-ipcMain.handle('window:action', (_, action) => {
+trustedIpcMain.handle('window:action', (_, action) => {
   if (!mainWindow) return;
   if (action === 'minimize') mainWindow.minimize();
   else if (action === 'maximize') {
@@ -941,32 +955,33 @@ ipcMain.handle('window:action', (_, action) => {
   }
 });
 
-ipcMain.handle('window:isMaximized', () => mainWindow ? mainWindow.isMaximized() : false);
+trustedIpcMain.handle('window:isMaximized', () => mainWindow ? mainWindow.isMaximized() : false);
 
-ipcMain.handle('server:status', () => getServerStatus());
-ipcMain.handle('server:start', () => {
+trustedIpcMain.handle('server:status', () => getServerStatus());
+trustedIpcMain.handle('server:start', () => {
   try { startBot(); return { ok: true, ...getServerStatus() }; }
   catch (e) { appendLog('error', `Serverni yoqish xatosi: ${e.message}`); return { ok: false, error: e.message, ...getServerStatus() }; }
 });
-ipcMain.handle('server:stop', () => {
+trustedIpcMain.handle('server:stop', () => {
   try { stopBot(); return { ok: true, ...getServerStatus() }; }
   catch (e) { return { ok: false, error: e.message, ...getServerStatus() }; }
 });
-ipcMain.handle('server:restart', async () => {
+trustedIpcMain.handle('server:restart', async () => {
   try { await restartBot(); return { ok: true, ...getServerStatus() }; }
   catch (e) { appendLog('error', `Serverni qayta yoqish xatosi: ${e.message}`); return { ok: false, error: e.message, ...getServerStatus() }; }
 });
-ipcMain.handle('server:getLogs', (_, limit = 300) => logBuffer.slice(-Math.min(limit, MAX_LOG_BUFFER)));
-ipcMain.handle('server:clearLogs', () => { logBuffer.length = 0; return true; });
+trustedIpcMain.handle('server:getLogs', (_, limit = 300) => logBuffer.slice(-Math.min(limit, MAX_LOG_BUFFER)));
+trustedIpcMain.handle('server:clearLogs', () => { logBuffer.length = 0; return true; });
 
 // Bot paneli API (A12): token shu yerda qoladi, yo'llar app/panel-proxy.js dagi ro'yxat bilan cheklangan.
-ipcMain.handle('panel:api', async (event, req = {}) => {
+trustedIpcMain.handle('panel:api', async (event, req = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!panelToken) readPanelCredentials();
   return panelRequest({
     port: panelPort,
     token: panelToken,
     desktopConfirmToken,
+    createDesktopProof: desktopConfirm.createEndpointProof,
     method: req && req.method,
     endpoint: req && req.endpoint,
     body: req && req.body,
@@ -975,7 +990,7 @@ ipcMain.handle('panel:api', async (event, req = {}) => {
 
 // Ishga tushadigan fayllar bosilganda bajarilmaydi, faqat papkada ko'rsatiladi (agent yaratgan skript tasodifan ishlab ketmasin)
 const RUNNABLE_RE = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|hta|lnk|reg|jar|py|pyw|cpl|url|appref-ms)$/i;
-ipcMain.handle('shell:openPath', async (event, targetPath) => {
+trustedIpcMain.handle('shell:openPath', async (event, targetPath) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const dirs = getRuntimeDirs();
@@ -994,7 +1009,7 @@ ipcMain.handle('shell:openPath', async (event, targetPath) => {
   }
 });
 
-ipcMain.handle('shell:openExternal', async (_, url) => {
+trustedIpcMain.handle('shell:openExternal', async (_, url) => {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
@@ -1007,7 +1022,7 @@ ipcMain.handle('shell:openExternal', async (_, url) => {
   }
 });
 
-ipcMain.handle('shell:openDialer', async (event, value) => {
+trustedIpcMain.handle('shell:openDialer', async (event, value) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const target = normalizeDialerTarget(value);
   if (!target) return { ok: false, error: 'Telefon raqami noto\'g\'ri. Misol: +998901234567' };
@@ -1019,7 +1034,7 @@ ipcMain.handle('shell:openDialer', async (event, value) => {
   }
 });
 
-ipcMain.handle('dialog:chooseFolder', async (_, title) => {
+trustedIpcMain.handle('dialog:chooseFolder', async (_, title) => {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: title || 'Papkani tanlang',
     properties: ['openDirectory', 'createDirectory']
@@ -1028,7 +1043,7 @@ ipcMain.handle('dialog:chooseFolder', async (_, title) => {
   return res.filePaths[0];
 });
 
-ipcMain.handle('dialog:chooseFile', async (_, opts = {}) => {
+trustedIpcMain.handle('dialog:chooseFile', async (_, opts = {}) => {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: opts.title || 'Faylni tanlang',
     properties: opts.multi ? ['openFile', 'multiSelections'] : ['openFile'],
@@ -1037,8 +1052,143 @@ ipcMain.handle('dialog:chooseFile', async (_, opts = {}) => {
   if (res.canceled || !res.filePaths.length) return null;
   return opts.multi ? res.filePaths : res.filePaths[0];
 });
+
+// APK Reader: lokal fayllarni faqat o‘qish va tahlil qilish. O‘rnatish, emulator
+// yoki APK'ni bajarish bu IPC yuzasida mavjud emas.
+trustedIpcMain.handle('apk:choose', async () => {
+  try {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'APK faylini tanlang',
+      properties: ['openFile'],
+      filters: [{ name: 'Android APK', extensions: ['apk'] }],
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: true, filePath: null };
+    return { ok: true, filePath: res.filePaths[0] };
+  } catch {
+    return { ok: false, error: 'APK faylini tanlash imkoni bo‘lmadi.' };
+  }
+});
+
+trustedIpcMain.handle('apk:open', async (_, filePath) => {
+  try {
+    const target = typeof filePath === 'string' ? filePath : filePath && filePath.filePath;
+    const result = await apkReader.open(target);
+    return { ok: true, ...result };
+  } catch (error) { return apkReaderPublicError(error); }
+});
+
+trustedIpcMain.handle('apk:list', async () => ({ ok: true, sessions: apkReader.list() }));
+
+trustedIpcMain.handle('apk:get', async (_, sessionId) => {
+  try {
+    const id = sessionId && typeof sessionId === 'object' ? sessionId.sessionId : sessionId;
+    return { ok: true, ...apkReader.get(id) };
+  } catch (error) { return apkReaderPublicError(error); }
+});
+
+trustedIpcMain.handle('apk:entry', async (_, payload = {}) => {
+  try {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const result = await apkReader.entry(data.sessionId, data.entryName);
+    return { ok: true, entry: result };
+  } catch (error) { return apkReaderPublicError(error); }
+});
+
+trustedIpcMain.handle('apk:close', async (_, sessionId) => {
+  const id = sessionId && typeof sessionId === 'object' ? sessionId.sessionId : sessionId;
+  return { ok: true, closed: apkReader.close(id) };
+});
+
+trustedIpcMain.handle('apk:clear', async () => { apkReader.clear(); return { ok: true }; });
+
+// Android ilovalar bo‘limi: runtime va ADB amallari faqat trusted renderer’dan.
+function androidPublicError(error) {
+  if (error instanceof AndroidError) return { ok: false, error: error.message, code: error.code };
+  return { ok: false, error: 'Android amali bajarilmadi. Qayta urinib ko‘ring.' };
+}
+function androidSend(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+function androidBytes(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 'noma’lum';
+  if (n >= 1073741824) return `${(n / 1073741824).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(n / 1048576))} MB`;
+}
+async function androidConfirmInstall(info) {
+  if (!mainWindow) return false;
+  const permissions = (info.permissions || []).slice(0, 12).join('\n') || 'Ruxsat ro‘yxati topilmadi';
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: 'Android ilova o‘tqazish',
+    message: `${info.label || info.pkg} o‘tqazilsinmi?`,
+    detail: `Paket: ${info.pkg}\nVersiya: ${info.version || info.code || 'noma’lum'}\nHajmi: ${androidBytes(info.size)}\n\nRuxsatlar (birinchi 12):\n${permissions}\n\nFaqat ishonchli APK’ni o‘tqazing. Xavfli ruxsatlar avtomatik berilmaydi.`,
+    buttons: ['Bekor', 'O‘tqazish'], defaultId: 0, cancelId: 0,
+  });
+  return result.response === 1;
+}
+async function androidConfirmPackage(pkg, action) {
+  if (!mainWindow) return false;
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', title: 'Android ilova amali', message: `${pkg}: ${action}?`,
+    detail: 'Ilovaning ma’lumoti o‘zgartirilishi yoki ilova o‘chirilishi mumkin.',
+    buttons: ['Bekor', 'Davom etish'], defaultId: 0, cancelId: 0,
+  });
+  return result.response === 1;
+}
+
+async function androidResult(operation) {
+  try { return await operation(); }
+  catch (error) { return androidPublicError(error); }
+}
+function androidDimension(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(1920, Math.max(320, Math.round(number))) : fallback;
+}
+
+trustedIpcMain.handle('android:status', () => androidResult(() => androidRuntime.status()));
+trustedIpcMain.handle('android:start', () => androidResult(async () => { await androidRuntime.ensureStarted(); return androidRuntime.status(); }));
+trustedIpcMain.handle('android:stop', () => androidResult(() => androidRuntime.stop()));
+trustedIpcMain.handle('android:apps', (_, payload = {}) => androidResult(async () => ({
+  ok: true, apps: await androidRuntime.listApps({ details: !payload || typeof payload !== 'object' || payload.details !== false }),
+})));
+trustedIpcMain.handle('android:appInfo', (_, pkg) => androidResult(async () => ({ ok: true, app: await androidRuntime.loadAppDetails(String(pkg || '')) })));
+trustedIpcMain.handle('android:chooseApk', () => androidResult(async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Android ilova faylini tanlang', properties: ['openFile'],
+    filters: [{ name: 'Android paketlari', extensions: ['apk', 'apks', 'xapk', 'apkm'] }],
+  });
+  return { ok: true, filePath: result.canceled ? null : result.filePaths[0] };
+}));
+trustedIpcMain.handle('android:inspect', (_, filePath) => androidResult(async () => ({ ok: true, app: await androidRuntime.inspectApk(filePath) })));
+trustedIpcMain.handle('android:install', (_, filePath) => androidResult(() => androidRuntime.installApk(filePath, { confirm: androidConfirmInstall })));
+trustedIpcMain.handle('android:launch', (_, pkg) => androidResult(() => androidRuntime.launch(String(pkg || ''))));
+trustedIpcMain.handle('android:open', (_, payload = {}) => androidResult(async () => {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const stream = await androidRuntime.openAppStream(String(data.pkg || ''), {
+    width: androidDimension(data.width, 720), height: androidDimension(data.height, 1280),
+    onSize: (w, h, id) => androidSend('android:size', { id, width: w, height: h }),
+    onPacket: (packet, id) => androidSend('android:video', { id, config: packet.config, key: packet.key, pts: packet.pts, data: packet.data }),
+    onEnd: (reason, id) => androidSend('android:streamEnd', { reason, id }),
+    // Clipboard avtomatik renderer’ga uzatilmaydi; matn kirituvchi orqali explicit paste qilinadi.
+    onClip: () => {},
+  });
+  return { ok: true, id: stream.id };
+}));
+trustedIpcMain.handle('android:input', (_, message) => androidResult(() => {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) throw new AndroidError('INVALID_INPUT', 'Input ma’lumoti noto‘g‘ri.');
+  const serialized = JSON.stringify(message);
+  if (!serialized || serialized.length > 300000) throw new AndroidError('INVALID_INPUT', 'Input ma’lumoti juda katta.');
+  return androidRuntime.input(message);
+}));
+trustedIpcMain.handle('android:back', () => androidResult(() => androidRuntime.back()));
+trustedIpcMain.handle('android:closeStream', () => androidResult(() => androidRuntime.closeStream()));
+trustedIpcMain.handle('android:forceStop', (_, pkg) => androidResult(() => androidRuntime.forceStop(String(pkg || ''))));
+trustedIpcMain.handle('android:uninstall', (_, pkg) => androidResult(() => androidRuntime.uninstall(String(pkg || ''), { confirm: (id) => androidConfirmPackage(id, 'o‘chirish') })));
+trustedIpcMain.handle('android:clearData', (_, pkg) => androidResult(() => androidRuntime.clearData(String(pkg || ''), { confirm: (id) => androidConfirmPackage(id, 'ma’lumotini tozalash') })));
+
 // Buferdan qo'yilgan skrinshotning yo'li bo'lmaydi: vaqtinchalik papkaga yozilib, oddiy fayl kabi biriktiriladi
-ipcMain.handle('chat:pasteImage', (event, dataUrl) => {
+trustedIpcMain.handle('chat:pasteImage', (event, dataUrl) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const m = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m || m[2].length > 28 * 1024 * 1024) return { ok: false, error: 'Rasm o\'qilmadi yoki juda katta' };
@@ -1052,17 +1202,17 @@ ipcMain.handle('chat:pasteImage', (event, dataUrl) => {
 
 // 🧠 Obsidian vaulti: topish, yaratish, ulash, ochish (vault.js)
 const vaultLib = require('./vault');
-ipcMain.handle('vault:find', (event) => {
+trustedIpcMain.handle('vault:find', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     return { ok: true, vaults: vaultLib.findVaults({ appData: app.getPath('appData'), home: os.homedir(), documents: app.getPath('documents'), desktop: app.getPath('desktop'), downloads: app.getPath('downloads'), configured: readEnvVars().OBSIDIAN_VAULT || '' }) };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('vault:create', (event) => {
+trustedIpcMain.handle('vault:create', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, path: vaultLib.createVault(app.getPath('documents')) }; } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('vault:use', async (event, folder) => {
+trustedIpcMain.handle('vault:use', async (event, folder) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const dir = String(folder || '');
   try { if (!path.isAbsolute(dir) || !fs.statSync(dir).isDirectory()) throw new Error(); } catch { return { ok: false, error: 'Papka topilmadi' }; }
@@ -1071,7 +1221,7 @@ ipcMain.handle('vault:use', async (event, folder) => {
   restartBot().catch((e) => appendLog('error', `Qayta yoqish xatosi: ${e.message}`));
   return { ok: true };
 });
-ipcMain.handle('vault:open', async (event, rel) => {
+trustedIpcMain.handle('vault:open', async (event, rel) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const vault = readEnvVars().OBSIDIAN_VAULT;
   if (!vault) return { ok: false, error: 'Obsidian papkasi ulanmagan' };
@@ -1085,134 +1235,46 @@ ipcMain.handle('vault:open', async (event, rel) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('ghost:read', (event) => {
+trustedIpcMain.handle('ghost:read', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, settings: readGhostSettings() }; } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('ghost:save', (event, patch = {}) => {
+trustedIpcMain.handle('ghost:save', (event, patch = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, settings: saveGhostSettings(patch && typeof patch === 'object' ? patch : {}) }; } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('env:read', (event) => {
-  if (!isTrustedSender(event)) return { raw: '', vars: {}, error: 'Ruxsat yo\'q' };
+trustedIpcMain.handle('env:read', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, vars: {}, secrets: {}, error: 'Ruxsat yo\'q' };
   try {
     const envFile = ensureEnvFile();
-    if (!fs.existsSync(envFile)) return { raw: '', vars: {}, path: envFile };
-    const raw = fs.readFileSync(envFile, 'utf8');
-    const vars = {};
-    for (let line of raw.split(/\r?\n/)) {
-      line = line.trim();
-      if (!line || line.startsWith('#')) continue;
-      const eqIdx = line.indexOf('=');
-      if (eqIdx > 0) {
-        const k = line.slice(0, eqIdx).trim();
-        let v = line.slice(eqIdx + 1).trim();
-        if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1);
-        vars[k] = v;
-      }
-    }
-    return { raw, vars, path: envFile };
+    const vars = envAccess.parseEnv(fs.readFileSync(envFile, 'utf8'));
+    // Rendererga .env matni yoki maxfiy qiymatlar hech qachon uzatilmaydi.
+    return { ok: true, ...envAccess.publicEnvView(vars), path: envFile };
   } catch (e) {
-    return { raw: '', vars: {}, error: e.message };
+    return { ok: false, vars: {}, secrets: {}, error: e.message };
   }
 });
 
 function writeEnvUpdates(updates = {}) {
   try {
-    const envFile = ensureEnvFile();
-    let raw = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8') : '';
-    if (raw.trim()) {
-      try { fs.writeFileSync(envFile + '.bak', raw, 'utf8'); } catch {}
-    }
-
-    const currentVars = {};
-    for (let line of raw.split(/\r?\n/)) {
-      line = line.trim();
-      if (!line || line.startsWith('#')) continue;
-      const eqIdx = line.indexOf('=');
-      if (eqIdx > 0) {
-        const k = line.slice(0, eqIdx).trim();
-        let v = line.slice(eqIdx + 1).trim();
-        if (/^(['"]).*\1$/.test(v)) v = v.slice(1, -1);
-        currentVars[k] = v;
-      }
-    }
-
-    const merged = { ...currentVars, ...updates };
-    const sections = [
-      {
-        title: '# --- 1. Telegram Bot Parametrlari ---',
-        keys: ['TELEGRAM_BOT_TOKEN', 'OWNER_ID', 'TG_API_ID', 'TG_API_HASH']
-      },
-      {
-        title: '# --- 2. Ruxsat va Xavfsizlik Rejimi ---',
-        keys: ['DEFAULT_MODE', 'PERMISSION_MODE', 'FULL_MODE_MINUTES', 'JOB_TIMEOUT_MIN', 'PANEL_PORT', 'PANEL_TOKEN']
-      },
-      {
-        title: '# --- 3. Sun\'iy Intellekt (AI) Modellar Kalitlari ---',
-        keys: [
-          'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY',
-          'CEREBRAS_API_KEY', 'SAMBANOVA_API_KEY', 'GITHUB_MODELS_TOKEN', 'HF_TOKEN',
-          'ZAI_API_KEY', 'COHERE_API_KEY', 'MOONSHOT_API_KEY', 'AISHA_API_KEY'
-        ]
-      },
-      {
-        title: '# --- 4. Ovoz va Nutq Dvigateli (STT / TTS) ---',
-        keys: ['STT_PROVIDER', 'TTS_ENGINE', 'TTS_VOICE', 'VOICE_REPLY', 'CALL_LLM', 'CALL_ENABLED', 'CALL_SECRET']
-      },
-      {
-        title: '# --- 5. Tizim va Xotira (Obsidian) ---',
-        keys: ['OBSIDIAN_VAULT']
-      },
-      {
-        title: '# --- 6. Avtomatlashtirish va Byudjet ---',
-        keys: ['ROUTE_DEFAULT', 'CHATBOT', 'SMART_ROUTING', 'VOICE_CONFIRM', 'MAX_QUEUE', 'DAILY_BUDGET_USD', 'MAX_BUDGET_USD']
-      },
-      {
-        title: '# --- 7. Agent Hisobi (Telegram akkaunt) ---',
-        keys: ['NOTIFY_STRANGERS', 'CALL_LIVE']
-      }
-    ];
-
-    const handledKeys = new Set();
-    const outLines = [
-      '# ==============================================================================',
-      '# Makhsudov Agents - Konfiguratsiya Fayli (.env)',
-      '# ==============================================================================',
-      ''
-    ];
-
-    for (const sec of sections) {
-      outLines.push(sec.title);
-      for (const k of sec.keys) {
-        handledKeys.add(k);
-        if (merged[k] === undefined) continue; // berilmagan kalit: bot standart qiymatni ishlatadi
-        outLines.push(`${k}=${String(merged[k]).replace(/[\r\n]/g, '')}`);
-      }
-      outLines.push('');
-    }
-
-    const extraKeys = Object.keys(merged).filter((k) => !handledKeys.has(k) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
-    if (extraKeys.length > 0) {
-      outLines.push('# --- Boshqa Sozlamalar ---');
-      for (const k of extraKeys) {
-        outLines.push(`${k}=${String(merged[k]).replace(/[\r\n]/g, '')}`);
-      }
-      outLines.push('');
-    }
-
-    const newContent = outLines.join('\n').trim() + '\n';
-    fs.writeFileSync(envFile, newContent, 'utf8');
-    appendLog('system', `💾 .env konfiguratsiya fayli muvaffaqiyatli saqlandi: ${envFile}`);
-    return { ok: true, path: envFile };
+    const result = envAccess.writeEnvFile(ensureEnvFile(), updates);
+    if (result.ok) appendLog('system', `💾 .env konfiguratsiya fayli muvaffaqiyatli saqlandi: ${result.path}`);
+    return result;
   } catch (e) {
     return { ok: false, error: e.message };
   }
 }
-ipcMain.handle('env:save', (event, updates = {}) => (isTrustedSender(event) ? writeEnvUpdates(updates) : { ok: false, error: 'Ruxsat yo\'q' }));
+trustedIpcMain.handle('env:save', (event, updates = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  const checked = envAccess.sanitizeEnvUpdates(updates);
+  if (checked.rejected.length) {
+    return { ok: false, error: 'Ruxsat berilmagan .env kalitlari', rejected: checked.rejected };
+  }
+  return writeEnvUpdates(checked.updates);
+});
 
-ipcMain.handle('key:test', async (event, { provider, key }) => {
+trustedIpcMain.handle('key:test', async (event, { provider, key }) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!key || !String(key).trim()) {
     return { ok: false, error: 'Kalit yoki token kiritilmadi' };
@@ -1422,7 +1484,7 @@ function takeAppliedUpdate() {
   return { ok: false, version: last.to, error };
 }
 
-ipcMain.handle('updater:check', async (event) => {
+trustedIpcMain.handle('updater:check', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ...await checkForUpdate(), applied: takeAppliedUpdate() }; }
   catch (e) { return { ok: false, error: e.message }; }
@@ -1463,7 +1525,7 @@ async function downloadUpdate(send) {
   return { ok: true, readyToInstall: true, version: manifest.latestVersion };
 }
 
-ipcMain.handle('updater:download', async (event) => {
+trustedIpcMain.handle('updater:download', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const send = (p) => { if (!event.sender.isDestroyed()) event.sender.send('updater:download-progress', p); };
   if (!updateDownload) updateDownload = downloadUpdate(send).finally(() => { updateDownload = null; });
@@ -1483,7 +1545,7 @@ async function updateBusyReason() {
   return busyReason({ state, calls });
 }
 
-ipcMain.handle('updater:apply', async (event, { force } = {}) => {
+trustedIpcMain.handle('updater:apply', async (event, { force } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!pendingUpdate || !pendingUpdate.verified || !fs.existsSync(pendingUpdate.path)) {
     return { ok: false, error: 'Avval yangilanishni yuklab oling.' };
@@ -1562,12 +1624,12 @@ ipcMain.handle('updater:apply', async (event, { force } = {}) => {
   }
 });
 
-ipcMain.handle('app:relaunch', () => {
+trustedIpcMain.handle('app:relaunch', () => {
   app.relaunch();
   app.exit(0);
 });
 
-ipcMain.handle('system:diagnose', async () => {
+trustedIpcMain.handle('system:diagnose', async () => {
   const results = [];
 
   // 1. Internet ulanishi
@@ -1740,7 +1802,230 @@ function telegramAccountRegistry() {
   return botLib('account-registry').createAccountRegistry({ dataDir: dirs.dataDir, cfg: readEnvVars() });
 }
 
-ipcMain.handle('account:status', async (event, { accountId = '' } = {}) => {
+// Instagram Graph/Messaging API: token va account ID renderer'ga berilmaydi.
+// Har bir so'rov current .env ni o'qiydi; media faqat Instagram arxividagi kalit bilan ochiladi.
+function instagramApi() {
+  return new InstagramService({ dataDir: getRuntimeDirs().dataDir, env: readEnvVars() });
+}
+
+let instagramRefreshAttemptAt = 0;
+const INSTAGRAM_REFRESH_RETRY_MS = 10 * 60 * 1000;
+
+// OAuth token muddati yaqinlashganda (7 kun) main process ichida jimgina yangilaydi.
+// Xato bo'lsa asosiy amal eski token bilan davom etadi; token/secret logga chiqmaydi.
+async function maybeRefreshInstagramToken(service) {
+  try {
+    const status = service.status();
+    if (!shouldAutoRefresh(status)) return false;
+    const now = Date.now();
+    if (instagramRefreshAttemptAt && now - instagramRefreshAttemptAt < INSTAGRAM_REFRESH_RETRY_MS) return false;
+    instagramRefreshAttemptAt = now;
+    const refreshed = await service.refreshAccessToken();
+    const saved = writeEnvUpdates(refreshResultEnv(refreshed));
+    if (!saved?.ok) return false;
+    instagramRefreshAttemptAt = 0;
+    appendLog('system', '🔐 Instagram OAuth tokeni avtomatik yangilandi.');
+    return true;
+  } catch (error) {
+    appendLog('error', `Instagram tokenini avtomatik yangilab bo'lmadi: ${publicError(error).slice(0, 200)}`);
+    return false;
+  }
+}
+
+function instagramEndpoint(operation) {
+  return async (event, payload = {}) => {
+    if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+    try {
+      await maybeRefreshInstagramToken(instagramApi());
+      const result = await operation(instagramApi(), payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {});
+      return { ok: true, ...(result && typeof result === 'object' ? result : { result }) };
+    } catch (error) {
+      return { ok: false, error: publicError(error).slice(0, 400) };
+    }
+  };
+}
+
+async function confirmInstagramAction(message) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: 'Instagram tasdig’i',
+    message,
+    detail: 'Bu amal Instagram akkauntida real o‘zgarish keltirib chiqaradi.',
+    buttons: ['Bekor', 'Davom'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return result.response === 1;
+}
+
+trustedIpcMain.handle('instagram:status', instagramEndpoint(async (service) => service.status()));
+trustedIpcMain.handle('instagram:verify', instagramEndpoint(async (service) => service.verify()));
+
+// Rasmiy Meta OAuth: login alohida izolyatsiya qilingan oynada, code→token almashinuvi
+// va .env ga yozish faqat shu yerda (main process) bajariladi. Token renderer'ga qaytmaydi.
+let instagramOAuthActive = false;
+
+async function runInstagramOAuthFlow() {
+  const env = readEnvVars();
+  const service = new InstagramService({ dataDir: getRuntimeDirs().dataDir, env });
+  const state = randomOAuthState();
+  const authorizeUrl = service.oauthAuthorizeUrl({ state });
+  const redirectUri = service.status().redirectUri;
+  const flow = await runInstagramOAuthWindow({
+    BrowserWindow,
+    parent: mainWindow,
+    authorizeUrl,
+    redirectUri,
+    title: 'Instagram · Rasmiy Meta OAuth',
+  });
+  if (!flow?.ok) {
+    return { ok: false, canceled: Boolean(flow?.canceled), error: flow?.error || 'OAuth bekor qilindi' };
+  }
+  if (!flow.state || flow.state !== state) {
+    return { ok: false, error: 'OAuth state mos kelmadi (xavfsizlik tekshiruvi). Qayta urinib ko‘ring.' };
+  }
+  const exchanged = await service.exchangeOAuthCode(flow.code);
+  const saved = writeEnvUpdates(oauthResultEnv(exchanged));
+  if (!saved?.ok) return { ok: false, error: saved?.error || 'OAuth natijalarini .env ga saqlab bo‘lmadi' };
+  appendLog('system', `✅ Instagram OAuth orqali ulandi: @${exchanged.username || exchanged.accountId} (${exchanged.mode})`);
+  return {
+    ok: true,
+    mode: exchanged.mode,
+    accountId: exchanged.accountId,
+    username: exchanged.username || '',
+    accounts: Array.isArray(exchanged.accounts)
+      ? exchanged.accounts.map((row) => ({ id: row.id, username: row.username || '' }))
+      : [],
+    tokenExpiresAt: exchanged.tokenExpiresAt || '',
+  };
+}
+
+trustedIpcMain.handle('instagram:oauthStart', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  if (instagramOAuthActive) return { ok: false, error: 'Instagram OAuth oynasi allaqachon ochiq' };
+  instagramOAuthActive = true;
+  try {
+    return await runInstagramOAuthFlow();
+  } catch (error) {
+    return { ok: false, error: publicError(error).slice(0, 400) };
+  } finally {
+    instagramOAuthActive = false;
+  }
+});
+
+trustedIpcMain.handle('instagram:refreshToken', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const refreshed = await instagramApi().refreshAccessToken();
+    const saved = writeEnvUpdates(refreshResultEnv(refreshed));
+    if (!saved?.ok) return { ok: false, error: saved?.error || 'Token yangilandi, lekin .env ga saqlanmadi' };
+    const fresh = instagramApi();
+    return { ok: true, mode: refreshed.mode, tokenExpiresAt: refreshed.tokenExpiresAt || '', status: fresh.status() };
+  } catch (error) {
+    return { ok: false, error: publicError(error).slice(0, 400) };
+  }
+});
+trustedIpcMain.handle('instagram:profile', instagramEndpoint(async (service) => ({ profile: await service.profile() })));
+trustedIpcMain.handle('instagram:media', instagramEndpoint(async (service, payload) => service.listMedia(payload)));
+trustedIpcMain.handle('instagram:stories', instagramEndpoint(async (service) => service.listStories()));
+trustedIpcMain.handle('instagram:insights', instagramEndpoint(async (service, payload) => service.accountInsights(payload)));
+trustedIpcMain.handle('instagram:mediaInsights', instagramEndpoint(async (service, payload) => (
+  service.mediaInsights(String(payload.id || ''), payload)
+)));
+trustedIpcMain.handle('instagram:archive', instagramEndpoint(async (service, payload) => ({
+  item: await service.archiveMedia(String(payload.id || ''), {
+    thumbnail: Boolean(payload.thumbnail),
+    childId: String(payload.childId || ''),
+  }),
+})));
+trustedIpcMain.handle('instagram:archiveStory', instagramEndpoint(async (service, payload) => ({
+  item: await service.archiveStory(String(payload.id || '')),
+})));
+trustedIpcMain.handle('instagram:archiveProfile', instagramEndpoint(async (service) => ({ item: await service.archiveProfile() })));
+trustedIpcMain.handle('instagram:archiveList', instagramEndpoint(async (service) => ({ items: service.archiveList() })));
+trustedIpcMain.handle('instagram:revealArchive', async (event, { key } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const entry = instagramApi().cached(String(key || ''));
+    if (!entry) return { ok: false, error: 'Media arxivda topilmadi.' };
+    shell.showItemInFolder(entry.file);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error || 'Papka ochilmadi').slice(0, 400) };
+  }
+});
+trustedIpcMain.handle('instagram:deleteArchive', instagramEndpoint(async (service, payload) => {
+  if (!await confirmInstagramAction('Faqat bu lokal arxiv yozuvini va faylini o‘chirmoqchimisiz? Instagram post’i o‘chirilmaydi.')) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return service.deleteArchive(String(payload.key || ''));
+}));
+trustedIpcMain.handle('instagram:publish', instagramEndpoint(async (service, payload) => {
+  const publishType = String(payload?.type || 'IMAGE').toUpperCase();
+  const label = ({ IMAGE: 'rasm', VIDEO: 'video', REELS: 'Reels', STORIES: 'Story', CAROUSEL: 'carousel' })[publishType] || 'media';
+  if (!await confirmInstagramAction(`Instagram’ga yangi ${label} publish yuborilsinmi?`)) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return { result: await service.publish(payload) };
+}));
+trustedIpcMain.handle('instagram:comments', instagramEndpoint(async (service, payload) => (
+  service.commentsPage(String(payload.id || ''), payload)
+)));
+trustedIpcMain.handle('instagram:comment', instagramEndpoint(async (service, payload) => {
+  if (!await confirmInstagramAction('Instagram media’ga yangi kommentariya qo‘shilsinmi?')) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return { result: await service.comment(String(payload.id || ''), payload.message) };
+}));
+trustedIpcMain.handle('instagram:reply', instagramEndpoint(async (service, payload) => {
+  if (!await confirmInstagramAction('Bu kommentariyaga javob yuborilsinmi?')) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return { result: await service.replyComment(String(payload.id || ''), payload.message) };
+}));
+trustedIpcMain.handle('instagram:hideComment', instagramEndpoint(async (service, payload) => {
+  const hiding = payload.hide !== false;
+  if (!await confirmInstagramAction(hiding ? 'Bu kommentariya yashirilsinmi?' : 'Bu kommentariya qayta ko‘rsatilsinmi?')) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return { result: await service.hideComment(String(payload.id || ''), hiding) };
+}));
+trustedIpcMain.handle('instagram:deleteComment', instagramEndpoint(async (service, payload) => {
+  if (!await confirmInstagramAction('Bu kommentariya Instagram’dan butunlay o‘chirilsinmi?')) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return { result: await service.deleteComment(String(payload.id || '')) };
+}));
+trustedIpcMain.handle('instagram:messages', instagramEndpoint(async (service) => ({
+  items: service.messageArchive(),
+})));
+trustedIpcMain.handle('instagram:privateReply', instagramEndpoint(async (service, payload) => {
+  if (!await confirmInstagramAction('Bu kommentariraga private reply xabarini yuborilsinmi?')) {
+    return { ok: false, canceled: true, error: 'Bekor qilindi' };
+  }
+  return service.privateReply(String(payload.id || ''), payload.message, { mediaId: String(payload.mediaId || '') });
+}));
+
+trustedIpcMain.handle('instagram:saveMedia', async (event, { key } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const entry = instagramApi().cached(String(key || ''));
+    if (!entry) return { ok: false, error: 'Media arxivda topilmadi. Avval arxivga saqlang.' };
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Dasturning bosh oynasi ochilmagan' };
+    const picked = await dialog.showSaveDialog(mainWindow, {
+      title: 'Instagram media’ni saqlang',
+      defaultPath: path.join(app.getPath('downloads'), mediaProtocol.saveName(entry.name)),
+    });
+    if (picked.canceled || !picked.filePath) return { ok: true, canceled: true };
+    await fs.promises.copyFile(entry.file, picked.filePath);
+    return { ok: true, name: path.basename(picked.filePath), size: entry.size };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error || 'Media saqlanmadi').slice(0, 400) };
+  }
+});
+
+trustedIpcMain.handle('account:status', async (event, { accountId = '' } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const registry = telegramAccountRegistry();
   const selected = String(accountId || 'primary');
@@ -1786,7 +2071,7 @@ function closeAccount2faPrompt() {
   }
 }
 
-ipcMain.handle('account:2faSubmit', async (event, { password } = {}) => {
+trustedIpcMain.handle('account:2faSubmit', async (event, { password } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const entry = setupProcesses.get('account:link');
   if (!entry || !entry.awaiting2fa || !entry.child?.stdin || entry.child.stdin.destroyed) {
@@ -1805,7 +2090,7 @@ ipcMain.handle('account:2faSubmit', async (event, { password } = {}) => {
   }
 });
 
-ipcMain.handle('account:2faCancel', async (event) => {
+trustedIpcMain.handle('account:2faCancel', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const entry = setupProcesses.get('account:link');
   if (!entry || !entry.child) return { ok: false, error: 'Telegram ulanishi faol emas' };
@@ -1815,7 +2100,7 @@ ipcMain.handle('account:2faCancel', async (event) => {
   return { ok: true };
 });
 
-ipcMain.handle('account:link', async (event, { apiId, apiHash, accountId = '' } = {}) => {
+trustedIpcMain.handle('account:link', async (event, { apiId, apiHash, accountId = '' } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const vars = readEnvVars();
   const dirs = getRuntimeDirs();
@@ -1867,7 +2152,7 @@ ipcMain.handle('account:link', async (event, { apiId, apiHash, accountId = '' } 
   });
 });
 
-ipcMain.handle('account:attach', async (event) => {
+trustedIpcMain.handle('account:attach', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const picked = await dialog.showOpenDialog(mainWindow, {
@@ -1880,26 +2165,54 @@ ipcMain.handle('account:attach', async (event) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('account:release', async (event, { file } = {}) => {
+/** Suhbat uchun fayl: nusxa + kichik ko'rinish (Windows'ning o'zi rasm va video uchun beradi). */
+async function stageForChat(source) {
+  const staged = await stageAccountUpload(source, getRuntimeDirs().dataDir);
+  let preview = '';
+  if (/\.(jpe?g|png|webp|gif|bmp|mp4|mov|m4v|mkv|webm|avi)$/i.test(staged.name)) {
+    try { preview = (await nativeImage.createThumbnailFromPath(path.resolve(source), { width: 480, height: 480 })).toDataURL(); } catch { /* belgi ko'rsatiladi */ }
+  }
+  return { ok: true, ...staged, preview };
+}
+
+trustedIpcMain.handle('account:attachMany', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const picked = await dialog.showOpenDialog(mainWindow, { title: 'Yuboriladigan fayllarni tanlang', properties: ['openFile', 'multiSelections'] });
+    if (picked.canceled || !picked.filePaths.length) return { ok: true, canceled: true };
+    const files = [];
+    for (const file of picked.filePaths.slice(0, 50)) files.push(await stageForChat(file).catch((e) => ({ ok: false, name: path.basename(file), error: e.message })));
+    return { ok: true, files, extra: Math.max(0, picked.filePaths.length - 50) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+// Yo'l preload'da haqiqiy File obyektidan olinadi: sahifa ixtiyoriy yo'l bera olmaydi
+trustedIpcMain.handle('account:stagePath', async (event, { file } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return typeof file === 'string' && path.isAbsolute(file) ? await stageForChat(file) : { ok: false, error: 'Fayl topilmadi' }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+trustedIpcMain.handle('account:release', async (event, { file } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     return releaseAccountFile(file, getRuntimeDirs().dataDir);
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('account:stageData', async (event, { dataUrl } = {}) => {
+trustedIpcMain.handle('account:stageData', async (event, { dataUrl } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, ...stageAccountData(dataUrl, getRuntimeDirs().dataDir) }; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('account:stageAudio', async (event, { dataUrl } = {}) => {
+trustedIpcMain.handle('account:stageAudio', async (event, { dataUrl } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, ...stageAccountAudio(dataUrl, getRuntimeDirs().dataDir) }; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('account:saveMedia', async (event, { dataUrl, name } = {}) => {
+trustedIpcMain.handle('account:saveMedia', async (event, { dataUrl, name } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const decoded = decodeAccountMedia(dataUrl);
@@ -1919,7 +2232,7 @@ ipcMain.handle('account:saveMedia', async (event, { dataUrl, name } = {}) => {
 });
 
 let lastSavedMedia = '';
-ipcMain.handle('account:saveCached', async (event, { key } = {}) => {
+trustedIpcMain.handle('account:saveCached', async (event, { key } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const entry = mediaProtocol.cached(getRuntimeDirs().dataDir, key);
@@ -1933,13 +2246,48 @@ ipcMain.handle('account:saveCached', async (event, { key } = {}) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('account:showSaved', (event) => {
-  if (!isTrustedSender(event) || !lastSavedMedia || !fs.existsSync(lastSavedMedia)) return { ok: false };
-  shell.showItemInFolder(lastSavedMedia);
+// Faqat to'liq keshlangan, allowlist'dagi hujjat formatlari. Renderer absolute yo'l olmaydi.
+trustedIpcMain.handle('account:readCached', async (event, { key } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try { return { ok: true, ...mediaProtocol.readCachedDocument(getRuntimeDirs().dataDir, key) }; }
+  catch (e) { return { ok: false, error: e.message, code: e.code || 'cache_read_failed' }; }
+});
+
+// Katta fayl to'g'ridan-to'g'ri tanlangan joyga yuklanadi: joyni faqat shu yer belgilaydi, sahifa token oladi, xolos
+const saveTargets = new Map();
+trustedIpcMain.handle('account:saveTarget', async (event, { name, ask } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
+  try {
+    const { dataDir } = getRuntimeDirs();
+    const clean = mediaProtocol.saveName(name);
+    const folder = path.join(app.getPath('downloads'), 'Makhsudov Telegram');
+    fs.mkdirSync(folder, { recursive: true });
+    let file = freePath(folder, clean, new Set(saveTargets.values()));
+    if (ask) {
+      const picked = await dialog.showSaveDialog(mainWindow, { title: 'Faylni qayerga saqlaymiz?', defaultPath: file });
+      if (picked.canceled || !picked.filePath) return { ok: true, canceled: true };
+      file = picked.filePath;
+    }
+    const token = saveTarget(file, dataDir);
+    saveTargets.set(token, file);
+    return { ok: true, token, name: path.basename(file) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+trustedIpcMain.handle('account:showSaved', (event, { token } = {}) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const file = token ? saveTargets.get(String(token)) : lastSavedMedia;
+  if (!file || !fs.existsSync(file)) { // dastur qayta ochilgan: hech bo'lmasa papkaning o'zi
+    const folder = path.join(app.getPath('downloads'), 'Makhsudov Telegram');
+    if (!fs.existsSync(folder)) return { ok: false };
+    shell.openPath(folder);
+    return { ok: true };
+  }
+  shell.showItemInFolder(file);
   return { ok: true };
 });
 
-ipcMain.handle('account:saveText', async (event, payload = {}) => {
+trustedIpcMain.handle('account:saveText', async (event, payload = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const out = textExport(payload || {});
@@ -1962,7 +2310,7 @@ function showMainWindow() {
 }
 // Eslatma vaqti kelganda Windows bildirishnomasi; bosilsa oyna ochilib, o'sha suhbatga o'tiladi
 const accountNotes = new Set();
-ipcMain.handle('account:notify', (event, { id, title, body } = {}) => {
+trustedIpcMain.handle('account:notify', (event, { id, title, body } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!Notification.isSupported()) return { ok: false, error: 'Bildirishnoma ishlamaydi' };
   const note = new Notification({ title: String(title || 'Eslatma').slice(0, 100), body: String(body || '').slice(0, 240), icon: ICON_PATH });
@@ -1997,13 +2345,13 @@ const callWatch = createCallWatch({
   },
 });
 
-ipcMain.handle('account:read', async (event, { file } = {}) => {
+trustedIpcMain.handle('account:read', async (event, { file } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, ...readAccountFile(file, getRuntimeDirs().dataDir) }; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('setup:status', (event) => {
+trustedIpcMain.handle('setup:status', (event) => {
   if (!isTrustedSender(event)) return { ok: false, needed: false, error: 'Ruxsat yo\'q' };
   try {
     const v = readEnvVars();
@@ -2011,7 +2359,7 @@ ipcMain.handle('setup:status', (event) => {
   } catch (e) { return { ok: false, needed: false, error: e.message }; }
 });
 
-ipcMain.handle('setup:read', (event) => {
+trustedIpcMain.handle('setup:read', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const v = readEnvVars();
@@ -2029,7 +2377,7 @@ ipcMain.handle('setup:read', (event) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-ipcMain.handle('engine:status', async (event) => {
+trustedIpcMain.handle('engine:status', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return { ok: true, ...await engineStatusDeep() }; }
   catch (e) { return { ok: false, error: e.message }; }
@@ -2053,6 +2401,10 @@ function startEngineLogin(kind, binOverride = '') {
     args: loginArgs,
     cwd: os.homedir(),
     spawnProcess: (command, args, options) => A.spawnEngine(command, args, options),
+    // Engine login output may contain one-time URLs, tokens or account data.
+    // Keep it out of the internal terminal/renderer log; browser login continues
+    // without exposing those values.
+    redactOutput: true,
   });
 }
 
@@ -2108,13 +2460,13 @@ async function installEngine(kind, { thenLogin = false } = {}) {
   });
 }
 
-ipcMain.handle('engine:install', async (event, kind) => {
+trustedIpcMain.handle('engine:install', async (event, kind) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   return installEngine(kind);
 });
 
 /** Kirish: dastur o'rnatilmagan bo'lsa, avval o'rnatib so'ngra browser autentifikatsiyasiga o'tadi. */
-ipcMain.handle('engine:login', async (event, kind) => {
+trustedIpcMain.handle('engine:login', async (event, kind) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!['claude', 'agy'].includes(kind)) return { ok: false, error: 'Noma\'lum dastur' };
   try {
@@ -2151,7 +2503,7 @@ function getAutopilot() {
   });
   return autopilot;
 }
-const autoIpc = (name, fn) => ipcMain.handle(name, async (event, arg) => {
+const autoIpc = (name, fn) => trustedIpcMain.handle(name, async (event, arg) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return await fn(arg); } catch (e) { return { ok: false, error: e.message }; }
 });
@@ -2169,12 +2521,12 @@ autoIpc('setup:clipToken', () => {
 
 /** Agentlarga kerak vositalar: bor-yo'qligi va Winget bilan fon rejimida o'rnatish. */
 const TOOLS = setupTools.TOOL_DEFS;
-ipcMain.handle('tools:status', (event) => {
+trustedIpcMain.handle('tools:status', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try { return setupTools.toolStatus(TOOLS); }
   catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('tools:install', (event, id) => {
+trustedIpcMain.handle('tools:install', (event, id) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const def = TOOLS[id];
   if (!def) return { ok: false, error: 'Noma\'lum vosita' };
@@ -2196,7 +2548,7 @@ ipcMain.handle('tools:install', (event, id) => {
 
 /** Telegram ID: egasi botda «Start» tugmasini bosadi (yoki istalgan xabar yozadi), shu xabardan ID olinadi (90 soniya kutiladi). */
 let ownerDetect = null;
-ipcMain.handle('tg:detectOwner', async (event, { token } = {}) => {
+trustedIpcMain.handle('tg:detectOwner', async (event, { token } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const tok = String(token || readEnvVars().TELEGRAM_BOT_TOKEN || '').trim();
   if (!/^\d+:[\w-]{20,}$/.test(tok)) return { ok: false, error: 'Avval bot tokenini kiriting' };
@@ -2241,8 +2593,16 @@ ipcMain.handle('tg:detectOwner', async (event, { token } = {}) => {
 /** Bulut hisobi: Telegram orqali kirish. Egasining o'z boti bir martalik «🔑 Kirish» tugmasini yuboradi,
  *  egasi bosadi, Telegram tasdiqlaydi, dastur sessiyani o'zi oladi (kalit qo'lda kiritilmaydi). */
 function cloudBase() { try { return String(readEnvVars().CLOUD_URL || botLib('brand.js').CLOUD_URL || '').replace(/\/+$/, ''); } catch { return ''; } }
+function cloudDesktopIdentity() {
+  const dirs = getRuntimeDirs();
+  const usage = botLib('usage').createUsage({ file: path.join(dirs.dataDir, 'usage.json') });
+  const instanceId = usage.instanceId();
+  usage.flush();
+  const instanceKey = botLib('cloudlink').instanceKey(path.join(dirs.dataDir, 'telemetry.json'));
+  return { instanceId, instanceKey };
+}
 let cloudLogin = null; // { nonce, expiresAt }
-ipcMain.handle('cloud:loginStart', async (event, { token, ownerId } = {}) => {
+trustedIpcMain.handle('cloud:loginStart', async (event, { token, ownerId } = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     const v = readEnvVars();
@@ -2250,18 +2610,31 @@ ipcMain.handle('cloud:loginStart', async (event, { token, ownerId } = {}) => {
     const owner = String(ownerId || v.OWNER_ID || '').trim();
     if (!/^\d+:[\w-]{20,}$/.test(tok)) return { ok: false, error: 'Avval «Telegram bot» qadamida tokenni kiriting' };
     if (!/^\d{3,15}$/.test(owner)) return { ok: false, error: 'Avval «Telegram bot» qadamida ID\'ni aniqlang' };
+    // Do not trust a renderer-supplied confirmation flag for account linking.
+    // The native dialog is controlled by the main process, not by page JS.
+    const confirmation = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      title: 'Bulut hisobiga kirish',
+      message: 'Kompyuterdagi dastur hisobingizga kirishga ruxsat berasizmi?',
+      detail: 'Faqat siz ochgan Telegram Mini App havolani tasdiqlang. Begona link yoki begona akun uchun hech qanday sessiya yaratilmaydi.',
+      buttons: ['Bekor', 'Ruxsat berish'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (confirmation.response !== 1) return { ok: false, error: 'Kirish native Confirmation bilan rad etildi' };
     let product = 'Makhsudov AI Agent';
     try { product = settingsLib().getSettings().platform_name || product; } catch { /* standart */ }
-    const r = await botLib('cloudlink.js').startLogin({ base: cloudBase(), botToken: tok, ownerId: owner, product });
-    cloudLogin = { nonce: r.nonce, expiresAt: r.expiresAt };
+    const identity = cloudDesktopIdentity();
+    const r = await botLib('cloudlink.js').startLogin({ base: cloudBase(), botToken: tok, ownerId: owner, product, ...identity });
+    cloudLogin = { nonce: r.nonce, expiresAt: r.expiresAt, ...identity };
     return { ok: true, expiresAt: r.expiresAt };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('cloud:loginPoll', async (event) => {
+trustedIpcMain.handle('cloud:loginPoll', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!cloudLogin) return { ok: false, error: 'Kirish boshlanmagan' };
   try {
-    const d = await botLib('cloudlink.js').pollLogin({ base: cloudBase(), nonce: cloudLogin.nonce });
+    const d = await botLib('cloudlink.js').pollLogin({ base: cloudBase(), nonce: cloudLogin.nonce, instanceId: cloudLogin.instanceId, instanceKey: cloudLogin.instanceKey });
     if (d.status === 'wait') return { ok: true, status: 'wait' };
     if (d.status !== 'ok' || !d.session) { cloudLogin = null; return { ok: false, status: d.status, error: d.status === 'used' ? 'Bu kalit allaqachon ishlatilgan. Qaytadan bosing.' : 'Kalit muddati tugadi. Qaytadan bosing.' }; }
     cloudLogin = null;
@@ -2272,7 +2645,7 @@ ipcMain.handle('cloud:loginPoll', async (event) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 /** Kirgan hisobning yangi ma'lumoti (yangi foydalanuvchi Telegramdagi ilovada ro'yxatdan o'tgach). */
-ipcMain.handle('cloud:account', async (event) => {
+trustedIpcMain.handle('cloud:account', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   try {
     let st = {}; try { st = JSON.parse(fs.readFileSync(path.join(getRuntimeDirs().dataDir, 'cloud.json'), 'utf8')); } catch { /* yo'q */ }
@@ -2286,7 +2659,7 @@ ipcMain.handle('cloud:account', async (event) => {
 });
 
 /** Ustadagi hamma narsani saqlaydi: nomlar (settings.json), kalitlar (.env), dvigatel; keyin botni qayta ishga tushiradi. */
-ipcMain.handle('setup:save', async (event, p = {}) => {
+trustedIpcMain.handle('setup:save', async (event, p = {}) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   let saveStoppedBot = false;
   try {
@@ -2354,7 +2727,7 @@ ipcMain.handle('setup:save', async (event, p = {}) => {
   }
 });
 
-ipcMain.handle('app:getInfo', () => ({
+trustedIpcMain.handle('app:getInfo', () => ({
   version: app.getVersion(),
   name: 'Makhsudov Agents',
   electron: process.versions.electron,
@@ -2366,10 +2739,17 @@ ipcMain.handle('app:getInfo', () => ({
 
 // Ilova ishga tushishi
 // Telegram media keshi uchun oqim manzili (app/media-protocol.js): faqat bosh oyna, faqat kesh papkasi
-protocol.registerSchemesAsPrivileged([mediaProtocol.PRIVILEGES]);
+protocol.registerSchemesAsPrivileged([
+  mediaProtocol.PRIVILEGES,
+  { ...mediaProtocol.PRIVILEGES, scheme: 'igmedia' },
+]);
 
 app.whenReady().then(() => {
   protocol.handle(mediaProtocol.SCHEME, (request) => mediaProtocol.respond(request, getRuntimeDirs().dataDir));
+  // Instagram media'lari faqat own archive.json yozuvlari bo'lsa ochiladi.
+  protocol.handle('igmedia', (request) => mediaProtocol.respond(request, getRuntimeDirs().dataDir, {
+    allowKey: (key) => Boolean(instagramApi().cached(key)),
+  }));
   // Bildirishnomalar va Windows ishga tushish ro'yxati o'rnatuvchi yorliqlari bilan bir xil ID'dan foydalansin
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
   initAutoStart();
@@ -2380,6 +2760,7 @@ app.whenReady().then(() => {
   startBot();
   callWatch.start();
   updateWatch.start();
+  setTimeout(() => sweepRelay(getRuntimeDirs().dataDir), 60000); // yuborilmay qolgan eski nusxalar
   powerMonitor.on('resume', () => updateWatch.soon());
 
   app.on('activate', () => {
@@ -2387,9 +2768,22 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   isQuitting = true;
   stopBot();
+  // Android emulator’i faqat dasturning o‘zida ochilgan bo‘lsa, chiqishda kutib to‘xtatiladi.
+  // Tashqi AVD’ni o‘chirmaymiz; bu boshqa sessiyalar uchun xavfsiz.
+  const active = androidRuntime.ready || androidRuntime.starting || !!androidRuntime.stream || !!androidRuntime.emulatorProcess;
+  if (!active || androidQuitCleanup) {
+    if (active && androidQuitCleanup) event.preventDefault();
+    return;
+  }
+  event.preventDefault();
+  androidQuitCleanup = true;
+  androidRuntime.stop().catch(() => {}).finally(() => {
+    androidQuitCleanup = false;
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {
@@ -2401,7 +2795,7 @@ app.on('window-all-closed', () => {
 });
 
 // Qo'ng'iroq xizmatini yashirin ishga tushirish. run-sidecar.ps1 mutex bilan ikkinchi nusxaga yo'l qo'ymaydi.
-ipcMain.handle('sidecar:launch', async (event) => {
+trustedIpcMain.handle('sidecar:launch', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   const script = path.join(path.dirname(BOT_SCRIPT), 'call', 'run-sidecar.ps1');
   if (!fs.existsSync(script)) return { ok: false, error: 'call/run-sidecar.ps1 topilmadi' };
@@ -2426,7 +2820,7 @@ ipcMain.handle('sidecar:launch', async (event) => {
 });
 
 // Vazifalar tarixini CSV faylga saqlash (manzilni foydalanuvchi tanlaydi)
-ipcMain.handle('history:export', async (event) => {
+trustedIpcMain.handle('history:export', async (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: 'Ruxsat yo\'q' };
   if (!panelToken) readPanelCredentials();
   try {

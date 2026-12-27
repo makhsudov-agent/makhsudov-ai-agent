@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS logins (
   status TEXT NOT NULL,
   tg_id TEXT,
   session TEXT,
+  binding TEXT,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );

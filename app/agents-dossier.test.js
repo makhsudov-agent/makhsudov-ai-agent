@@ -110,6 +110,9 @@ assert(!html.includes('<script>'), 'motto escape qilinadi');
 assert(!html.includes('javascript:'), 'rang sanitizatsiya qilinadi');
 assert(!/Model:/i.test(html), 'soxta "Model" yozuvi yo\'q');
 assert(html.includes('SPEC.md yozyapman'));
+assert(html.includes('data-agent-avatar="kibriddin"'), 'SVG avatar fallback markeri bo‘lsin');
+assert(html.includes('ad-avatar-orbit'), 'professional avatar orbit qo‘shilsin');
+assert(!html.includes('>👔<'), 'agent kartasida emoji avatar qolmasin');
 assert.strictEqual(elements.get('agentsCountChip').textContent, '6 ta agent');
 assert.strictEqual(elements.get('agentsBusyChip').hidden, false);
 assert(elements.get('agentsSummary').innerHTML.includes('2 tayyor · 1 xato'));
@@ -122,5 +125,12 @@ const fromCache = D._buildModel(null, cached);
 assert.strictEqual(fromCache.agents.length, 6);
 assert.strictEqual(fromCache.agents[0].name, 'Boshliq');
 assert.strictEqual(fromCache.live, false);
+
+// 7) AI bo'lim metadata: karta, qidiruv va summary da ko'rinadi
+assert.strictEqual(offline.agents.find((a) => a.key === 'mark').department, 'design');
+assert.strictEqual(by.mark.departmentName, 'Dizayn bo’limi');
+assert(D._filterRows(m.agents, { query: 'Dizayn' }).some((a) => a.key === 'mark'));
+assert(html.includes('Dizayn bo’limi'));
+assert(elements.get('agentsSummary').innerHTML.includes('AI bo&#039;limlari'));
 
 console.log('agents-dossier: OK');

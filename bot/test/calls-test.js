@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { startScenario, waitFor, sleep, PANEL_TOKEN } = require('./harness');
+const desktopConfirm = require('../lib/desktop-confirm');
 
 const SECRET = 'call-secret-0123456789abcdef0123456789';
 const CONFIRM = 'desktop-confirm-test-secret-0123456789abcdef';
@@ -42,7 +43,7 @@ async function check(name, fn) {
   const snap = await waitFor(() => { const m = S.output.match(/127\.0\.0\.1:(18[7-9]\d\d)/); return m && m[1]; }, 'panel porti').catch(() => '');
   const panelPort = snap || '';
   const panel = async (endpoint, body, { confirm = true, token = PANEL_TOKEN } = {}) => {
-    const r = await fetch(`http://127.0.0.1:${panelPort}${endpoint}`, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'x-panel': '1', 'content-type': 'application/json', ...(confirm ? { 'x-desktop-confirm': CONFIRM } : {}) }, body: JSON.stringify(body) });
+    const r = await fetch(`http://127.0.0.1:${panelPort}${endpoint}`, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'x-panel': '1', 'content-type': 'application/json', ...(confirm ? { 'x-desktop-confirm': desktopConfirm.createEndpointProof(endpoint, body, CONFIRM) } : {}) }, body: JSON.stringify(body) });
     return { status: r.status, j: await r.json().catch(() => ({})) };
   };
   const chats = () => S.sttMock.state.requests.filter((r) => r.isChat);

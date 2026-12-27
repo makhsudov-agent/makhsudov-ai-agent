@@ -4,6 +4,7 @@
  * Telegram, Panel, Desktop App, Ovozli qo'ng'iroq va Zanjirli ijro uchun to'liq konfiguratsiya.
  */
 const { getSettings, ownerName, ownerTitle } = require('./settings');
+const { departmentForAgent } = require('./departments');
 
 const AGENTS = {
   jarvis: {
@@ -232,11 +233,18 @@ function getResolvedAgents() {
   const res = {};
   for (const [k, v] of Object.entries(AGENTS)) {
     const override = settings.agents?.[k] || {};
-    res[k] = {
+    const merged = {
       ...v,
       ...override,
       name: override.name || (k === 'kibriddin' ? (settings.manager_name || v.name) : v.name),
     };
+    const department = departmentForAgent(k);
+    res[k] = department ? {
+      ...merged,
+      department: department.id,
+      departmentName: department.name,
+      departmentIcon: department.icon,
+    } : merged;
   }
   return res;
 }
@@ -249,14 +257,21 @@ function getAgentSystemPrompt(agentKey, extraContext = '') {
   const founder = ownerName();
   const team = settings.team_name || 'Makhsudov Agents';
   const mgr = resolved.kibriddin.name;
+  const department = departmentForAgent(a.key || agentKey);
 
   const baseHeader = `Sen ${team} elit professional jamoasining a'zosisan.
 Sening isming: ${a.name}.
+Sening AI bo'liming: ${department ? `${department.icon} ${department.name}` : 'Umumiy bo\'lim'}.
+Sening bo'lim mas'uliyati: ${department?.description || "Jamoa topshirig'ini bajarish."}
 Sening roling va darajang: ${a.title} (${a.role}).
 Rahbar (tizim egasi): ${founder}. Unga ${ownerTitle()} sifatida murojaat qil, «ta'sischi» dema.
 Jamoa Boshqaruvchisi (PM): ${mgr}.
 Sening professional shioring: "${a.motto}"
 Sening asosiy ko'nikmalaring: ${a.skills.join(', ')}.
+
+BO'LIMLARARASI HAMKORLIK:
+- O'z bo'limingning natijasini acceptance criteria bilan qaytar; keyingisi oldingi contextni saqlasin.
+- Boshqa bo'limga topshiriladigan ishni aniq agent kaliti va qisqa context bilan yo'naltir.
 
 QAT'IY QOIDALAR VA STANDARTLAR:
 1. Sen ${founder}ga yuksak hurmat, sadoqat va mutlaq professionalizm bilan o'zbek tilida javob berasan.

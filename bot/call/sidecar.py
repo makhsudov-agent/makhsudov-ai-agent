@@ -29,7 +29,10 @@ from vad import IN_RATE, OUT_RATE, Utterances, pcm_to_wav, rms  # noqa: E402
 from frames import Inbox, Playout, SpeechClock, parse_frames  # noqa: E402
 from live_actions import LiveActionError, LiveActions  # noqa: E402
 from desk import CallDesk, DeskError, TgHooks, merge_history  # noqa: E402
+import fast_aes  # noqa: E402
 from account_tools import AccountTools, ToolError  # noqa: E402
+from confirmation import confirmation_middleware  # noqa: E402
+from log_redaction import install_log_redaction, redact_text as redact_log_text  # noqa: E402
 
 def load_env():
     """BOT_ENV_FILE yoki bot/.env dan o'qiydi; muhit o'zgaruvchilari ustun."""
@@ -69,6 +72,10 @@ LIVE_OUT_RATE = 24000  # Gemini Live chiqish audiosi
 LIVE_ENABLED = ENV.get("CALL_LIVE", "1") != "0"
 # Uzluksiz ovoz oqimi (10 ms kadrlar). 0 = eski usul: har javob bo'lagi alohida WAV + ffmpeg (bo'laklar orasida uzilish bor edi)
 STREAM_OUT = ENV.get("CALL_STREAM", "1") != "0"
+
+# PowerShell redirects this process to sidecar.log. Filter at the stream
+# boundary as well as in explain(), so raw Telethon errors cannot leak secrets.
+install_log_redaction((API_HASH, SECRET, SESSION))
 
 
 def precise_timers():
@@ -128,7 +135,8 @@ def selftest():
 
 def explain(e):
     """Xom Python/Telegram xatosini (tur, o'zbekcha tushuntirish) ga aylantiradi: foydalanuvchiga xom xato chiqmasin."""
-    n, m = type(e).__name__, str(e)
+    n = type(e).__name__
+    m = redact_log_text(str(e), (API_HASH, SECRET, ENV.get("BRIDGE_SECRET", ""), SESSION))
     if "UserPrivacyRestricted" in n or "USER_PRIVACY_RESTRICTED" in m or "privacy settings" in m:
         return "privacy", ("Telegram maxfiylik sozlamangiz bu akkauntdan qo'ng'iroqqa ruxsat bermayapti. "
                            "Telegram → Settings → Privacy and Security → Calls → «Always allow» ga qo'ng'iroq akkauntini qo'shing "
@@ -242,6 +250,7 @@ async def main():
     from pytgcalls.types.raw import AudioParameters
 
     # Internet uzilsa (uyqu, Wi-Fi) standart 5 urinishdan keyin mijoz butunlay o'chib qolardi: cheksiz qayta ulanamiz
+    print("shifrlash:", fast_aes.install())
     client = TelegramClient(SESSION, API_ID, API_HASH, connection_retries=None, retry_delay=5, auto_reconnect=True)
     await client.connect()
     if not await client.is_user_authorized():
@@ -1134,7 +1143,7 @@ async def main():
                                   "name": name, "username": me.username or ""})
 
     precise_timers()
-    app = web.Application()
+    app = web.Application(middlewares=[confirmation_middleware(key=SECRET, account_id="primary", data_dir=DATA_DIR, authed=authed)])
     app.add_routes([web.post("/call", http_call), web.post("/hangup", http_hangup), web.get("/health", http_health),
                     web.post("/send", http_send), web.post("/edit", http_edit),
                     web.post("/live", http_live), web.post("/desk", http_desk), web.post("/tools", http_tools),

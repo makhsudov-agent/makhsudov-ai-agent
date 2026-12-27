@@ -17,6 +17,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { safeEqual, resolveInside, maskSecrets } = require('./security');
 const { listProjects, fileTree, zipDir } = require('./projects');
+const desktopConfirm = require('./desktop-confirm');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -33,6 +34,16 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
   const cookieSig = crypto.createHmac('sha256', token).update('kb-panel-session').digest('hex');
   const previewKey = crypto.createHmac('sha256', token).update('kb-panel-preview').digest('hex').slice(0, 24);
   const clients = new Set();
+  const desktopReplay = new desktopConfirm.ReplayStore(path.join(cfg.DATA_DIR || path.join(__dirname, '..', 'data'), 'desktop-confirm-main'));
+  const desktopRequestConfirmed = (req, body, endpoint) => {
+    try {
+      const token = String(req.headers['x-desktop-confirm'] || '');
+      if (!token || !cfg.DESKTOP_CONFIRM_TOKEN) return false;
+      const binding = desktopConfirm.bindingForEndpoint(endpoint, body);
+      const payload = desktopConfirm.verifyProof(token, { key: cfg.DESKTOP_CONFIRM_TOKEN, binding, now: Date.now() });
+      return !!payload && desktopReplay.consume(payload.nonce, payload.exp, Date.now());
+    } catch { return false; }
+  };
   const unsubscribeActivity = extras.activity?.subscribe?.((event) => broadcast('activity', event)) || (() => {});
   let port = cfg.PANEL_PORT;
   let server = null;
@@ -458,7 +469,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
         try {
           const body = await readBodyJson(req, 1024 * 1024);
           if (!actions.live) return json(res, 501, { error: 'not_implemented' });
-          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const desktopConfirmed = desktopRequestConfirmed(req, body, url.pathname);
           const out = await actions.live(body, false, desktopConfirmed);
           return json(res, out.ok ? 200 : 400, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
@@ -467,7 +478,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
         try {
           const body = await readBodyJson(req, 64 * 1024);
           if (!actions.calls) return json(res, 501, { error: 'not_implemented' });
-          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const desktopConfirmed = desktopRequestConfirmed(req, body, url.pathname);
           const out = await actions.calls(body, desktopConfirmed);
           return json(res, out.ok ? 200 : 400, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
@@ -476,7 +487,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
         try {
           const body = await readBodyJson(req);
           if (!actions.accounts) return json(res, 501, { error: 'not_implemented' });
-          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const desktopConfirmed = desktopRequestConfirmed(req, body, url.pathname);
           const out = await actions.accounts(body, desktopConfirmed);
           return json(res, out.ok ? 200 : 400, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
@@ -485,7 +496,7 @@ function createPanel({ cfg, token, getSnapshot, actions, logger, extras = {} }) 
         try {
           const body = await readBodyJson(req);
           if (!actions.account) return json(res, 501, { error: 'not_implemented' });
-          const desktopConfirmed = !!cfg.DESKTOP_CONFIRM_TOKEN && safeEqual(String(req.headers['x-desktop-confirm'] || ''), String(cfg.DESKTOP_CONFIRM_TOKEN));
+          const desktopConfirmed = desktopRequestConfirmed(req, body, url.pathname);
           const out = await actions.account(body, desktopConfirmed);
           return json(res, out.ok ? 200 : 400, out);
         } catch (e) { return json(res, 400, { error: e.message }); }

@@ -55,6 +55,27 @@ async function test(name, fn) {
     assert(S.wingetPath(), 'winget.exe topilmadi');
   });
 
+  await test('Elevated/PATH bo\'lmasa ham App Installer orqali Winget topiladi', () => {
+    if (process.platform !== 'win32') return;
+    const real = S.wingetPath();
+    if (!real) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-winget-path-'));
+    try {
+      const env = { ...process.env, SystemRoot: dir, LOCALAPPDATA: path.join(dir, 'Local'), PATH: dir, Path: dir };
+      let queried = false;
+      const found = S.wingetPath(env, (command) => {
+        if (command === 'where') return { status: 1, stdout: '' };
+        if (/powershell\.exe$/i.test(command)) {
+          queried = true;
+          return { status: 0, stdout: real };
+        }
+        return { status: 1, stdout: '' };
+      });
+      assert.strictEqual(found, real);
+      assert.ok(queried, 'App Installer so\'rovi yuborilmadi');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   const failed = results.filter(([, ok]) => !ok);
   console.log(`\nNATIJA: ${results.length - failed.length}/${results.length} o'tdi`);
   if (failed.length) process.exitCode = 1;

@@ -8,6 +8,7 @@ const { fromIntent } = require('../lib/account-agent');
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-automation-'));
   const settings = { auto_reply: 'confirm', auto_call: false, call_mode: 'known', ai_context: false, voice_reply: false };
+  const autoRule = { id: 'auto-fixed', peer: '', keywords: ['salom'], text: 'Avtomatik javobi', mode: 'auto', enabled: true };
   const sent = [];
   const confirmations = [];
   const reports = [];
@@ -58,6 +59,7 @@ async function main() {
   assert.strictEqual(sent.length, 0);
 
   settings.auto_reply = 'auto';
+  settings.auto_reply_rules = [autoRule];
   now += 31000;
   const autoMsg = { ...msg, msgId: 10 };
   await automation.handle(autoMsg);
@@ -71,11 +73,16 @@ async function main() {
   assert.strictEqual(sent.length, 1, 'guruh default o\'chiq');
 
   settings.ai_context = true;
+  settings.auto_reply_rules = [];
   now += 31000;
   await automation.handle({ ...msg, msgId: 4 });
-  assert.strictEqual(readChatCalls > 0, true, 'AI konteksti opts-in');
+  const aiDraft = confirmations.at(-1);
+  assert.strictEqual(aiDraft.aiRequired, true, 'AI reply remains a separate draft approval');
+  await aiDraft.generate();
+  assert.strictEqual(readChatCalls > 0, true, 'AI konteksti explicit generate callback’da opts-in');
   assert.ok(llmUser.includes('oldingi savol'), 'chat konteksti AI ga boradi');
 
+  settings.auto_reply_rules = [autoRule];
   settings.voice_reply = true;
   now += 31000;
   await automation.handle({ ...msg, msgId: 5 });
@@ -90,7 +97,7 @@ async function main() {
 
   // Disconnected HTTP metadata outbox retry'ga yetib borishi va audio fayli saqlanishi kerak.
   const voiceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-voice-retry-'));
-  const voiceSettings = { ...settings, auto_reply: 'auto', voice_reply: true };
+  const voiceSettings = { ...settings, auto_reply: 'auto', voice_reply: true, auto_reply_rules: [autoRule] };
   let failVoice = true;
   const voicePayloads = [];
   const recoveredVoice = [];
@@ -130,7 +137,7 @@ async function main() {
   const dnsAutomation = createTelegramAutomation({
     cfg: { DATA_DIR: dnsDir, OWNER_ID: 111 },
     call: { sendAs: async () => { throw new Error('fetch failed (ENOTFOUND)'); } },
-    llm, getSettings: () => ({ ...settings, auto_reply: 'auto', voice_reply: false }), sleepFn: async () => {},
+    llm, getSettings: () => ({ ...settings, auto_reply: 'auto', voice_reply: false, auto_reply_rules: [autoRule] }), sleepFn: async () => {},
   });
   await dnsAutomation.handle({ ...msg, msgId: 88 });
   const dnsState = JSON.parse(fs.readFileSync(path.join(dnsDir, 'telegram-automation-state.json'), 'utf8'));

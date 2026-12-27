@@ -8,7 +8,7 @@
     "start": "node bot.js",
     "setup": "node setup.js",
     "setup:voice": "node setup.js --voice",
-    "test": "node test/run-test.js"
+    "test": "node test/departments-test.js && node test/run-test.js"
   },
   "engines": {
     "node": ">=18"

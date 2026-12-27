@@ -10,6 +10,8 @@ from telethon import errors, utils
 from telethon.tl import types as t
 
 import account_plus
+import account_media
+from unittest.mock import patch
 from account_plus import NO_PEER, READ, WRITE, parse_markup
 from account_tools import AccountTools, ToolError
 from ghost import Ghost
@@ -398,6 +400,19 @@ class PlusTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ask("story_list", 7))["items"][0]["text"], "Salom")
         self.assertTrue((await self.ask("story_media", 7, story=3))["data"].startswith("data:image/jpeg"))
         self.assertFalse([r for r in self.client.sent if "Read" in type(r).__name__ or "Increment" in type(r).__name__])
+
+    async def test_story_actual_size_cap_even_without_document(self):
+        story = t.StoryItem(id=3, date=NOW, expire_date=NOW, media=t.MessageMediaPhoto(), caption="Salom")
+        self.client.answers["GetStoriesByID"] = t.stories.Stories(count=1, stories=[story], chats=[], users=[])
+
+        async def oversized(_media, file=None, **_kwargs):
+            return b"x" * 20
+
+        self.client.download_media = oversized
+        with patch.object(account_media, "MAX_STORY", 10):
+            with self.assertRaises(ToolError) as ctx:
+                await self.plus._story_media(7, {"story": 3})
+        self.assertEqual(ctx.exception.status, 413)
 
     # ---------- xabar ma'lumoti va jonli holat ----------
     async def test_info(self):

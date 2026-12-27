@@ -82,6 +82,34 @@ const tests = {
     assert.strictEqual(loginUrl('open https://evil.example/x then'), '');
     assert.match(loginUrl('Open:\nhttps://accounts.google.com/o/oauth2/auth?a=1\n'), /^https:\/\/accounts\.google\.com/);
   },
+  async "Winget avtomatik o'rnatish qatlami to'g'ri ishlaydi"() {
+    if (process.platform !== 'win32') return;
+    const S = require('./setup-tools');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-winget-install-'));
+    try {
+      const winget = path.join('C:', 'Tools', 'winget.exe');
+      const git = path.join('C:', 'Tools', 'git.exe');
+      const commands = [];
+      const setupTools = {
+        TOOL_DEFS: S.TOOL_DEFS,
+        wingetPath: () => winget,
+        wingetInstallArgs: S.wingetInstallArgs,
+        refreshWindowsPath: () => true,
+        checkToolAsync: async () => ({ ok: true, path: git, prefix: [], version: '2.0' }),
+      };
+      const deps = createDeps({
+        run: (o) => { commands.push(o); setImmediate(() => o.onDone('done')); return { ok: true }; },
+        kill: () => {}, readEnv: () => ({}), saveEnv: () => ({ ok: true }), botLib: () => ({}),
+        setupTools, vaultLib, dataDir: dir, botDir: dir, mcpEntry: { command: 'node', args: [] },
+        folders: { appData: dir, documents: dir, desktop: dir, downloads: dir },
+      });
+      const r = await deps.tools.install('git');
+      assert.ok(r.ok, JSON.stringify(r));
+      assert.strictEqual(commands.length, 1);
+      assert.strictEqual(commands[0].command, winget);
+      assert.deepStrictEqual(commands[0].args, S.wingetInstallArgs('Git.Git'));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
   async 'haqiqiy buyruqlar qatlami: kirish, papka, MCP'() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mk-auto-'));
     try {

@@ -17,7 +17,9 @@ const PATTERNS = [
   [/\b(xi-api-key|x-goog-api-key)\s*[:=]\s*\S+/gi, '$1: ***'],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 ***'],
   [/([?&](?:t|token|key|api_key|apikey)=)[^&\s"'<>]+/gi, '$1***'],
-  [/\b((?:TELEGRAM_BOT_TOKEN|GROQ_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|ELEVENLABS_API_KEY|PANEL_TOKEN|TG_API_HASH)\s*[=:]\s*)\S+/gi, '$1***'],
+  [/\b((?:TELEGRAM_BOT_TOKEN|GROQ_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|ELEVENLABS_API_KEY|PANEL_TOKEN|TG_API_HASH|DESKTOP_CONFIRM_TOKEN|CALL_SECRET|BRIDGE_SECRET|LICENSE_KEY|HF_TOKEN|COHERE_API_KEY|AISHA_API_KEY|GATEWAY_API_KEY)\s*[=:]\s*)\S+/gi, '$1***'],
+  [/\b((?:password|passwd|api[_-]?hash|session(?:[_-]?(?:path|file))?)\s*[=:]\s*)\S+/gi, '$1***'],
+  [/\b((?:otp|verification\s+code)\s*[:=]\s*)\d{4,10}\b/gi, '$1***'],
 ];
 
 function maskSecrets(input) {
@@ -25,6 +27,18 @@ function maskSecrets(input) {
   for (const sec of secrets) if (s.includes(sec)) s = s.split(sec).join('***');
   for (const [re, rep] of PATTERNS) s = s.replace(re, rep);
   return s;
+}
+
+/** AI/context yubormaslik uchun secret canary'ni qiymatni chiqarmasdan aniqlang. */
+function containsSecrets(input) {
+  const s = String(input ?? '');
+  for (const sec of secrets) if (sec && s.includes(sec)) return true;
+  return PATTERNS.some(([re]) => {
+    re.lastIndex = 0;
+    const found = re.test(s);
+    re.lastIndex = 0;
+    return found;
+  });
 }
 
 // ---------- fayl nomlari ----------
@@ -84,4 +98,4 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
-module.exports = { registerSecret, maskSecrets, sanitizeFilename, classifyExt, insideDir, resolveInside, safeEqual, BLOCKED_EXT, ALLOWED_EXT };
+module.exports = { registerSecret, maskSecrets, containsSecrets, sanitizeFilename, classifyExt, insideDir, resolveInside, safeEqual, BLOCKED_EXT, ALLOWED_EXT };

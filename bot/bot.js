@@ -17,8 +17,9 @@ const { createTelegram } = require('./lib/telegram');
 const { createStt } = require('./lib/stt');
 const { createTts, prepareSpeech } = require('./lib/tts');
 const { createBudget } = require('./lib/budget');
-const { Jobs, treeKill } = require('./lib/jobs');
+const { Jobs, treeKill, planOf } = require('./lib/jobs');
 const { AGENTS, ORDER, getResolvedAgents } = require('./lib/agents');
+const { resolveDepartmentTarget } = require('./lib/departments');
 const { getSettings, updateSettings } = require('./lib/settings');
 const workflow = require('./lib/workflow');
 const { STYLES, STYLE_INFO } = workflow;
@@ -51,6 +52,13 @@ const updater = require('./lib/updater');
 const { ownerName, ownerTitle, cleanName } = require('./lib/settings');
 /** Agentning hozirgi ismi va belgisi: Sozlamalardagi nom (har bir egasi o'z jamoasiga ism qo'yadi). */
 const agentOf = (k) => getResolvedAgents()[k] || AGENTS[k] || { name: k, icon: '•', role: '' };
+/** Panel targeti agent kaliti yoki AI bo'lim IDsi bo'lishi mumkin; faqat whitelisted agentni qaytaradi. */
+const agentKeyFor = (target) => {
+  if (!target || target === 'all') return null;
+  const info = resolveDepartmentTarget(target);
+  const key = info?.agent || target;
+  return Object.hasOwn(AGENTS, key) ? key : null;
+};
 const brand = require('./lib/brand');
 const APP_VERSION = process.env.APP_VERSION || (() => { try { return require('../package.json').version; } catch { return '0.0.0'; } })();
 // Sidecar, desktop va admin approval bir xil canonical action allowlist'dan foydalanadi.
@@ -836,7 +844,7 @@ jobs.hooks.finished = async (job, o) => {
       taskId: `job_${job.id}`,
       title: job.text ? job.text.slice(0, 80) : `Ish #${job.id}`,
       executionTimeMs: o.durationMs || 0,
-      testPassRate: o.verdict && o.verdict.toUpperCase().includes('PASS') ? 1.0 : 0.8,
+      testPassRate: o.verdict === 'PASS' ? 1 : null,
       lessonsLearned: o.lessons,
     });
   }
@@ -922,7 +930,7 @@ async function dispatch(text, { source = 'text', paths = [] } = {}) {
     const a = awaiting; awaiting = null;
     if (a.kind === 'acc-text') return confirmSend({ peer: a.peer, name: a.name, text, source });
     const p = pendingSend.get(a.pid); pendingSend.delete(a.pid);
-    if (p) return confirmSend({ ...p, text, source });
+    if (p) return confirmSend({ ...p, text, source, aiRequired: false, generate: null });
   }
   const r = intent.route(text, { sticky: routeMode(), contacts: knownContacts() });
   if (awaiting && fresh(awaiting) && awaiting.kind === 'team-next') { awaiting = null; return submitTask({ text: r.mode === 'team' ? r.text || text : text, attachments: paths, source }); }
@@ -940,8 +948,7 @@ async function dispatch(text, { source = 'text', paths = [] } = {}) {
       return submitTask({ text: t, source });
     }
     audit.add('route', `jamoa (trigger, ${source})`);
-    await say(`👥 Jamoaga topshirildi: «${shortTitle(t, 120)}»`);
-    return submitTask({ text: t, source });
+    return submitTask({ text: t, source, announce: true });
   }
   if (r.mode === 'account') return runAccount(r, source);
   return chatReply(text, source);
@@ -958,7 +965,7 @@ async function chatReply(text, source = 'text') {
   finally { clearInterval(typingTimer); }
   lastChatUser = { text, ts: Date.now() };
   const rows = [];
-  if (intent.looksLikeTask(text)) { const id = ++routeSeq; pendingRoute.set(id, { text, source, ts: Date.now() }); rows.push([btn('👥 Jamoaga topshir', `rt:team:${id}`)]); }
+  if (workflow.wants(text) === 'task' || intent.looksLikeTask(text)) { const id = ++routeSeq; pendingRoute.set(id, { text, source, ts: Date.now() }); rows.push([btn('👥 Jamoaga topshir', `rt:team:${id}`)]); }
   const rl = lastRelayTarget();
   if (rl && text.length <= 400 && !/\?\s*$/.test(text)) {
     const id = ++routeSeq; pendingRoute.set(id, { text, source, relay: rl, ts: Date.now() });
@@ -1051,9 +1058,10 @@ const OWNER_SEND_SOURCES = new Set(['text', 'voice', 'panel']);
 const autoSendOn = (source) => automation().account_auto_send === true && OWNER_SEND_SOURCES.has(source);
 
 /** Hisobdan yuborishdan oldin egasining ✅ tasdig'i (AI yozgan matn ham, egasi aytgani ham). Avto-yuborish yoqilgan bo'lsa darhol. */
-async function confirmSend({ peer, name, text, source = 'text', replyTo = 0, msgId = 0, accountId = 'primary' }) {
+async function confirmSend({ peer, name, text, source = 'text', replyTo = 0, msgId = 0, accountId = 'primary', aiRequired = false, generate = null }) {
   const selectedAccount = String(accountId || 'primary');
-  if (autoSendOn(source)) {
+  // AI required/draft yo'li autoSendOn'ni hech qachon aylanib o'tmaydi.
+  if (autoSendOn(source) && !aiRequired && typeof generate !== 'function') {
     const t = String(text).slice(0, 3500);
     try {
       const r = await accountSend({ peer, name, text: t, replyTo: replyTo || msgId, accountId: selectedAccount });
@@ -1065,8 +1073,13 @@ async function confirmSend({ peer, name, text, source = 'text', replyTo = 0, msg
     }
   }
   const id = ++routeSeq;
-  activity.record({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: "Hisob xabari tasdig'i kutilyapti", detail: String(text).slice(0, 240), peer: String(peer), direction: 'out' });
-  pendingSend.set(id, { peer, name, text: String(text).slice(0, 3500), ts: Date.now(), source, replyTo: replyTo || msgId || 0, accountId: selectedAccount });
+  const detail = aiRequired ? 'AI generation uchun explicit ruxsat kutilyapti' : String(text).slice(0, 240);
+  activity.record({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: "Hisob xabari tasdig'i kutilyapti", detail, peer: String(peer), direction: 'out' });
+  pendingSend.set(id, { peer, name, text: String(text || '').slice(0, 3500), ts: Date.now(), source, replyTo: replyTo || msgId || 0, accountId: selectedAccount, aiRequired: !!aiRequired, generate: typeof generate === 'function' ? generate : null });
+  if (aiRequired) {
+    return say(`📱 ${name} ga AI qoralama tayyorlanishini xohlaysizmi?\n\nFaqat «AI qoralama» bosilganda xabar/context tashqi AI xizmatiga yuboriladi. Natija yana✅ tasdiq bilan qoralama bo'ladi.`,
+      { markup: kb([[btn('🤖 AI qoralama', `acc:ai:${id}`), btn('✏️ O‘zim yozaman', `acc:edit:${id}`), btn('❌ Bekor', `acc:no:${id}`)]]) });
+  }
   return say(`📱 Agent hisobidan yuboriladi\n👤 Kimga: ${name}\n💬 «${String(text).slice(0, 3500)}»\n\nYuboraymi?`,
     { markup: kb([[btn('✅ Yubor', `acc:ok:${id}`), btn('✏️ Tahrirla', `acc:edit:${id}`), btn('❌ Bekor', `acc:no:${id}`)]]) });
 }
@@ -1153,7 +1166,7 @@ async function submitChat(text, source = 'text') {
   else await say('Suhbat navbati band, biroz kuting.');
 }
 
-async function submitTask({ text, attachments = [], source = 'text', project = null, forcePresentation = false }) {
+async function submitTask({ text, attachments = [], source = 'text', project = null, forcePresentation = false, announce = false }) {
   let att = attachments;
   if (fresh(pendingAtt)) { att = [...pendingAtt.paths, ...att]; }
   if (!text && att.length) {
@@ -1172,7 +1185,10 @@ async function submitTask({ text, attachments = [], source = 'text', project = n
 
   const presentation = forcePresentation || PRESENTATION_RE.test(text);
   const r = jobs.enqueue({ chatId: OWNER, text, presentation, attachments: att, source, project: proj, memory: memory.contextBlock(text) });
-  if (r.ok) return;
+  if (r.ok) {
+    if (announce) await say(`👥 Jamoaga topshirildi: «${shortTitle(text, 120)}»`);
+    return;
+  }
   if (r.reason === 'queue_full') await say(`Navbat to'la (${cfg.MAX_QUEUE}). Biroz kuting yoki navbatni tozalang.`, { markup: kb([[btn('🧹 Navbatni tozalash', 'go:toxtat:navbat')]]) });
   else if (r.reason === 'budget') { audit.add('budget', r.detail); await say(`⛔ ${r.detail}\nKunlik limitni kompyuterdagi dasturda o'zgartirasiz: Sozlamalar → Ish uslubi va token.`); }
 }
@@ -2207,6 +2223,22 @@ async function onCallback(cq) {
         return c ? accountAct(p.action, c, p.text, 'text') : undefined;
       }
       if (a === 'edit') { tg.answerCallback(cq.id); await clearButtons(cq); awaiting = { kind: 'acc-edit', pid: id, ts: Date.now() }; return void say('✏️ Yangi matnni yozing (yoki ovozli ayting):'); }
+      if (a === 'ai') {
+        if (!p.aiRequired || typeof p.generate !== 'function' || p.generating) return void tg.answerCallback(cq.id, 'AI so‘rovi yaroqsiz');
+        p.generating = true;
+        tg.answerCallback(cq.id, 'AI qoralama tayyorlanmoqda...');
+        try {
+          // Faqat egasining owner callback'i explicit external AI roziligi.
+          const draft = await p.generate();
+          pendingSend.delete(id);
+          await clearButtons(cq);
+          return await confirmSend({ peer: p.peer, name: p.name, text: draft, source: 'ai-draft', replyTo: p.replyTo, accountId: p.accountId });
+        } catch (e) {
+          p.generating = false;
+          log.warn('AI qoralama tayyorlanmadi:', e.message);
+          return void say(`⚠️ AI qoralama tayyorlanmadi: ${security.maskSecrets(e.message).slice(0, 180)}`);
+        }
+      }
       pendingSend.delete(id);
       if (a === 'no') {
         activity.record({ type: 'telegram', action: 'message_cancelled', status: 'cancelled', title: 'Xabar yuborilmadi', detail: p.name ? String(p.name).slice(0, 120) : '', peer: String(p.peer || ''), direction: 'out' });
@@ -2654,8 +2686,18 @@ Qisqa, lo'nda va samimiy javob ber.`;
       return { ok: true, reply: fallback, agent: recName, fallback: true };
     }
   },
-  submitTask: async ({ text, target, project, presentation, mode, style, attachments }) => {
-    if (!text || !text.trim()) return { ok: false, error: 'Vazifa matni kiritilmadi' };
+  submitTask: async ({ text, target, project, presentation, mode, style, attachments, preview }) => {
+    if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'Vazifa matni kiritilmadi' };
+    const targetAgent = agentKeyFor(target) || resolveDepartmentTarget(target)?.agent || null;
+    const spec = {
+      text: text.trim(), target: targetAgent || null,
+      presentation: !!presentation || targetAgent === 'abbos-marketing' || PRESENTATION_RE.test(text),
+      style: STYLES.includes(style) ? style : null,
+    };
+    if (preview === true) {
+      const { size, kind, style, team, effort, why, department, departmentName } = planOf(spec);
+      return { ok: true, plan: { size, kind, style, team, effort, why, department, departmentName } };
+    }
     if (mode && ['safe', 'full'].includes(mode) && state.data.mode !== mode) {
       state.data.mode = mode;
       state.data.fullUntil = mode === 'full' ? Date.now() + cfg.FULL_MODE_MINUTES * 60000 : 0;
@@ -2663,22 +2705,16 @@ Qisqa, lo'nda va samimiy javob ber.`;
     }
     const files = importPanelFiles(attachments);
     if (files.error) return { ok: false, error: files.error };
-    let taskText = text.trim();
-    if (target && target !== 'all' && AGENTS[target]) {
-      taskText = `[TOPSHIRIQ: ${agentOf(target).name} (${agentOf(target).role}) uchun]: ${taskText}`;
-    }
     const r = jobs.enqueue({
+      ...spec,
       chatId: OWNER || 1,
-      text: taskText,
-      presentation: !!presentation || target === 'abbos-marketing' || PRESENTATION_RE.test(text),
       attachments: files.saved,
       source: 'panel',
       project: project || null,
-      memory: memory.contextBlock(taskText),
-      style: STYLES.includes(style) ? style : null,
+      memory: memory.contextBlock(spec.text),
     });
     if (r.ok) {
-      audit.add('task', `Rahbar (panel): yangi vazifa #${r.job.id} (${target || 'barcha'}): ${security.maskSecrets(taskText.slice(0, 60))}`);
+      audit.add('task', `Rahbar (panel): yangi vazifa #${r.job.id} (${targetAgent || 'barcha'}): ${security.maskSecrets(spec.text.slice(0, 60))}`);
       if (panel) panel.notify();
       return { ok: true, job: jobs.serialize(r.job) };
     }
@@ -2855,7 +2891,7 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
       const syntheticStory = ownStory || (action === 'stories' && (!body.peer || body.peer === 'me'));
       const found = syntheticStory ? { match: { id: 'me', name: 'Mening istoriyalarim' } } : resolveTarget(String(body.peer || ''), knownContacts(accountId));
       if (!found.match) return { ok: false, error: found.candidates.length ? `Bir nechta mos suhbat: ${found.candidates.map(dname).join('; ')}. Aniqroq yozing (@username yoki ID).` : 'Suhbat topilmadi' };
-      const fields = ['text', 'file', 'files', 'kind', 'replyTo', 'reply_to', 'msgId', 'msgIds', 'messageId', 'id', 'storyId', 'storyIds', 'caption', 'privacy', 'pinned', 'reaction', 'emoji', 'question', 'options', 'answers', 'option', 'multiple_choice', 'quiz', 'public_voters', 'correctAnswers', 'correct_answers', 'phone', 'firstName', 'first_name', 'lastName', 'last_name', 'lat', 'lon', 'latitude', 'longitude', 'accuracy', 'user', 'userId', 'user_id', 'adminRights', 'admin_rights', 'rights', 'untilDate', 'until_date', 'rank', 'link', 'expireDays', 'expireDate', 'expire_date', 'usageLimit', 'usage_limit', 'requestNeeded', 'request_needed', 'title', 'scheduleAt', 'schedule_at', 'silent', 'noforwards', 'link_preview', 'revoke', 'notify', 'pm_oneside', 'big', 'add_to_recent'];
+      const fields = ['text', 'file', 'files', 'kind', 'replyTo', 'reply_to', 'msgId', 'msgIds', 'messageId', 'id', 'storyId', 'storyIds', 'caption', 'privacy', 'pinned', 'reaction', 'emoji', 'question', 'options', 'answers', 'option', 'multiple_choice', 'quiz', 'public_voters', 'correctAnswers', 'correct_answers', 'phone', 'firstName', 'first_name', 'lastName', 'last_name', 'lat', 'lon', 'latitude', 'longitude', 'accuracy', 'user', 'userId', 'user_id', 'adminRights', 'admin_rights', 'rights', 'untilDate', 'until_date', 'rank', 'link', 'expireDays', 'expireDate', 'expire_date', 'usageLimit', 'usage_limit', 'requestNeeded', 'request_needed', 'title', 'scheduleAt', 'schedule_at', 'silent', 'trim', 'viewOnce', 'noforwards', 'link_preview', 'revoke', 'notify', 'pm_oneside', 'big', 'add_to_recent'];
       const payload = { action, peer: found.match.id, accountId };
       for (const key of fields) if (body[key] !== undefined) payload[key] = body[key];
       if (action === 'forward' || action === 'copy' || action === 'story_repost') {
@@ -2886,7 +2922,7 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
       const ownStory = ['story_send', 'story_edit', 'story_delete', 'story_repost'].includes(action) || (action === 'story_reaction' && body.peer === 'me');
       const found = ownStory ? { match: { id: 'me', name: 'Mening istoriyalarim' } } : resolveTarget(String(body.peer || ''), knownContacts(accountId));
       if (!found.match) return { ok: false, error: found.candidates.length ? `Bir nechta mos suhbat: ${found.candidates.map(dname).join('; ')}. Aniqroq yozing.` : 'Suhbat topilmadi' };
-      const fields = ['text', 'file', 'files', 'kind', 'replyTo', 'reply_to', 'msgId', 'msgIds', 'messageId', 'id', 'storyId', 'storyIds', 'caption', 'privacy', 'pinned', 'reaction', 'emoji', 'question', 'options', 'answers', 'option', 'multiple_choice', 'quiz', 'public_voters', 'correctAnswers', 'correct_answers', 'phone', 'firstName', 'first_name', 'lastName', 'last_name', 'lat', 'lon', 'latitude', 'longitude', 'accuracy', 'user', 'userId', 'user_id', 'adminRights', 'admin_rights', 'rights', 'untilDate', 'until_date', 'rank', 'link', 'expireDays', 'expireDate', 'expire_date', 'usageLimit', 'usage_limit', 'requestNeeded', 'request_needed', 'title', 'scheduleAt', 'schedule_at', 'silent', 'noforwards', 'link_preview', 'revoke', 'notify', 'pm_oneside', 'big', 'add_to_recent'];
+      const fields = ['text', 'file', 'files', 'kind', 'replyTo', 'reply_to', 'msgId', 'msgIds', 'messageId', 'id', 'storyId', 'storyIds', 'caption', 'privacy', 'pinned', 'reaction', 'emoji', 'question', 'options', 'answers', 'option', 'multiple_choice', 'quiz', 'public_voters', 'correctAnswers', 'correct_answers', 'phone', 'firstName', 'first_name', 'lastName', 'last_name', 'lat', 'lon', 'latitude', 'longitude', 'accuracy', 'user', 'userId', 'user_id', 'adminRights', 'admin_rights', 'rights', 'untilDate', 'until_date', 'rank', 'link', 'expireDays', 'expireDate', 'expire_date', 'usageLimit', 'usage_limit', 'requestNeeded', 'request_needed', 'title', 'scheduleAt', 'schedule_at', 'silent', 'trim', 'viewOnce', 'noforwards', 'link_preview', 'revoke', 'notify', 'pm_oneside', 'big', 'add_to_recent'];
       const payload = { action, peer: found.match.id, accountId };
       for (const key of fields) if (body[key] !== undefined) payload[key] = body[key];
       if (action === 'forward' || action === 'copy' || action === 'story_repost') {
@@ -3169,8 +3205,8 @@ Qisqa gapir (ko'pi bilan 2-3 ta gap).`;
       }
       if (!r.ok) return { ok: true, agent: 'akkaunt', agentName: 'Akkaunt', role: 'Hisob operatori', icon: '📱', reply: `⚠️ Hisobni tekshirib bo\'lmadi: ${r.error}` };
     }
-    const agentKey = target || 'kibriddin';
-    const agentInfo = AGENTS[agentKey] ? agentOf(agentKey) : agentOf('kibriddin');
+    const agentKey = agentKeyFor(target) || 'kibriddin';
+    const agentInfo = agentOf(agentKey);
     const done = (reply, model) => ({ ok: true, kind: 'chat', agent: agentKey, agentName: agentInfo.name, role: agentInfo.role, icon: agentInfo.icon, reply, model, suggestTask: want !== 'chat' && message.trim().length >= 12 });
     let why = '';
     if (llm.available().length) {

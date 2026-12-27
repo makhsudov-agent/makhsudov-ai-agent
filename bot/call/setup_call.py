@@ -84,7 +84,7 @@ def show_qr(url: str):
     qr.make(fit=True)
     svg = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage).to_string(encoding="unicode")
     QR_FILE.parent.mkdir(parents=True, exist_ok=True)
-    QR_FILE.write_text(
+    html = (
         "<!doctype html><meta charset=utf-8><title>Agent akkaunti: QR kirish</title>"
         "<meta http-equiv=refresh content=25>"
         "<body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d11;color:#e8eaf0;"
@@ -94,9 +94,15 @@ def show_qr(url: str):
         "<b>Kompyuterni ulash</b> &rarr; shu kodni skanerlang</p>"
         f"<div style='background:#fff;padding:18px;border-radius:16px;display:inline-block;width:320px'>{svg}</div>"
         "<p style='opacity:.55;font-size:13px;margin-top:14px'>Kod ~30 soniyada yangilanadi (sahifa o'zi yangilanadi).</p>"
-        "</div></body>",
-        encoding="utf-8",
+        "</div></body>"
     )
+    fd = os.open(QR_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(html)
+    try:
+        os.chmod(QR_FILE, 0o600)
+    except OSError:
+        pass
 
 
 async def qr_login(client) -> bool:
@@ -126,7 +132,7 @@ async def qr_login(client) -> bool:
     return False
 
 
-async def main():
+async def _main():
     from telethon import TelegramClient
     if not (API_ID and API_HASH):
         print("TG_API_ID va TG_API_HASH ni bot/.env ga yozing (https://my.telegram.org -> API development tools).")
@@ -167,6 +173,17 @@ async def main():
     print("Endi sidecar ishga tushadi (QONGIROQ-ISHGA-TUSHIR.bat yoki ilova o'zi yoqadi).")
     await client.disconnect()
     return 0
+
+
+async def main():
+    """QR login materialini har bir chiqish yo'lida toza saqlaydi."""
+    try:
+        return await _main()
+    finally:
+        try:
+            QR_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

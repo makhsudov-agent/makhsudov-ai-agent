@@ -4,12 +4,15 @@ import os
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from telethon.tl import types as t
 
 import account_viewer
+import transfer
 from account_settings import hide_phone, privacy_value
 from message_extras import message_extras, waveform
+from test_transfer import fake_lines
 from test_account_plus import C, CHANNEL, G, GROUP, ME, NOW, USER, PlusTest as Base, document, msg
 
 DATA = bytes(range(256)) * 8192  # 2 MB
@@ -26,15 +29,17 @@ class ViewerTest(Base):
         self.old = os.environ.pop("ACCOUNT_RELAY_DIR", None)
         self.offsets, self.breaks = [], 0
 
-        async def iter_download(source, *, offset, request_size, file_size):
-            self.assertEqual(offset % request_size, 0)
-            self.offsets.append(offset)
-            for at in range(offset, len(DATA), request_size):
-                if self.breaks and at >= request_size * 2:
-                    self.breaks -= 1
-                    raise ConnectionError("uzildi")
-                await asyncio.sleep(0)
-                yield DATA[at:at + request_size]
+        async def get_file(r):
+            self.offsets.append(r.offset)
+            if self.breaks and r.offset >= transfer.DOWN:
+                self.breaks -= 1
+                raise ConnectionError("uzildi")
+            return t.upload.File(type=t.storage.FileUnknown(), mtime=0, bytes=DATA[r.offset:r.offset + r.limit])
+
+        self.files = {"GetFile": get_file}
+        self.addCleanup(fake_lines(self.files))
+        self.addCleanup(setattr, transfer, "TRIES", transfer.TRIES)
+        transfer.TRIES = 1
 
         async def get_me():
             return ME
@@ -43,7 +48,8 @@ class ViewerTest(Base):
             return peer
 
         self.client._get_input_notify = notify
-        self.client.iter_download, self.client.get_me = iter_download, get_me
+        self.client.get_me = get_me
+        self.client.session = SimpleNamespace(dc_id=2)
         self.sleep, account_viewer.asyncio.sleep = asyncio.sleep, self._fast
 
     async def _fast(self, _seconds):
@@ -66,11 +72,11 @@ class ViewerTest(Base):
         self.assertEqual((first["size"], first["done"], first["mime"]), (len(DATA), False, "video/mp4"))
         done = await self.wait(first["key"])
         self.assertTrue(done["done"])
-        self.assertEqual(self.offsets, [0, 1048576])  # uzilgan joyidan davom etdi
+        self.assertEqual(sorted(self.offsets), [0, 1048576, 1048576])  # uzilgan joyidan davom etdi
         file = Path(self.tmp.name) / "tmp" / "account-media" / f"{first['key']}.bin"
         self.assertEqual(file.read_bytes(), DATA)
         again = await self.ask("media_open", msgId=5)
-        self.assertEqual((again["done"], len(self.offsets)), (True, 2))  # keshdan
+        self.assertEqual((again["done"], len(self.offsets)), (True, 3))  # keshdan
         info = await self.ask("cache_info")
         self.assertEqual((info["kinds"]["video"], info["count"]), (len(DATA), 1))
         self.assertEqual((await self.ask("cache_clear"))["freed"], len(DATA))
@@ -87,6 +93,15 @@ class ViewerTest(Base):
         self.assertTrue((await self.ask("media_open", msgId=5))["active"])
         self.assertTrue((await self.ask("media_stop", key=key))["stopped"])
         self.assertFalse((await self.ask("media_stop", key="../x"))["stopped"])
+
+    async def test_stream_cannot_exceed_declared_size(self):
+        self.client.rows = {5: media(size=10)}
+        first = await self.ask("media_open", msgId=5)
+        key = first["key"]
+        await self.plus.jobs[key]["task"]
+        self.assertIn("declared size", self.plus.jobs[key]["error"])
+        folder = Path(self.tmp.name) / "tmp" / "account-media"
+        self.assertFalse((folder / f"{key}.bin").exists(), "oversized partial cache removed")
 
     async def test_protected_media_never_reaches_the_cache(self):
         secret = media()
@@ -163,6 +178,30 @@ class ViewerTest(Base):
         await self.refused("ro'yxatda yo'q", "session_end", None, session="9")
         await self.ask("session_end", None, session="55")
         self.assertEqual((type(self.last).__name__, self.last.hash), ("ResetAuthorizationRequest", 55))
+
+    async def test_profile_photo_only_from_the_relay_folder(self):
+        relay = Path(self.tmp.name) / "tmp" / "relay"
+        relay.mkdir(parents=True, exist_ok=True)
+        good, text, outside = relay / "a.jpg", relay / "b.jpg", Path(self.tmp.name) / "c.jpg"
+        for path in (good, outside):
+            path.write_bytes(b"\xff\xd8\xff" + b"0" * 64)
+        text.write_bytes(b"salom")
+        sent = []
+
+        async def upload_file(path):
+            sent.append(path)
+            return t.InputFile(1, 1, "a.jpg", "")
+
+        self.client.upload_file = upload_file
+        self.plus.ghost._avatar_cache = {str(ME.id): (1, b"x"), "7": (1, b"y")}
+        for bad in (text, outside, relay / "yoq.jpg", relay, ""):
+            await self.refused("Rasm yaroqsiz", "profile_photo", None, file=str(bad))
+        self.assertEqual(sent, [])
+        self.assertTrue((await self.ask("profile_photo", None, file=str(good)))["saved"])
+        self.assertEqual((type(self.last).__name__, sent), ("UploadProfilePhotoRequest", [str(good.resolve())]))
+        self.assertEqual(list(self.plus.ghost._avatar_cache), ["7"])
+        await self.ask("profile_photo_delete", None)
+        self.assertEqual((type(self.last).__name__, type(self.last.id).__name__), ("UpdateProfilePhotoRequest", "InputPhotoEmpty"))
 
     async def test_setting_writes(self):
         await self.ask("profile_save", None, first="Yangi", last="", about="men", birthdayChanged=True, day=31, month=1)

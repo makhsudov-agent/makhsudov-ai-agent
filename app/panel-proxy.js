@@ -10,6 +10,8 @@
  * Elektronsiz, oddiy Node'da sinash mumkin.
  */
 const http = require('http');
+let desktopConfirmLib = null;
+try { desktopConfirmLib = require('../bot/lib/desktop-confirm'); } catch { /* packaged main injeksiya qiladi */ }
 
 const ALLOWED_ROUTES = {
   GET: [
@@ -75,7 +77,7 @@ function isAllowedRoute(method, endpoint) {
  * Panelga so'rov. Hech qachon reject qilmaydi: xatoda { ok: false, error } qaytaradi
  * (renderer'dagi eski fetch asosidagi apiCall bilan bir xil shakl).
  */
-function panelRequest({ port, token, desktopConfirmToken = '', method = 'GET', endpoint, body = null, host = '127.0.0.1' }) {
+function panelRequest({ port, token, desktopConfirmToken = '', createDesktopProof = null, method = 'GET', endpoint, body = null, host = '127.0.0.1' }) {
   return new Promise((resolve) => {
     method = String(method || 'GET').toUpperCase();
     if (!isAllowedRoute(method, endpoint)) {
@@ -114,7 +116,12 @@ function panelRequest({ port, token, desktopConfirmToken = '', method = 'GET', e
     const desktopConfirmation = endpoint === '/api/live' || endpoint === '/api/calls'
       || (endpoint === '/api/accounts' && body?.source === 'desktop')
       || (endpoint === '/api/account' && body?.source === 'desktop' && body?.confirm === true);
-    if (desktopConfirmToken && desktopConfirmation) headers['x-desktop-confirm'] = desktopConfirmToken;
+    if (desktopConfirmToken && desktopConfirmation) {
+      // Doimiy sirni sarlavhaga qo'shmaymiz: har so'rov uchun action/payload-bound proof yaratamiz.
+      const create = createDesktopProof || (desktopConfirmLib && ((ep, b, key) => desktopConfirmLib.createEndpointProof(ep, b, key)));
+      const proof = create ? create(endpoint, body || {}, desktopConfirmToken) : '';
+      if (proof) headers['x-desktop-confirm'] = proof;
+    }
     if (payload) {
       headers['content-type'] = 'application/json';
       headers['content-length'] = payload.length;

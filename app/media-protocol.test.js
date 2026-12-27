@@ -30,6 +30,14 @@ const { cacheDir, parseRange, respond, safeType, saveName } = require('./media-p
     assert.strictEqual(ask(key, 'bytes=5000-').status, 416);
     assert.strictEqual(ask(key, null, 'POST').status, 404);
     for (const bad of ['b'.repeat(32), '..%2f..%2fsecret', 'A'.repeat(32), '']) assert.strictEqual(ask(bad).status, 404, bad);
+    const gated = respond(new Request(`http://m/${key}`), data, { allowKey: () => false });
+    assert.strictEqual(gated.status, 404, 'allowKey rad etgan kalit ochilmasligi kerak');
+
+    // Sahifa kodi faqat stiker baytlarini o'qiy oladi
+    assert.strictEqual(ask(key).headers.get('access-control-allow-origin'), null);
+    const tgs = 'e'.repeat(32);
+    put(tgs, body, body.length, 'application/x-tgsticker');
+    assert.strictEqual(ask(tgs).headers.get('access-control-allow-origin'), '*');
 
     // Yuklanayotgan fayl: qolgan baytlar kelishini kutadi
     const live = 'c'.repeat(32);
@@ -37,6 +45,13 @@ const { cacheDir, parseRange, respond, safeType, saveName } = require('./media-p
     r = ask(live, 'bytes=0-');
     setTimeout(() => fs.appendFileSync(path.join(dir, `${live}.bin`), body.subarray(300)), 60);
     assert.ok((await bytes(r)).equals(body), 'oqim to\'liq kelishi kerak');
+    // Uzoq joyi so'ralganda fayl o'sib turgan bo'lsa, kutish vaqti qaytadan boshlanadi (400 ms dan uzoq, xatosiz)
+    const slow = 'f'.repeat(32);
+    put(slow, body.subarray(0, 100));
+    r = ask(slow, 'bytes=900-999');
+    let at = 100;
+    const drip = setInterval(() => { fs.appendFileSync(path.join(dir, `${slow}.bin`), body.subarray(at, at + 100)); at += 100; if (at >= 1000) clearInterval(drip); }, 90);
+    assert.ok((await bytes(r)).equals(body.subarray(900)), 'sekin, lekin kelayotgan fayl uzilmasligi kerak');
     // To'xtab qolgan yuklash abadiy kutmaydi
     const dead = 'd'.repeat(32);
     put(dead, body.subarray(0, 10));

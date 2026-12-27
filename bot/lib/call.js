@@ -18,6 +18,7 @@ const { safeEqual } = require('./security');
 const { createLive, frame } = require('./live');
 const pcmLib = require('./pcm');
 const { createMetrics } = require('./metrics');
+const desktopConfirm = require('./desktop-confirm');
 
 const MAX_BODY = 8 * 1024 * 1024;
 
@@ -511,8 +512,13 @@ function createCall({ cfg, log = console, stt, tts, brain, audit, onTask, onEnd,
         throw error;
       }
     }
+    const rawJson = JSON.stringify(body || {});
+    const headers = { 'content-type': 'application/json', 'x-call-secret': target.secret };
+    if (desktopConfirm.requiresSidecarConfirmation(pathname, body || {})) {
+      headers['x-sidecar-confirm'] = desktopConfirm.createSidecarProof(pathname, body || {}, target.id, target.secret, rawJson);
+    }
     const res = await fetch(`${target.sidecarUrl}${pathname}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-call-secret': target.secret }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(timeoutMs),
+      method: 'POST', headers, body: rawJson, signal: AbortSignal.timeout(timeoutMs),
     });
     const t = await res.text();
     if (!res.ok) {

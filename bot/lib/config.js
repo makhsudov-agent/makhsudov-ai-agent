@@ -178,6 +178,13 @@ const cfg = {
   MEMORY_ENABLED: str('MEMORY_ENABLED') !== '0',
   MEMORY_CONTEXT_CHARS: num('MEMORY_CONTEXT_CHARS', 2400),
 
+  // Telegram personal-account credentials used by the registry and sidecars.
+  // Keep these explicit instead of relying on incidental process.env inheritance.
+  TG_API_ID: str('TG_API_ID'),
+  TG_API_HASH: str('TG_API_HASH'),
+  CALL_SESSION: str('CALL_SESSION'),
+  BRIDGE_SECRET: str('BRIDGE_SECRET'),
+
   // Qo'ng'iroq (eksperimental): Python sidecar (bot/call) <-> shu bot (lokal ko'prik)
   CALL_ENABLED: str('CALL_ENABLED') === '1',
   CALL_PORT: num('CALL_PORT', 8790),          // sidecar -> bot (ko'prik)

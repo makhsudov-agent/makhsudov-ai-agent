@@ -45,6 +45,46 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   openDialer: (number) => ipcRenderer.invoke('shell:openDialer', number),
   chooseFolder: (title) => ipcRenderer.invoke('dialog:chooseFolder', title),
   chooseFile: (opts) => ipcRenderer.invoke('dialog:chooseFile', opts),
+  // APK Reader: lokal APK'ni o‘qish, tahlil qilish va preview qilish.
+  apkChoose: () => ipcRenderer.invoke('apk:choose'),
+  apkOpen: (filePath) => ipcRenderer.invoke('apk:open', filePath),
+  apkList: () => ipcRenderer.invoke('apk:list'),
+  apkGet: (sessionId) => ipcRenderer.invoke('apk:get', sessionId),
+  apkEntry: (sessionId, entryName) => ipcRenderer.invoke('apk:entry', { sessionId, entryName }),
+  apkClose: (sessionId) => ipcRenderer.invoke('apk:close', sessionId),
+  apkClear: () => ipcRenderer.invoke('apk:clear'),
+  // Android ilovalar: runtime, app manager va yashirin ekran oqimi.
+  androidStatus: () => ipcRenderer.invoke('android:status'),
+  androidStart: () => ipcRenderer.invoke('android:start'),
+  androidStop: () => ipcRenderer.invoke('android:stop'),
+  androidApps: (details = true) => ipcRenderer.invoke('android:apps', { details }),
+  androidAppInfo: (pkg) => ipcRenderer.invoke('android:appInfo', pkg),
+  androidChooseApk: () => ipcRenderer.invoke('android:chooseApk'),
+  androidInspect: (filePath) => ipcRenderer.invoke('android:inspect', filePath),
+  androidInstall: (filePath) => ipcRenderer.invoke('android:install', filePath),
+  androidLaunch: (pkg) => ipcRenderer.invoke('android:launch', pkg),
+  androidOpen: (payload) => ipcRenderer.invoke('android:open', payload),
+  androidInput: (message) => ipcRenderer.invoke('android:input', message),
+  androidBack: () => ipcRenderer.invoke('android:back'),
+  androidCloseStream: () => ipcRenderer.invoke('android:closeStream'),
+  androidForceStop: (pkg) => ipcRenderer.invoke('android:forceStop', pkg),
+  androidUninstall: (pkg) => ipcRenderer.invoke('android:uninstall', pkg),
+  androidClearData: (pkg) => ipcRenderer.invoke('android:clearData', pkg),
+  onAndroidSize: (cb) => {
+    const handler = (_, value) => cb(value);
+    ipcRenderer.on('android:size', handler);
+    return () => ipcRenderer.removeListener('android:size', handler);
+  },
+  onAndroidVideo: (cb) => {
+    const handler = (_, value) => cb(value);
+    ipcRenderer.on('android:video', handler);
+    return () => ipcRenderer.removeListener('android:video', handler);
+  },
+  onAndroidStreamEnd: (cb) => {
+    const handler = (_, value) => cb(value);
+    ipcRenderer.on('android:streamEnd', handler);
+    return () => ipcRenderer.removeListener('android:streamEnd', handler);
+  },
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // sudrab tashlangan fayl
   savePastedImage: (dataUrl) => ipcRenderer.invoke('chat:pasteImage', dataUrl),
 
@@ -87,6 +127,32 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   setupStatus: () => ipcRenderer.invoke('setup:status'),
   setupRead: () => ipcRenderer.invoke('setup:read'),
   setupSave: (payload) => ipcRenderer.invoke('setup:save', payload),
+  // Instagram Graph API: token renderer'ga berilmaydi.
+  instagramStatus: () => ipcRenderer.invoke('instagram:status'),
+  instagramVerify: () => ipcRenderer.invoke('instagram:verify'),
+  instagramOAuthStart: () => ipcRenderer.invoke('instagram:oauthStart'),
+  instagramRefreshToken: () => ipcRenderer.invoke('instagram:refreshToken'),
+  instagramProfile: () => ipcRenderer.invoke('instagram:profile'),
+  instagramMedia: (options = {}) => ipcRenderer.invoke('instagram:media', options),
+  instagramStories: () => ipcRenderer.invoke('instagram:stories'),
+  instagramInsights: (options = {}) => ipcRenderer.invoke('instagram:insights', options),
+  instagramMediaInsights: (id, options = {}) => ipcRenderer.invoke('instagram:mediaInsights', { id, ...options }),
+  instagramArchive: (id, thumbnail = false, childId = '') => ipcRenderer.invoke('instagram:archive', { id, thumbnail, childId }),
+  instagramArchiveStory: (id) => ipcRenderer.invoke('instagram:archiveStory', { id }),
+  instagramArchiveProfile: () => ipcRenderer.invoke('instagram:archiveProfile'),
+  instagramArchiveList: () => ipcRenderer.invoke('instagram:archiveList'),
+  instagramRevealArchive: (key) => ipcRenderer.invoke('instagram:revealArchive', { key }),
+  instagramDeleteArchive: (key) => ipcRenderer.invoke('instagram:deleteArchive', { key }),
+  instagramSaveMedia: (key) => ipcRenderer.invoke('instagram:saveMedia', { key }),
+  instagramPublish: (payload) => ipcRenderer.invoke('instagram:publish', payload),
+  instagramComments: (id, options = {}) => ipcRenderer.invoke('instagram:comments', { id, ...options }),
+  instagramComment: (id, message) => ipcRenderer.invoke('instagram:comment', { id, message }),
+  instagramReply: (id, message) => ipcRenderer.invoke('instagram:reply', { id, message }),
+  instagramHideComment: (id, hide = true) => ipcRenderer.invoke('instagram:hideComment', { id, hide }),
+  instagramDeleteComment: (id) => ipcRenderer.invoke('instagram:deleteComment', { id }),
+  instagramMessages: () => ipcRenderer.invoke('instagram:messages'),
+  instagramPrivateReply: (id, message, mediaId = '') => ipcRenderer.invoke('instagram:privateReply', { id, message, mediaId }),
+
   accountStatus: (accountId = 'primary') => ipcRenderer.invoke('account:status', { accountId }),
   accountLink: (apiId, apiHash, accountId = '') => ipcRenderer.invoke('account:link', { apiId, apiHash, accountId }),
   accountLinkAdditional: (accountId) => ipcRenderer.invoke('account:link', { accountId }),
@@ -103,12 +169,20 @@ contextBridge.exposeInMainWorld('desktopAPI', {
     return () => ipcRenderer.removeListener('account:2fa-close', handler);
   },
   accountAttach: () => ipcRenderer.invoke('account:attach'),
+  accountAttachMany: () => ipcRenderer.invoke('account:attachMany'),
+  accountStageDropped: (file) => {
+    let real = '';
+    try { real = webUtils.getPathForFile(file); } catch { /* File emas */ }
+    return real ? ipcRenderer.invoke('account:stagePath', { file: real }) : Promise.resolve({ ok: false, error: 'no-path' });
+  },
   accountRelease: (file) => ipcRenderer.invoke('account:release', { file }),
   accountStageData: (dataUrl) => ipcRenderer.invoke('account:stageData', { dataUrl }),
   accountStageAudio: (dataUrl) => ipcRenderer.invoke('account:stageAudio', { dataUrl }),
   accountSaveMedia: (dataUrl, name) => ipcRenderer.invoke('account:saveMedia', { dataUrl, name }),
   accountSaveCached: (key) => ipcRenderer.invoke('account:saveCached', { key }),
-  accountShowSaved: () => ipcRenderer.invoke('account:showSaved'),
+  accountReadCached: (key) => ipcRenderer.invoke('account:readCached', { key }),
+  accountSaveTarget: (name, ask) => ipcRenderer.invoke('account:saveTarget', { name, ask: !!ask }),
+  accountShowSaved: (token) => ipcRenderer.invoke('account:showSaved', { token }),
   accountSaveText: (text, name, format) => ipcRenderer.invoke('account:saveText', { text, name, format }),
   accountNotify: (note) => ipcRenderer.invoke('account:notify', note),
   onAccountNotify: (cb) => {

@@ -1,4 +1,5 @@
 'use strict';
+const { routeForTask, departmentPrompt, resolveDepartmentTarget } = require('./departments');
 /**
  * 🧭 ISH OQIMI — har bir vazifaga mos yo'l tanlanadi: kichik ish uchun butun jamoa chaqirilmaydi.
  *
@@ -21,6 +22,7 @@ const STYLE_INFO = {
   puxta: { name: 'Puxta', icon: '💎', text: 'Eng yuqori sifat: to\'liq jamoa va kuchaytirilgan sinov, token ko\'proq ketadi' },
 };
 const SIZES = ['kichik', 'orta', 'katta'];
+const TASK_SPECIALISTS = ['peter', 'mark', 'jackson', 'tester', 'abbos-marketing', 'akkaunt'];
 
 const norm = (s) => String(s || '').replace(/[ʻʼ’‘`´]/g, '\'').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -33,11 +35,11 @@ const W = {
   media: 'video|klip|reels|montaj|ovoz(?:ga|li)|audio|podkast|subtitr|rasm (?:chiz|yarat|yasa)|logotip|logo|poster|banner|afisha|infografika',
   doc: 'word|docx|pdf|excel|xlsx|jadval|hujjat|rezyume|shartnoma|ariza|hisobot(?:ni)? (?:tayyorla|yoz)|taqdimot|prezentatsiya|slayd|smeta|reja (?:tuz|yoz)',
   text: 'tarjima|tahlil|taqqosla|hisobla|izla|qidirib|xulosa|matn yoz|post yoz|maqola|g\'oya|maslahat|tushuntir|o\'rgan',
-  code: 'sayt|veb|web|ilova|dastur|bot(?:\\b|ni|ga|da)|landing|kod|skript|api|crm|platforma|o\'yin|kalkulyator|dizayn|sahifa|tizim|apk|plagin|kengaytma|backend|frontend',
+  code: 'agentlar(?:ni|ga|ning)? (?:ishlash|tizim|kod)|sayt|veb|web|ilova|dastur|bot(?:\\b|ni|ga|da)|landing|kod|skript|api|crm|platforma|o\'yin|kalkulyator|dizayn|sahifa|tizim|apk|plagin|kengaytma|backend|frontend',
   big: 'platforma|crm|erp|marketplace|market-?pleys|internet[- ]do\'kon|onlayn[- ]do\'kon|mobil ilova|apk|admin[- ]panel|boshqaruv paneli|to\'lov|ma\'lumotlar bazasi|ro\'yxatdan o\'tish|login|backend|saas|to\'liq (?:tizim|loyiha|ilova|sayt)|noldan|ko\'p sahifali',
   small: 'tuzat|to\'g\'rila|o\'zgartir|almashtir|o\'chirib tashla|qo\'shib qo\'y|rangini|matnini|nomini|sarlavhasini|kattalashtir|kichraytir|yangila|qisqartir',
   quick: 'tez(?:da|roq|kor)?\\b|oddiy|sodda|qisqa(?:cha)?|bir sahifali|kichik',
-  careful: 'puxta|to\'liq jamoa|jamoa bilan|chuqur|batafsil|enterprise',
+  careful: 'puxta|mukammal|professional darajada|to\'liq jamoa|jamoa bilan|chuqur|batafsil|enterprise',
 };
 
 /** Ish turi: qaysi sifat mezoni va qaysi vositalar kerakligini belgilaydi. */
@@ -61,17 +63,32 @@ function demands(raw) {
   return Math.max(bullets, joins + 1);
 }
 
+/** Ish rejasi yoki bo'lim marshrutini qo'shish: eski team va effort qarorlari saqlanadi. */
+function withDepartments(plan, job) {
+  return {
+    ...plan,
+    ...routeForTask({
+      kind: plan.kind,
+      team: plan.team,
+      presentation: !!job.presentation,
+      target: job.target || job.department || '',
+    }),
+  };
+}
+
 /**
- * plan({ text, attachments, project, presentation, off, models }, style) ->
- *   { size, kind, style, team: [...], off: [...], models: {...}, effort: 'low'|'medium'|'high', why }
+ * plan({ text, attachments, project, presentation, off, models, target }, style) ->
+ *   { size, kind, style, team: [...], off: [...], models: {...}, effort: 'low'|'medium'|'high', why,
+ *     department, departmentName, departments, departmentAgents }
  */
 function plan(job = {}, style = 'auto') {
   const st = STYLES.includes(style) ? style : 'auto';
   const raw = String(job.text || '');
   const t = norm(raw);
   const words = t ? t.split(' ').length : 0;
-  const kind = kindOf(t, job);
-  if (kind === 'hisob') return { size: 'hisob', kind, style: st, team: ['akkaunt'], effort: 'low', why: 'agent hisobi amali' };
+  const requested = resolveDepartmentTarget(job.target || job.department);
+  const kind = requested?.department === 'account' ? 'hisob' : kindOf(t, job);
+  if (kind === 'hisob') return withDepartments({ size: 'hisob', kind, style: st, team: ['akkaunt'], effort: 'low', why: 'agent hisobi amali' }, job);
 
   const n = demands(raw);
   let size; let why;
@@ -93,8 +110,12 @@ function plan(job = {}, style = 'auto') {
   if (st === 'puxta' && i < (kind === 'kod' ? 2 : 1)) { i += 1; why += '; puxta uslub'; }
   size = SIZES[i];
 
-  const team = size === 'kichik' ? [] : size === 'orta' ? ['jackson', 'tester'] : ['peter', 'mark', 'jackson', 'tester'];
-  if (job.presentation) team.push('abbos-marketing');
+  const direct = TASK_SPECIALISTS.includes(requested?.agent) && requested.agent !== 'akkaunt'
+    && (requested.agent !== 'abbos-marketing' || job.presentation) ? requested.agent : null;
+  const team = kind === 'kod' && size === 'katta' ? ['peter', 'mark', 'jackson', 'tester']
+    : direct ? [direct]
+      : kind === 'kod' && size === 'orta' ? ['jackson', 'tester'] : [];
+  if (job.presentation && !team.includes('abbos-marketing')) team.push('abbos-marketing');
   // Sozlamalarda dam olishga qo'yilgan agentlar chaqirilmaydi: ularning ishini boshqaruvchi o'zi bajaradi
   const off = team.filter((k) => (job.off || []).includes(k));
   const models = Object.fromEntries(team.filter((k) => !off.includes(k) && job.models && job.models[k]).map((k) => [k, job.models[k]]));
@@ -103,14 +124,14 @@ function plan(job = {}, style = 'auto') {
     tejamkor: { kichik: 'low', orta: 'medium', katta: 'medium' },
     puxta: { kichik: 'high', orta: 'high', katta: 'high' },
   }[st][size];
-  return { size, kind, style: st, team: team.filter((k) => !off.includes(k)), off, models, effort, why };
+  return withDepartments({ size, kind, style: st, team: team.filter((k) => !off.includes(k)), direct, off, models, effort, why }, job);
 }
 
 // Natija shu mezonlar bo'yicha topshiriladi. Faqat ish turiga tegishli qator yuboriladi.
 const QUALITY = {
-  kod: 'dastur haqiqatan ishga tushirilib ko\'rilgan; har bir tugma, forma va havola ishlaydi; «lorem», TODO va soxta bo\'sh qismlar yo\'q; matnlar jonli o\'zbekcha; 360 px telefon va 1440 px ekranda buzilmaydi; xato holatlari (bo\'sh maydon, tarmoq yo\'q) ko\'zda tutilgan',
+  kod: 'o‘zgargan funksiya odatdagi ish oqimida sinab ko‘rilgan; interfeys o‘zgargan bo‘lsa tegishli tugma, forma va havolalar tekshirilgan; veb interfeys 360 px telefon va 1440 px ekranda ko‘rilgan; o‘zgarishga tegishli nosozlik holatlari sinovdan o‘tgan',
   hujjat: 'fayl ochiladi; bo\'sh bo\'lim yo\'q; raqam va yig\'indilar qayta hisoblangan; sarlavha, jadval va sahifa ko\'rinishi bir xil uslubda; imlo tekshirilgan',
-  media: 'fayl ijro etiladi (ffprobe bilan davomiyligi va o\'lchami tekshirilgan); ovoz va tasvir mos; matn ekrandan chiqib ketmagan',
+  media: 'tasvir ochiladi va yozuv o‘qiladi; audio yoki video ijro etiladi va davomiyligi so‘rovga mos; video ovozi va tasviri mos; format hamda o‘lcham topshiriqqa mos',
   tahlil: 'xulosa birinchi qatorda; har bir raqam manbasi bilan; aniq bo\'lmagan joy ochiq aytilgan; keyingi qadam taklif qilingan',
   kompyuter: 'har bir amal natijasi tekshirilgan; faqat so\'ralgan amal bajarilgan; hech narsa o\'chirilmagan',
   umumiy: 'so\'ralgan natija to\'liq topshirilgan va tekshirilgan; qilinmagan qism ochiq aytilgan',
@@ -136,24 +157,52 @@ const THRIFT = [
  */
 function flowBlock(p, { resumed = false, solo = false } = {}) {
   const lines = [`OQIM (${p.size}, ${p.why}). Bu qator umumiy ish tartibidan USTUN turadi.`];
+  const departments = departmentPrompt(p);
+  if (departments) lines.push(departments);
   // subagent vositasi yo'q dvigatel (Antigravity va boshqa CLI): bosqichlarni o'zi bajaradi
-  if (solo && p.team.length) lines.push(p.size === 'katta'
+  if (p.direct) {
+    lines.push(solo || !p.team.includes(p.direct)
+      ? 'Tanlangan mutaxassis shu ijroda mavjud emas. Uning vazifasini o‘zing bajar va yakuniy hisobotda ijrochini aniq ko‘rsat.'
+      : `Tanlangan mutaxassis: \`${p.direct}\`. Unga o‘z roli bo‘yicha bosqichni topshir va qaytgan natijani tekshir.`);
+    const remaining = p.team.filter((key) => key !== p.direct);
+    if (!solo && remaining.length) lines.push(`Ish zanjiri: ${p.team.map((key) => `\`${key}\``).join(' → ')}. Har biri o‘z bosqichini bajaradi.`);
+    if (!solo && Object.keys(p.models || {}).length) lines.push(`AGENT MODELI: ${Object.entries(p.models).map(([key, model]) => `${key} = ${model}`).join(', ')}.`);
+  } else if (p.team.includes('abbos-marketing') && p.kind === 'hujjat') {
+    lines.push(solo ? 'Taqdimotni o‘zing tayyorla va eksportni qayta ochib tekshir.'
+      : 'Taqdimotni `abbos-marketing` agentiga topshir. Qaytgan faylni ochib, slaydlar va topshiriq talablarini tekshir.');
+  } else if (!p.team.length && p.kind !== 'kod') {
+    lines.push('Vazifani o‘zing bajar. Avval kutilgan natija va zarur materiallarni aniqlab, natijani shu mezonlar bo‘yicha tekshir. Subagent chaqirma.');
+  } else if (solo && p.team.length) lines.push(p.size === 'katta'
     ? 'Bosqichlar: qisqa SPEC.md → dizayn → kod → mustaqil sinov. Hammasini o\'zing ketma-ket bajarasan.'
     : 'Bosqichlar: qisqa reja → bajarish → sinov. Hammasini o\'zing bajarasan.');
   else {
-    lines.push(FLOW[p.size]);
+    lines.push(p.size === 'kichik' && p.team.length
+      ? `Bu KICHIK ish: ${p.team.map((k) => `\`${k}\``).join(', ')} agent(lar)ini chaqir va natijani o'zing tekshir. SPEC.md/DESIGN.md yozma.`
+      : FLOW[p.size]);
     if ((p.off || []).length) lines.push(`DAM OLISHDA: ${p.off.join(', ')}. Ularni chaqirma, ularning bosqichini o'zing bajar.`);
     const ms = Object.entries(p.models || {});
     if (ms.length) lines.push(`AGENT MODELI: Agent vositasini chaqirganda model parametrini ber: ${ms.map(([k, m]) => `${k} = ${m}`).join(', ')}.`);
   }
   if (p.kind !== 'hisob') lines.push(`TAYYOR DEGANI: ${QUALITY[p.kind] || QUALITY.umumiy}.`);
+  if (p.kind !== 'hisob') {
+    lines.push('Har bir talabni natija bilan solishtir. FILE: faqat mavjud, ochib tekshirilgan projects/ ichidagi fayl yoki papka uchun. Yakunda tekshiruv natijasini va qolgan cheklovni ayt.');
+    if (p.team.length && !solo) lines.push('Har bir ijrochiga aniq natija va tekshiruv mezonini ber. Bitta faylga bir vaqtda faqat bitta ijrochi yozsin. Tuzatishdan keyin aynan yiqilgan sinovni takrorla.');
+    if (p.team.includes('tester') || p.style === 'puxta') lines.push('Yakuniy tekshiruvni VERDICT: PASS, VERDICT: FAIL yoki VERDICT: UNVERIFIED qatori bilan belgilab, qaysi sinov amalda o‘tganini yoz. O‘tkazilmagan sinovga PASS qo‘yma.');
+    if (p.size === 'katta' || p.style === 'puxta') lines.push(({
+      kod: 'Avval mavjud holatni tekshir. Asosiy va xato holatini sinab, avval ishlagan funksiyalarni qayta tekshir.',
+      hujjat: 'Eksportni qayta ochib, jadval va matn kesilmaganini ko‘r. Jami summani asl ma’lumot bilan solishtir.',
+      media: 'Boshlanishi, o‘rtasi va oxiridan namuna tekshir. Format va davomiylikni buyurtmaga solishtir.',
+      tahlil: 'Fakt va taxminni ajrat. Manba sanasini hamda hisoblash asosini ko‘rsat.',
+      kompyuter: 'Har amaldan oldin hozirgi holatni o‘qi. Natija noaniq bo‘lsa, qayta bosishdan oldin holatni tekshir.'
+    })[p.kind] || 'Murakkab ishni bog‘liq qismlarga ajrat va yakunda ularni birga sinab ko‘r.');
+  }
   if (p.style === 'puxta') lines.push('PUXTA USLUB: topshirishdan oldin natijani foydalanuvchi ko\'zi bilan bir marta to\'liq ko\'rib chiq va topilgan kamchiliklarni tuzat.');
   if (p.size !== 'hisob' && !resumed) lines.push(THRIFT);
-  if (p.size === 'kichik') lines.push('HISOBOT: 3-6 qator. Nima qilindi va qanday ko\'rish mumkin; agentlar ro\'yxati kerak emas.');
+  if (p.size === 'kichik' && !p.team.length) lines.push('HISOBOT: 3-6 qator. Nima qilindi va qanday ko\'rish mumkin; agentlar ro\'yxati kerak emas.');
   return lines.join('\n');
 }
 
-const DO_RE = /(?:^|[^\p{L}'])(?:yarat|yasa|qil(?:ib|ing|gin)?(?=[\s,.!:]|$)|tuzat|to'g'rila|o'zgartir|almashtir|yoz(?:ib|ing|gin)?(?=[\s,.!:]|$)|kodla|tayyorla|chiz|qo'sh|o'chir|o'rnat|yangila|ishlab chiq|montaj|birlashtir|kes(?:ib)?\b|tarjima qil|izla|qidir|topib|yuklab|taqqosla|tekshir|och(?:ib|ing)?(?=[\s,.!:]|$)|ishga tushir|deploy|build|create|fix\b|make\b|implement)/iu;
+const DO_RE = /(?:^|[^\p{L}'])(?:kuchaytir|tezlashtir|takomillashtir|optimallashtir|yarat|yasa|qil(?:ib|ing|gin)?(?=[\s,.!:]|$)|tuzat|to'g'rila|o'zgartir|almashtir|yoz(?:ib|ing|gin)?(?=[\s,.!:]|$)|kodla|tayyorla|chiz|qo'sh|o'chir|o'rnat|yangila|upgrade\b|redesign\b|refaktor|ishlab chiq|montaj|birlashtir|kes(?:ib)?\b|tarjima qil|izla|qidir|topib|yuklab|taqqosla|tekshir|och(?:ib|ing)?(?=[\s,.!:]|$)|ishga tushir|deploy|build|create|fix\b|make\b|implement)/iu;
 const ASK_RE = /\?\s*$|(?:^|\s)(?:nima (?:uchun|bu|degani)|nimaga|nega|qanday qilib|qanaqa|qaysi biri|qancha turadi|farqi nima|haqida (?:ayt|gapir|ma'lumot)|tushuntir|nima(?:lar)? kerak)/i;
 
 /**

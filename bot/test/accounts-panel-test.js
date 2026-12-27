@@ -3,6 +3,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { startScenario, waitFor, PANEL_TOKEN } = require('./harness');
+const desktopConfirm = require('../lib/desktop-confirm');
+const { createAccountRegistry } = require('../lib/account-registry');
 
 const CONFIRM = 'desktop-confirm-accounts-test-0123456789abcdef';
 
@@ -17,7 +19,7 @@ const CONFIRM = 'desktop-confirm-accounts-test-0123456789abcdef';
   const request = async (body, confirmed = false) => {
     const response = await fetch(`http://127.0.0.1:${port}/api/accounts`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${PANEL_TOKEN}`, 'x-panel': '1', 'content-type': 'application/json', ...(confirmed ? { 'x-desktop-confirm': CONFIRM } : {}) },
+      headers: { authorization: `Bearer ${PANEL_TOKEN}`, 'x-panel': '1', 'content-type': 'application/json', ...(confirmed ? { 'x-desktop-confirm': desktopConfirm.createEndpointProof('/api/accounts', body, CONFIRM) } : {}) },
       body: JSON.stringify(body),
     });
     return { status: response.status, body: await response.json().catch(() => ({})) };
@@ -32,10 +34,11 @@ const CONFIRM = 'desktop-confirm-accounts-test-0123456789abcdef';
     assert.strictEqual(created.status, 200, JSON.stringify(created.body));
     const id = created.body.account.id;
     assert.match(id, /^acc-/);
-    const registryFile = path.join(S.dirs.data, 'telegram-accounts.json');
-    const saved = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
-    const row = saved.accounts.find((item) => item.id === id);
-    assert(row, 'registry file contains additional account');
+    // Registry is encrypted at rest on Windows; use its trusted API rather
+    // than assuming a plaintext accounts array in the test fixture.
+    const registry = createAccountRegistry({ dataDir: S.dirs.data, cfg: { CALL_SECRET: 'account-panel-secret-0123456789' } });
+    const row = registry.get(id);
+    assert(row, 'registry contains additional account');
     fs.writeFileSync(`${row.session}.session`, 'fake-session');
 
     const updated = await request({ action: 'update', accountId: id, name: 'Yangilangan', enabled: true, ghostEnabled: true,

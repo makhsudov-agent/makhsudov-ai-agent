@@ -19,9 +19,12 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import fast_aes  # noqa: E402
 from account_tools import AccountTools, ToolError  # noqa: E402
 from ghost import Ghost  # noqa: E402
 from live_actions import LiveActionError, LiveActions  # noqa: E402
+from confirmation import confirmation_middleware  # noqa: E402
+from log_redaction import install_log_redaction, redact_text as shared_redact_text  # noqa: E402
 
 
 def load_env() -> dict[str, str]:
@@ -65,9 +68,20 @@ def env_bool(value: Any, default: bool = False) -> bool:
     return str(value).strip().lower() not in {"0", "false", "off", "no", "yoq"}
 
 
+def redact_text(value: Any, secrets=None) -> str:
+    """Remove credentials/session paths before an error reaches UI or a log."""
+    values = (API_HASH, SECRET, BRIDGE_SECRET, SESSION) if secrets is None else secrets
+    # Keep the sidecar's historical response-size limit while sharing the
+    # streaming-safe implementation with the primary sidecar.
+    return shared_redact_text(value, values)[:2000]
+
+
+install_log_redaction((API_HASH, SECRET, BRIDGE_SECRET, SESSION))
+
+
 def explain(error: Exception) -> tuple[str, str]:
     name = type(error).__name__
-    text = str(error)
+    text = redact_text(error)
     lowered = text.lower()
     if "privacy" in name.lower() or "privacy" in lowered:
         return "privacy", "Telegram maxfiylik sozlamasi bu amalni rad etdi."
@@ -161,6 +175,7 @@ async def main() -> None:
     from aiohttp import web
     from telethon import TelegramClient
 
+    print("shifrlash:", fast_aes.install())
     client = TelegramClient(SESSION, API_ID, API_HASH, connection_retries=None, retry_delay=5, auto_reconnect=True)
     me = None
     authorized = False
@@ -223,7 +238,7 @@ async def main() -> None:
         try:
             return web.json_response(await service.dispatch(pathname, body))
         except (ToolError, LiveActionError) as error:
-            return web.json_response({"ok": False, "error": error.message, "kind": error.kind}, status=error.status)
+            return web.json_response({"ok": False, "error": redact_text(error.message), "kind": error.kind}, status=error.status)
         except Exception as error:  # noqa: BLE001
             kind, friendly = explain(error)
             return web.json_response({"ok": False, "error": friendly, "kind": kind}, status=503 if kind in {"offline", "flood", "privacy", "blocked"} else 500)
@@ -233,7 +248,7 @@ async def main() -> None:
             return web.Response(status=401)
         return web.json_response(await service.health())
 
-    app = web.Application()
+    app = web.Application(middlewares=[confirmation_middleware(key=SECRET, account_id=ACCOUNT_ID, data_dir=DATA_DIR, authed=authed)])
     app.add_routes([web.get("/health", health)] + [web.post(path, lambda request, p=path: guarded(request, p)) for path in
         ("/send", "/edit", "/live", "/tools", "/dialogs", "/read", "/inbox", "/media", "/avatar")])
     runner = web.AppRunner(app)

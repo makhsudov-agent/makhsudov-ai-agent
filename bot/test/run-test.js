@@ -12,6 +12,7 @@ const http = require('http');
 // Kompyuterda haqiqiy OpenBot ochiq bo'lsa ham sinov vazifalari unga ketmasin (bu yerdan ishga tushgan hamma jarayon meros oladi)
 process.env.OPENBOT_AUTOMATION_DIR = path.join(os.tmpdir(), `mk-test-openbot-yoq-${process.pid}`);
 const { startScenario, waitFor, sleep, OWNER, STRANGER, TOKEN, PANEL_TOKEN, GROQ_KEY } = require('./harness');
+const desktopConfirm = require('../lib/desktop-confirm');
 const DESKTOP_CONFIRM_TOKEN = 'desktop-confirm-test-secret-0123456789abcdef';
 
 const results = [];
@@ -35,7 +36,12 @@ function signInitData(userId, botToken, authDate = Math.floor(Date.now() / 1000)
 function req(url, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
-    const r = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, headers }, (res) => {
+    const outgoingHeaders = { ...headers };
+    // Test fixture'lari eskі doimiy token o'rniga har so'rov body'siga bog'langan proof yuboradi.
+    if (outgoingHeaders['x-desktop-confirm'] === DESKTOP_CONFIRM_TOKEN && body && ['/api/account', '/api/live', '/api/calls', '/api/accounts'].includes(u.pathname)) {
+      try { outgoingHeaders['x-desktop-confirm'] = desktopConfirm.createEndpointProof(u.pathname, JSON.parse(body), DESKTOP_CONFIRM_TOKEN); } catch { /* negative fixture */ }
+    }
+    const r = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, headers: outgoingHeaders }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -565,7 +571,8 @@ async function mainScenario() {
     assert(rep.text.includes('💲0.05'), 'xarajat ko\'rsatilishi kerak');
     assert(S.mock.state.actions.includes('typing'), 'typing indikatori');
 
-    await waitFor(() => S.texts().filter((t) => t.includes('ruxsat yo\'q')).length >= 2, 'rad etilgan fayllar xabari');
+    assert(rep.text.includes('Ruxsat etilmagan fayllar chiqarib tashlandi: 2'), 'ikkala rad etilgan fayl uchun ogohlantirish');
+    await waitFor(() => S.mock.state.docs.length >= 2, 'tekshirilgan fayllar');
     assert.strictEqual(S.mock.state.docs.length, 2, 'faqat 2 hujjat: ' + JSON.stringify(S.mock.state.docs.map((d) => d.name)));
     const zip = S.mock.state.docs.find((d) => /^_test-\d+\.zip$/.test(d.name)); // yoki papka nomi
     assert(S.mock.state.docs.some((d) => d.name === 'hello.txt'), 'hello.txt');
@@ -990,6 +997,20 @@ async function mainScenario() {
       assert.strictEqual((await req(base + ep, { method: 'POST', headers: { cookie }, body: '{}' })).status, 403, `${ep}: CSRF`);
     }
     assert.strictEqual((await req(base + '/api/task', { method: 'POST', headers: { cookie, origin, 'x-panel': '1' }, body: '{}' })).status, 400, 'bo\'sh vazifa rad etiladi');
+    const beforePreview = await req(base + '/api/state', { headers: { cookie } });
+    const preview = await req(base + '/api/task', {
+      method: 'POST', headers: { cookie, origin, 'x-panel': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ preview: true, text: 'Sarlavha rangini tuzat', target: 'design', style: 'tejamkor', mode: 'full' }),
+    });
+    assert.strictEqual(preview.status, 200);
+    const planned = JSON.parse(preview.body.toString());
+    assert.strictEqual(planned.plan.style, 'tejamkor');
+    assert.deepStrictEqual(planned.plan.team, ['mark']);
+    assert.strictEqual(planned.job, undefined);
+    const afterPreview = await req(base + '/api/state', { headers: { cookie } });
+    for (const key of ['mode', 'queue', 'current', 'history']) {
+      assert.deepStrictEqual(JSON.parse(afterPreview.body.toString())[key], JSON.parse(beforePreview.body.toString())[key]);
+    }
     assert.strictEqual((await req(base + '/api/mode', { method: 'POST', headers: { cookie, origin, 'x-panel': '1' }, body: '{"mode":"safe"}' })).status, 200);
     assert.strictEqual((await req(base + '/api/no-such', { method: 'POST', headers: { cookie, origin, 'x-panel': '1' }, body: '{}' })).status, 404);
 
@@ -2578,7 +2599,11 @@ async function cloudScenario() {
     const sig = Buffer.from(await crypto.subtle.sign({ name: 'Ed25519' }, kp.privateKey, new TextEncoder().encode(dcs))).toString('base64url');
     return new URLSearchParams({ ...f, signature: sig, hash: '0'.repeat(64) }).toString();
   }
-  const api = async (p, body, sess) => { const r = await fetchImpl(BASE + p, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(sess ? { authorization: 'Bearer ' + sess } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, j: await r.json() }; };
+  const api = async (p, body, sess) => {
+    const payload = p === '/api/login/confirm' && body && body.confirm === undefined ? { ...body, confirm: true } : body;
+    const r = await fetchImpl(BASE + p, { method: payload ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(sess ? { authorization: 'Bearer ' + sess } : {}) }, body: payload ? JSON.stringify(payload) : undefined });
+    return { status: r.status, j: await r.json() };
+  };
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-cloud-'));
   const facts = createFacts({ file: path.join(dataDir, 'memory.json'), log: { warn() {} } });
@@ -2587,9 +2612,10 @@ async function cloudScenario() {
   const execd = [];
   let deferredId = 0;
   const IID = '0f1e2d3c-4b5a-4687-9a8b-7c6d5e4f3a2b';
+  const desktopKey = cl.instanceKey(path.join(dataDir, 'telemetry.json'));
   const link = cl.createCloudLink({
     cfg: { CLOUD: '1', CLOUD_URL: BASE, DATA_DIR: dataDir }, log: { info() {}, warn() {} },
-    instanceId: IID, key: cl.instanceKey(path.join(dataDir, 'telemetry.json')), botId: BOT_ID, ownerTg: String(OWNER_TG), product: 'Makhsudov AI Agent',
+    instanceId: IID, key: desktopKey, botId: BOT_ID, ownerTg: String(OWNER_TG), product: 'Makhsudov AI Agent',
     getState: () => ({ teamName: profile.team_name, mode: 'safe', current: null, history: [], queue: [] }),
     getProfile: () => profile,
     applyProfile: (p) => { applied.push(p); profile = { ...profile, ...p }; },
@@ -2608,15 +2634,15 @@ async function cloudScenario() {
 
   await check('bulut: dasturdan «Telegram orqali kirish» — o\'z botidan bir martalik tugma, tasdiq, sessiya avtomatik, hisob bog\'lanadi', async () => {
     await assert.rejects(cl.startLogin({ base: BASE, botToken: 'yoq', ownerId: OWNER_TG, fetchImpl }), /token/i);
-    const L = await cl.startLogin({ base: BASE, botToken: `${BOT_ID}:AAtest`, ownerId: OWNER_TG, fetchImpl });
+    const L = await cl.startLogin({ base: BASE, botToken: `${BOT_ID}:AAtest`, ownerId: OWNER_TG, instanceId: IID, instanceKey: desktopKey, fetchImpl });
     const msg = sentTg.pop();
     assert.strictEqual(msg.chat_id, OWNER_TG);
     const btn = msg.reply_markup.inline_keyboard[0][0];
     assert(btn.web_app && btn.web_app.url === `${BASE}/app?login=${L.nonce}`, JSON.stringify(btn));
-    assert.strictEqual((await cl.pollLogin({ base: BASE, nonce: L.nonce, fetchImpl })).status, 'wait');
+    assert.strictEqual((await cl.pollLogin({ base: BASE, nonce: L.nonce, instanceId: IID, instanceKey: desktopKey, fetchImpl })).status, 'wait');
     const c = await api('/api/login/confirm', { nonce: L.nonce, initData: await initData({ id: OWNER_TG, first_name: 'Ali', last_name: 'Karimov' }) });
     assert(c.status === 200 && c.j.isNew, JSON.stringify(c.j));
-    const p = await cl.pollLogin({ base: BASE, nonce: L.nonce, fetchImpl });
+    const p = await cl.pollLogin({ base: BASE, nonce: L.nonce, instanceId: IID, instanceKey: desktopKey, fetchImpl });
     assert(p.status === 'ok' && p.session && p.isNew);
     cl.saveLoginSession(dataDir, p);
     const d = await link.sync();
@@ -2690,14 +2716,17 @@ async function cloudScenario() {
     const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-cloud2-'));
     const facts2 = createFacts({ file: path.join(dir2, 'memory.json') });
     let prof2 = { first_name: 'Rahbar', team_name: 'Makhsudov agents', agents: { kibriddin: { name: 'Sardor' } } };
+    const ID2 = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    const KEY2 = 'd'.repeat(64);
     const link2 = cl.createCloudLink({
       cfg: { CLOUD: '1', CLOUD_URL: BASE, DATA_DIR: dir2 }, log: { info() {}, warn() {} },
-      instanceId: '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d', key: 'd'.repeat(64), botId: BOT_ID, ownerTg: String(OWNER_TG),
+      instanceId: ID2, key: KEY2, botId: BOT_ID, ownerTg: String(OWNER_TG),
       getState: () => ({}), getProfile: () => prof2, applyProfile: (p) => { prof2 = { ...prof2, ...p }; }, facts: facts2, fetchImpl, WebSocketImpl: null, exec: async () => ({ ok: true }),
     });
-    const L = await cl.startLogin({ base: BASE, botToken: `${BOT_ID}:AAtest`, ownerId: OWNER_TG, fetchImpl });
+    await link2.sync();
+    const L = await cl.startLogin({ base: BASE, botToken: `${BOT_ID}:AAtest`, ownerId: OWNER_TG, instanceId: ID2, instanceKey: KEY2, fetchImpl });
     await api('/api/login/confirm', { nonce: L.nonce, initData: await initData({ id: OWNER_TG, first_name: 'Ali' }) });
-    const p = await cl.pollLogin({ base: BASE, nonce: L.nonce, fetchImpl });
+    const p = await cl.pollLogin({ base: BASE, nonce: L.nonce, instanceId: ID2, instanceKey: KEY2, fetchImpl });
     assert.strictEqual(p.isNew, false, 'eski hisob');
     cl.saveLoginSession(dir2, p);
     await link2.sync(); await link2.sync();

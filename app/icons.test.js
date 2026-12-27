@@ -67,6 +67,20 @@ assert(tile.classList.contains('si-done'));
 assert.strictEqual(tile.dataset.icon, 'brain');
 assert.strictEqual(tile.style.values['--tile'], '#ff6fae');
 
+const avatar = icons.avatar('jackson', 'Jackson', '#10b981', 'ad-avatar');
+assert(avatar.classList.contains('agent-avatar') && avatar.classList.contains('ad-avatar'));
+assert.strictEqual(avatar.dataset.agentAvatar, 'jackson');
+assert.strictEqual(avatar.children[0].tagName, 'svg', 'agent avatar SVG bo‘lsin');
+assert.strictEqual(avatar.style.values['--avatar-c'], '#10b981');
+const unsafeAvatar = icons.avatar('jackson', 'Jackson', 'javascript:alert(1)');
+assert.strictEqual(unsafeAvatar.dataset.color, '#6366f1', 'avatar rangi sanitizatsiya qilinishi kerak');
+const fallbackAvatar = document.createElement('span');
+fallbackAvatar.dataset.agentAvatar = 'jackson';
+fallbackAvatar.dataset.color = '#10b981';
+fallbackAvatar.textContent = 'Ja';
+icons.hydrateAvatars({ querySelectorAll: (selector) => selector === '[data-agent-avatar]' ? [fallbackAvatar] : [] });
+assert.strictEqual(fallbackAvatar.children[0].tagName, 'svg', 'fallback initial SVG ga aylanishi kerak');
+
 const studioCss = fs.readFileSync(path.join(__dirname, 'renderer', 'studio.css'), 'utf8');
 assert(/\.si\s*\{[^}]*width:\s*1em/.test(studioCss), 'Global SVG o‘lchami chegaralanmagan parent’da kattalashmasin');
 assert(/\.si-box\s*>\s*\.si\s*\{[^}]*width:\s*100%/.test(studioCss), 'si-box ichidagi SVG to‘liq to‘ldirilsin');

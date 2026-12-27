@@ -9,7 +9,8 @@
  */
 
 const CC = {
-  env: {},          // .env dagi joriy qiymatlar
+  env: {},          // Faqat openqiymat .env maydonlari
+  secrets: {},      // Maxfiy kalitlar uchun faqat 'set' / '' presence belgilar
   orig: {},         // data-env maydonlarining yuklangandagi (serializatsiya qilingan) qiymati
   snap: null,       // oxirgi /api/state
   settings: null,   // /api/settings
@@ -39,6 +40,10 @@ const KEY_FIELDS = [
   { grp: 'voice', env: 'AISHA_API_KEY', id: 'setAishaKey', label: 'Aisha kaliti', hint: 'Milliy «Gulnoza» ovozi uchun.', secret: true },
 ];
 const AI_KEYS = KEY_FIELDS.filter((k) => k.grp === 'ai-main' || k.grp === 'ai-extra');
+const SECRET_ENV_KEYS = new Set([...KEY_FIELDS.filter((k) => k.secret).map((k) => k.env), 'PANEL_TOKEN']);
+const isSecretEnvKey = (key) => SECRET_ENV_KEYS.has(key);
+const isSecretEnvField = (el) => isSecretEnvKey(el?.dataset?.env) || el?.type === 'password';
+const envValue = (key) => (key in CC.secrets ? CC.secrets[key] : CC.env[key]);
 
 const usd = (n, d = 2) => `$${(Number(n) || 0).toFixed(d)}`;
 const hasVal = (v) => v != null && String(v).trim() !== '';
@@ -152,6 +157,8 @@ function openSettings(sec) {
 // ---------- .env maydonlari ----------
 function envFields() { return $$('[data-env]'); }
 function envRaw(el, vars) {
+  // Maxfiy maydonlara saqlanishgan qiymat hech qachon to'ldirilmaydi.
+  if (isSecretEnvField(el)) return '';
   const k = el.dataset.env;
   const v = vars[k];
   return v == null || v === '' ? (el.dataset.default ?? '') : String(v);
@@ -185,6 +192,7 @@ async function loadSettingsFromEnv() {
       return;
     }
     CC.env = res.vars || {};
+    CC.secrets = res.secrets || {};
     for (const el of envFields()) applyEnvToField(el, CC.env);
     markDirty();
     renderKeyStates();
@@ -261,8 +269,25 @@ async function saveEnv({ restart = false } = {}) {
     try { res = await desktopAPI.saveEnv(d); }
     catch (e) { return showToast(`Saqlanmadi: ${e.message}`, 'error'); }
     if (!res || !res.ok) return showToast(`Saqlanmadi: ${res?.error || "Noma'lum xato"}`, 'error');
-    Object.assign(CC.env, d);
-    for (const el of envFields()) CC.orig[el.dataset.env] = serialize(el);
+    if (res.secrets) CC.secrets = { ...CC.secrets, ...res.secrets };
+    for (const [key, value] of Object.entries(d)) {
+      if (isSecretEnvKey(key)) {
+        // Kalitning o'zi renderer xotirasida qolmaydi; faqat presence yangilanadi.
+        if (value) CC.secrets[key] = 'set';
+        delete CC.keyTest[key];
+      } else {
+        CC.env[key] = value;
+      }
+    }
+    for (const el of envFields()) {
+      const key = el.dataset.env;
+      if (isSecretEnvField(el)) {
+        el.value = '';
+        CC.orig[key] = '';
+      } else {
+        CC.orig[key] = serialize(el);
+      }
+    }
     markDirty();
     renderKeyStates();
     renderHealth();
@@ -289,7 +314,7 @@ function renderKeyStates() {
     const row = $(`[data-key-row="${k.env}"]`);
     if (!row) continue;
     const st = row.querySelector('[data-key-state]');
-    const saved = hasVal(CC.env[k.env]);
+    const saved = hasVal(envValue(k.env));
     const tested = CC.keyTest[k.env];
     if (tested === 'ok') { st.dataset.s = 'ok'; st.textContent = 'Ishlayapti'; }
     else if (tested === 'bad') { st.dataset.s = 'bad'; st.textContent = 'Xato'; }
@@ -474,6 +499,11 @@ async function accountAction(action, peer) {
 }
 
 // ---------- AI jamoa ----------
+const DEPARTMENT_NAMES = {
+  jarvis: 'AI yadrosi', kibriddin: 'Boshqaruv bo’limi', reception: 'Qabulxona bo’limi',
+  peter: 'Arxitektura bo’limi', mark: 'Dizayn bo’limi', jackson: 'Muhendislik bo’limi',
+  tester: 'Sifat va xavfsizlik bo’limi', 'abbos-marketing': 'Media va taqdimot bo’limi', gemini: 'Kognitiv tahlil bo’limi',
+};
 async function loadTeam(force = false) {
   if (CC.teamDirty && !force) return;
   const s = await apiCall('/api/settings');
@@ -482,15 +512,17 @@ async function loadTeam(force = false) {
   $$('[data-team]').forEach((el) => { el.value = s[el.dataset.team] || ''; });
   const box = $('#ccAgents');
   if (box) {
+    const agentColor = (value) => /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(value || '')) ? value : '#6366f1';
     const H = window.SettingsHome || { SUB_AGENTS: [], MODELS: [] }; const w = s.work || {};
     const options = (cur) => H.MODELS.map(([v, t]) => `<option value="${v}"${v === (cur || '') ? ' selected' : ''}>${escapeHtml(v ? t : 'Avto')}</option>`).join('');
     box.innerHTML = Object.entries(s.agents || {}).map(([key, a]) => `
       <div class="cc-agent${a.active === false ? ' off' : ''}" data-agent="${escapeHtml(key)}" style="--agent-c:${/^#[0-9a-f]{3,8}$/i.test(a.color || '') ? a.color : 'var(--cc-accent)'}">
-        <span class="cc-agent-icon">${escapeHtml(a.icon || '•')}</span>
-        <span class="cc-agent-id"><input class="cc-input" data-f="name" value="${escapeHtml(a.name || '')}" maxlength="40" aria-label="Ism"><small>${escapeHtml(a.title || a.role || key)}</small></span>
+        <span class="cc-agent-icon agent-avatar" data-agent-avatar="${escapeHtml(key)}" data-agent="${escapeHtml(key)}" data-name="${escapeHtml(a.name || key)}" data-color="${escapeHtml(agentColor(a.color))}" style="--avatar-c:${escapeHtml(agentColor(a.color))}">${escapeHtml(a.icon || '•')}</span>
+        <span class="cc-agent-id"><input class="cc-input" data-f="name" value="${escapeHtml(a.name || '')}" maxlength="40" aria-label="Ism"><small>${escapeHtml([a.departmentName || DEPARTMENT_NAMES[key] || '', a.title || a.role || key].filter(Boolean).join(' · '))}</small></span>
         ${key === 'reception' ? '<span class="cc-agent-model">Tezkor suhbat AI (kalitlar bo\'limida)</span>' : `<select class="cc-select" data-f="model" aria-label="${escapeHtml(a.name || key)} modeli">${options(key === 'kibriddin' ? w.model : (w.models || {})[key])}</select>`}
         ${H.SUB_AGENTS.includes(key) ? `<span class="cc-switch" title="Ishlaydi yoki dam oladi"><input type="checkbox" data-f="active" ${a.active === false ? '' : 'checked'} aria-label="${escapeHtml(a.name || key)} ishlasin"><i></i></span>` : '<span></span>'}
       </div>`).join('');
+    window.StudioIcons?.hydrateAvatars?.(box);
   }
   setTeamDirty(false);
 }
@@ -539,10 +571,10 @@ function healthItems() {
   const items = [];
   const running = !!state.server?.running;
   items.push({ e: '⚡', c: '#ffd60a', s: running ? 'ok' : 'bad', t: running ? 'Bot ishlayapti' : 'Bot to\'xtagan', d: running ? (state.server.external ? `Fon rejimida, PID ${state.server.pid}` : `PID ${state.server.pid}`) : 'Bot to\'xtagan. Ichki terminaldan ishga tushiring.', go: null, view: 'terminal' });
-  items.push({ e: '🤖', c: '#2aabee', s: hasVal(v.TELEGRAM_BOT_TOKEN) && hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Telegram bot ulangan', d: hasVal(v.TELEGRAM_BOT_TOKEN) ? (hasVal(v.OWNER_ID) ? 'Token va egasi ID saqlangan.' : 'Egasi ID kiritilmagan.') : 'Bot tokeni kiritilmagan.', go: 'telegram' });
+  items.push({ e: '🤖', c: '#2aabee', s: hasVal(envValue('TELEGRAM_BOT_TOKEN')) && hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Telegram bot ulangan', d: hasVal(envValue('TELEGRAM_BOT_TOKEN')) ? (hasVal(v.OWNER_ID) ? 'Token va egasi ID saqlangan.' : 'Egasi ID kiritilmagan.') : 'Bot tokeni kiritilmagan.', go: 'telegram' });
   const a = acctState();
   items.push({ e: '✈️', c: '#2aabee', s: a.s || 'warn', t: 'Agent hisobi', d: a.text, go: 'account' });
-  const keys = AI_KEYS.filter((k) => hasVal(v[k.env]));
+  const keys = AI_KEYS.filter((k) => hasVal(envValue(k.env)));
   const bad = AI_KEYS.filter((k) => CC.keyTest[k.env] === 'bad');
   items.push({ e: '🔑', c: '#ffd60a', s: !keys.length ? 'bad' : bad.length ? 'warn' : 'ok', t: 'AI kalitlari', d: keys.length ? `${keys.length} ta provayder kaliti saqlangan${bad.length ? `, ${bad.length} tasi tekshiruvdan o'tmadi` : ''}.` : 'Hech qanday AI kaliti yo\'q: chatbot va ovoz ishlamaydi.', go: 'models' });
   const m = modeState(s);
@@ -622,7 +654,7 @@ function renderOverview(s) {
 
   // Holat qatori
   setPip('#ovPipBot', running ? 'ok' : 'bad'); setText('#ovValBot', running ? (state.server.external ? 'fon rejimida' : 'ishlayapti') : 'to\'xtagan');
-  const tgOk = hasVal(CC.env.TELEGRAM_BOT_TOKEN) && hasVal(CC.env.OWNER_ID);
+  const tgOk = hasVal(envValue('TELEGRAM_BOT_TOKEN')) && hasVal(CC.env.OWNER_ID);
   setPip('#ovPipTg', tgOk ? 'ok' : 'bad'); setText('#ovValTg', tgOk ? 'ulangan' : 'sozlanmagan');
   const a = acctState(); setPip('#ovPipAcct', a.s); setText('#ovValAcct', a.short);
   const ai = s.ai || {};
@@ -852,8 +884,8 @@ function securityItems() {
   const items = [];
   items.push({ s: m.key === 'bypass' ? 'warn' : 'ok', t: 'Ruxsat rejimi', d: m.key === 'bypass' ? 'Doimiy to\'liq ruxsat: agentlar hamma narsani so\'ramasdan bajaradi.' : m.key === 'full' ? 'Vaqtincha to\'liq rejim: vaqt tugagach xavfsizga qaytadi.' : 'Xavfsiz rejim: faqat ruxsat berilgan buyruqlar bajariladi.', go: 'automation' });
   items.push({ s: hasVal(v.OWNER_ID) ? 'ok' : 'bad', t: 'Ega himoyasi', d: hasVal(v.OWNER_ID) ? 'Faqat sizning Telegram ID\'ingiz botga buyruq beradi.' : 'Egasi Telegram ID kiritilmagan: hozircha himoya yo\'q.', go: 'telegram' });
-  items.push({ s: hasVal(v.PANEL_TOKEN) ? 'ok' : 'warn', t: 'Panel himoya kaliti', d: hasVal(v.PANEL_TOKEN) ? 'Lokal panel kalit bilan himoyalangan.' : 'Panel kaliti yo\'q: «Xotira va tizim» bo\'limida yangisini yarating.', go: 'system' });
-  const keys = AI_KEYS.filter((k) => hasVal(v[k.env]));
+  items.push({ s: hasVal(envValue('PANEL_TOKEN')) ? 'ok' : 'warn', t: 'Panel himoya kaliti', d: hasVal(envValue('PANEL_TOKEN')) ? 'Lokal panel kalit bilan himoyalangan.' : 'Panel kaliti yo\'q: «Xotira va tizim» bo\'limida yangisini yarating.', go: 'system' });
+  const keys = AI_KEYS.filter((k) => hasVal(envValue(k.env)));
   const bad = AI_KEYS.filter((k) => CC.keyTest[k.env] === 'bad');
   items.push({ s: bad.length ? 'warn' : 'ok', t: 'AI kalitlar holati', d: keys.length ? `${keys.length} ta kalit saqlangan${bad.length ? `, ${bad.length} tasi tekshiruvdan o\'tmagan` : ''}.` : 'AI kalit saqlanmagan: AI ishlamaydi, lekin begona qo\'lga tushish xavfi yo\'q.', go: 'models' });
   const auto = s?.settings?.automation || {};

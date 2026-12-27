@@ -419,9 +419,11 @@ async function modeSwitchInvalidatesPendingSend() {
   })();
   await tick();
   h.chat.setMode('agent');
+  assert.strictEqual(input.value, '', 'mode switch isolates Telegram draft');
+  input.value = 'separate AI draft';
   resolveSend({ ok: true, id: 1 });
   await confirming;
-  assert.strictEqual(input.value, 'hello', 'agent mode switch prevents stale Telegram cleanup');
+  assert.strictEqual(input.value, 'separate AI draft', 'late Telegram result must not erase AI draft');
   assert(input.placeholder.includes('AI agent'), 'stale send does not switch back to Telegram');
   h.chat.deactivate();
 }

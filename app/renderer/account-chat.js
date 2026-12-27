@@ -1,17 +1,17 @@
 /* Telegram Akkaunt 2.0: Telegram uslubidagi desktop chat.
-   Ghost rejim: o'qish xabarni «o'qilgan» qilmaydi. Har bir yuborish/amal faqat ✅ tasdiqdan keyin.
+   Ghost rejim: o'qish xabarni «o'qilgan» qilmaydi. Yuborish faqat egasi Enter/tugmani bosganda (xohlasa qo'shimcha tasdiq bilan, AccountOutbox).
    Maxfiy (TTL / view-once / noforwards) media hech qachon ko'rsatilmaydi, yuklanmaydi va forward qilinmaydi. */
 (() => {
   const S = {
     ready: false, active: false, mode: "telegram", accountId: window.AccountManager?.selectedId?.() || "primary", dialogs: [], currentPeer: null,
-    currentName: "", messages: [], agentHistory: [], pending: null, loading: false,
+    currentName: "", messages: [], agentHistory: [], agentDraft: "", agentJobsTimer: null, agentJobsPolling: false, pending: null, loading: false,
     replyTo: 0, replyName: "", replyText: "", replyProtected: false,
     attachment: null, storyAttachment: null, storyRows: [], modalApply: null,
     messageQuery: "", mediaPreview: null, mediaRequest: 0, dialogRequest: 0, messageRevision: 0, messagesRequest: 0, composerRevision: 0,
     liveTimer: null, liveGeneration: 0, liveRequest: 0, liveRequestSeq: 0, connected: false,
     voice: { recorder: null, stream: null, chunks: [], blob: null, url: "", recording: false, timer: null, startedAt: 0, cancelled: false },
     // 2.0
-    tick: 0, folder: "all", foldersHtml: "", dialogsSig: "", messagesSig: "", hasMore: true, loadingOlder: false,
+    tick: 0, folder: "all", dialogFilter: "all", dialogOrder: "recent", foldersHtml: "", dialogsSig: "", messagesSig: "", hasMore: true, loadingOlder: false,
     unreadFromId: "", newCount: 0, infoOpen: false, searchOpen: false, agentBusy: false,
     avatarOff: false, thumbOff: false, thumbConfirmed: false, pinnedIndex: 0, ctxMsgId: "",
     selected: new Set(), selectMode: false,
@@ -19,6 +19,7 @@
     account: null, accountStatusLoaded: false, accountStatusError: "", statusRequest: 0, aiRequest: 0, lastSync: 0, dialogsLoaded: false,
     links: { account: null, dialogs: null, messages: null }, linkReasons: { account: "", dialogs: "", messages: "" }, connectionReason: "",
     dialogsLoadRequest: 0, dialogsPollRequest: 0, polledAt: 0,
+    chatCache: new Map(), shown: { peer: "", ids: new Set(), max: 0 }, edit: null,
   };
   const READ_LIMIT = 60;
   const OLDER_LIMIT = 40;
@@ -28,10 +29,10 @@
   const MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
   const WEEKDAYS = ["Yak", "Dush", "Sesh", "Chor", "Pay", "Jum", "Shan"];
   const KINDS = {
-    "rasm": ["🖼", "Rasm"], "video": ["🎬", "Video"], "ovozli xabar": ["🎤", "Ovozli xabar"], "dumaloq video": ["📹", "Dumaloq video"],
-    "gif": ["🎞", "GIF"], "stiker": ["🎭", "Stiker"], "audio": ["🎵", "Audio"], "fayl": ["📄", "Fayl"],
-    "joylashuv": ["📍", "Joylashuv"], "kontakt": ["👤", "Kontakt"], "so'rovnoma": ["📊", "So'rovnoma"],
-    "qo'ng'iroq": ["📞", "Qo'ng'iroq"], "video qo'ng'iroq": ["📹", "Video qo'ng'iroq"], "xizmat xabari": ["📌", "Xizmat xabari"],
+    "rasm": ["image", "Rasm"], "video": ["video", "Video"], "ovozli xabar": ["mic", "Ovozli xabar"], "dumaloq video": ["camera", "Dumaloq video"],
+    "gif": ["gif", "GIF"], "stiker": ["sticker", "Stiker"], "audio": ["music", "Audio"], "fayl": ["doc", "Fayl"],
+    "joylashuv": ["pin", "Joylashuv"], "kontakt": ["user", "Kontakt"], "so'rovnoma": ["chart", "So'rovnoma"], "vazifalar": ["tasks", "Vazifalar"],
+    "qo'ng'iroq": ["phone", "Qo'ng'iroq"], "video qo'ng'iroq": ["video", "Video qo'ng'iroq"], "xizmat xabari": ["info", "Xizmat xabari"],
   };
   const VISUAL_KINDS = new Set(["rasm", "video", "gif", "dumaloq video", "stiker"]);
   const DOWNLOADABLE = new Set(["rasm", "video", "gif", "dumaloq video", "stiker", "ovozli xabar", "audio", "fayl"]);
@@ -44,10 +45,12 @@
     ["unread", "O'qilmagan", (d) => !d.archived && (Number(d.unread) > 0 || Number(d.mentions) > 0 || d.unread_mark === true)],
     ["archive", "Arxiv", (d) => !!d.archived],
   ];
+  const FOLDER_ICONS = { all: "chat", private: "user", groups: "users", channels: "volume", bots: "bot", unread: "bell", archive: "archive" };
 
   const el = (id) => document.getElementById(id);
   const esc = (value) => escapeHtml(String(value ?? ""));
   const ico = (name) => window.AccountKit?.ico?.(name, "sm") || "";
+  const MD = () => window.AccountMedia;
   const hasIO = typeof IntersectionObserver === "function";
   const docOk = typeof document !== "undefined" && typeof document.addEventListener === "function";
   const setText = (id, value) => { const node = el(id); const text = String(value ?? ""); if (node && node.textContent !== text) node.textContent = text; };
@@ -59,7 +62,7 @@
   const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
   const fullDate = (ms) => { const d = new Date(ms); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${hhmm(ms)}`; };
   const fmtTime = (value) => { const ms = toMs(value); return ms ? fullDate(ms) : ""; };
-  const kindInfo = (kind) => KINDS[String(kind || "").toLowerCase()] || ["📎", String(kind || "Media")];
+  const kindInfo = (kind) => KINDS[String(kind || "").toLowerCase()] || ["paperclip", String(kind || "Media")];
   const formatSize = (bytes) => {
     const n = Number(bytes || 0);
     if (!n) return "";
@@ -70,6 +73,9 @@
   const isProtected = (m) => !!m && (m.protected === true || m.view_once === true || Number(m.ttl || 0) > 0 || Number(m.ttl_period || 0) > 0 || Number(m.media_ttl || 0) > 0 || m.noforwards === true);
   // 4.5 qo'shimchalari (account-plus.js) ixtiyoriy: fayl yuklanmasa chat eskicha ishlaydi.
   const plus = (name, ...args) => window.AccountPlus?.[name]?.(...args);
+  // Darhol yuborish navbati (account-outbox.js). Yuklanmasa har bir yuborish eskicha tasdiq so'raydi.
+  const outbox = () => window.AccountOutbox;
+  const direct = () => outbox()?.confirmOn?.() === false;
   const currentDialog = () => S.dialogs.find((d) => String(d.id) === String(S.currentPeer)) || plus("dialogFor", S.currentPeer) || null;
   const draftKey = (peer) => `${S.accountId}:${String(peer ?? "")}`;
   const serverDraft = (peer) => String(S.dialogs.find((d) => String(d.id) === String(peer))?.draft || "");
@@ -80,6 +86,12 @@
     if (value.trim()) S.drafts.set(draftKey(peer), value);
     else if (serverDraft(peer)) S.drafts.set(draftKey(peer), "");
     else S.drafts.delete(draftKey(peer));
+  }
+  function updateDialogDraft(text) {
+    if (S.mode !== "telegram" || !S.currentPeer) return;
+    keepDraft(S.currentPeer, text);
+    if (S.dialogFilter === "drafts") renderDialogList();
+    else renderAccountOverview();
   }
   const allFolders = () => { const own = plus("folderDefs") || []; return own.length ? [FOLDERS[0], ...own, ...FOLDERS.slice(1)] : FOLDERS; };
 
@@ -109,7 +121,8 @@
   function toggleSelection(id) {
     const key = String(id || "");
     if (!key) return;
-    if (S.selected.has(key)) S.selected.delete(key); else S.selected.add(key);
+    const ids = albumOf(key), on = ids.some((x) => S.selected.has(x));
+    ids.forEach((x) => (on ? S.selected.delete(x) : S.selected.add(x)));
     S.selectMode = true;
     renderMessages({ force: true });
     updateSelectionBar();
@@ -118,7 +131,7 @@
     const key = String(id || "");
     if (!key) return;
     S.selectMode = true;
-    S.selected.add(key);
+    albumOf(key).forEach((x) => S.selected.add(x));
     renderMessages({ force: true });
     updateSelectionBar();
   }
@@ -194,6 +207,14 @@
     });
   }
 
+  /** O'z rasmi almashganda: hamma joyda darhol yangisi (bo'sh url = olib tashlandi). */
+  function setAvatar(peer, url) {
+    const id = String(peer || ""); if (!/^-?\d+$/.test(id)) return;
+    avatarCache.set(id, url || "");
+    document.querySelectorAll(`[data-avatar-peer="${id}"] img`).forEach((img) => img.remove());
+    if (url) paintAvatar(id, url);
+  }
+
   function wantAvatar(peer) {
     const id = String(peer || "");
     if (S.avatarOff || !hasIO || !/^-?\d+$/.test(id) || avatarCache.has(id) || avatarPending.has(id)) return;
@@ -238,6 +259,21 @@
     root.querySelectorAll('[data-photo="1"]').forEach((node) => avatarObserver.observe(node));
   }
 
+  /** Guruhdagi yozuvchilar rasmi: alohida kuzatuvchi, ro'yxatdagi avatarlarni to'xtatmaydi. */
+  let faceObserver = null;
+  function observeFaces(root) {
+    if (!hasIO || !root?.querySelectorAll || S.avatarOff) return;
+    if (!faceObserver) faceObserver = new IntersectionObserver((entries) => entries.forEach((entry) => { if (entry.isIntersecting) { faceObserver.unobserve(entry.target); wantAvatar(entry.target.dataset.avatarPeer); } }), { rootMargin: "80px" });
+    faceObserver.disconnect();
+    root.querySelectorAll('.tg-face [data-photo="1"]').forEach((node) => faceObserver.observe(node));
+  }
+
+  /** Yuklanayotgan joyning «soyasi»: aylanadigan belgi o'rniga tayyor shakl. */
+  function skeleton(kind) {
+    if (kind === "list") return `<div class="tg-skel" aria-hidden="true">${[62, 78, 46, 70, 54, 82, 60, 48, 74].map((w) => `<div class="tg-skel-row"><i></i><span><b style="width:${w - 18}%"></b><b style="width:${w}%"></b></span></div>`).join("")}</div>`;
+    return `<div class="tg-skel tg-skel-chat" aria-hidden="true">${[["in", 230, 44], ["in", 310, 62], ["out", 260, 44], ["in", 190, 44], ["out", 340, 80], ["out", 180, 44], ["in", 280, 62]].map(([side, w, hgt]) => `<i class="${side}" style="width:${w}px;height:${hgt}px"></i>`).join("")}</div>`;
+  }
+
   // ---------- Chat ichidagi kichik rasmlar (thumbnail) ----------
   const thumbCache = new Map();
   const thumbQueue = [];
@@ -272,7 +308,7 @@
   }
 
   function pumpThumbs() {
-    while (thumbActive < 2 && thumbQueue.length) {
+    while (thumbActive < 8 && thumbQueue.length) {
       const key = thumbQueue.shift();
       const [peer, msgId] = key.split(":");
       if (peer !== String(S.currentPeer)) { thumbPending.delete(key); continue; }
@@ -326,6 +362,31 @@
     return S.dialogs.reduce((sum, d) => sum + (!d.muted && !d.archived ? unreadMessages(d) : 0), 0);
   }
 
+  const dialogFilters = {
+    all: () => true,
+    favorites: (d) => !!window.AccountShelf?.favorite(d.id),
+    replies: (d) => d.is_user && !d.is_bot && !d.is_self && !d.last_out && d.date > 0 && String(d.id) !== "777000",
+    muted: (d) => !!d.muted,
+    reactions: (d) => Number(d.reactions_unread) > 0,
+    unread: (d) => unreadMessages(d) > 0 || d.unread_mark === true,
+    mentions: (d) => Number(d.mentions) > 0,
+    pinned: (d) => !!d.pinned,
+    drafts: (d) => !!draftText(d.id).trim(),
+  };
+
+  function setDialogFilter(filter, resetFolder = false) {
+    if (!Object.hasOwn(dialogFilters, filter)) return;
+    S.dialogFilter = filter;
+    if (resetFolder) {
+      S.folder = "all";
+      const search = el("accountDialogSearch");
+      if (search) search.value = "";
+      if (S.mode === "agent") setMode("telegram");
+    }
+    renderDialogList();
+    el("accountDialogList")?.scrollTo?.({ top: 0 });
+  }
+
   function renderAccountOverview() {
     const status = S.account;
     const offline = !S.connected && Object.values(S.links).some((value) => value === false);
@@ -342,15 +403,21 @@
     else if (S.connectionReason) meta = S.connectionReason;
     else if (S.accountStatusLoaded) meta = status?.sidecar ? "Sidecar online · hisob tekshirilmoqda" : "Sidecar offline · qayta ulang";
     setText("accountIdentityMeta", meta);
+    window.AccountLook?.me?.(identity.id || identity.user_id, name);
     const activeDialogs = S.dialogs.filter((d) => !d.archived).length;
     setText("accountMetricDialogs", S.dialogsLoaded ? String(activeDialogs) : "—");
     const unread = S.dialogs.reduce((sum, d) => sum + (!d.archived ? unreadMessages(d) : 0), 0);
     setText("accountMetricUnread", S.dialogsLoaded ? String(unread) : "—");
+    const drafts = S.dialogs.filter((d) => !d.archived && dialogFilters.drafts(d)).length;
+    setText("accountMetricDrafts", S.dialogsLoaded ? String(drafts) : "—");
+    for (const button of el("accountOverview")?.querySelectorAll?.("[data-account-filter]") || []) {
+      button.setAttribute("aria-pressed", String(S.mode === "telegram" && S.folder === "all" && button.dataset.accountFilter === S.dialogFilter));
+    }
     const sync = el("accountSyncStatus");
     if (sync) {
       let syncText = "Hisob holati tekshirilmoqda";
-      if (S.connected && S.lastSync) syncText = `So'ngi yangilanish: ${hhmm(S.lastSync)}`;
-      else if (S.connected) syncText = "Live sinxronlash tayyor";
+      if (S.connected && S.lastSync) syncText = `Yangilandi · ${hhmm(S.lastSync)}`;
+      else if (S.connected) syncText = "Ulanish faol";
       else if (S.accountStatusError) syncText = `Holat xatosi: ${String(S.accountStatusError).slice(0, 90)}`;
       else if (S.connectionReason) syncText = `Holat xatosi: ${String(S.connectionReason).slice(0, 90)}`;
       else if (S.accountStatusLoaded) syncText = "Sidecar offline · avtomatik qayta urinilyapti";
@@ -389,7 +456,7 @@
       setText("navAccountBadge", unread ? (unread > 99 ? "99+" : String(unread)) : "Live");
       badge.title = unread ? `${unread} ta o'qilmagan xabar` : "Telegram hisob ulangan";
     }
-    if (S.mode === "telegram" && S.currentPeer) setText("accountPeerChip", S.connected ? "👻 Ghost · Live" : "● Offline");
+    if (S.mode === "telegram" && S.currentPeer) setText("accountPeerChip", S.connected ? "Ghost" : "Oflayn");
     renderAccountOverview();
   }
 
@@ -423,9 +490,15 @@
     let nextMode = mode === "agent" ? "agent" : "telegram";
     if (nextMode === "agent" && S.accountId !== "primary") {
       if (S.mode === "agent") nextMode = "telegram";
-      else { showToast("AI Agent rejimi additional account’da hozircha asosiy account’da mavjud", "warn"); return; }
+      else { showToast("AI agent faqat asosiy hisobda ishlaydi.", "warn"); return; }
     }
+    const input = el("accountMessageInput");
     const changed = S.mode !== nextMode;
+    if (changed && input) {
+      if (S.mode === "agent") S.agentDraft = input.value;
+      else if (S.currentPeer) keepDraft(S.currentPeer, input.value);
+      input.value = nextMode === "agent" ? S.agentDraft : S.currentPeer ? draftText(S.currentPeer) : "";
+    }
     S.mode = nextMode;
     if (changed) {
       S.messageRevision += 1;
@@ -439,15 +512,14 @@
     el("btnAccountAgentMode")?.classList.toggle("active", agent);
     el("btnAccountTelegramMode")?.setAttribute?.("aria-selected", String(!agent));
     el("btnAccountAgentMode")?.setAttribute?.("aria-selected", String(agent));
-    const input = el("accountMessageInput");
     if (input) input.placeholder = agent ? "AI agentga savol yoki topshiriq yozing..." : "Xabar yozing...";
-    updateComposerCount();
+    autoGrow();
     const send = el("btnAccountSend");
-    if (send) send.title = agent ? "Agentga yuborish (Enter)" : "Yuborish (Enter) · ✅ tasdiq so'raladi";
+    if (send) send.title = agent ? "Agentga yuborish (Enter)" : (outbox()?.confirmOn?.() ?? true) ? "Yuborish (Enter), avval tasdiq so'raladi" : "Yuborish (Enter)";
     closePopovers();
     if (agent) {
       stopLivePolling();
-      if (S.voice.recording) cancelVoiceRecording();
+      if (recorder()?.active()) recorder().cancel();
       closeMediaPreview();
       hideConfirm(); closeModal();
       setHidden("accountReplyBar", true);
@@ -459,6 +531,7 @@
       updateContextBars();
       if (S.active) startLivePolling();
     }
+    scheduleAgentJobs();
     renderHeader();
     renderConnection();
     S.messagesSig = "";
@@ -467,14 +540,20 @@
 
   // ---------- Suhbatlar ro'yxati ----------
   const readMessages = (body) => plus("readApi", body) || accountApi("/api/account", "POST", { action: "read", ...body });
-  function folderRows(key) {
+  function folderRows(key, order = "recent") {
     const folder = allFolders().find(([k]) => k === key) || FOLDERS[0];
     return S.dialogs.filter(folder[2]).slice().sort((a, b) => {
+      const byName = () => String(a.name || a.username || a.id).localeCompare(String(b.name || b.username || b.id), "uz");
+      if (order === "name") return byName();
+      if (order === "unread") {
+        const unread = Math.max(unreadMessages(b), Number(!!b.unread_mark)) - Math.max(unreadMessages(a), Number(!!a.unread_mark));
+        if (unread) return unread;
+      }
       const pin = Number(!!b.pinned) - Number(!!a.pinned);
       if (pin) return pin;
       const date = (Number(b.date) || 0) - (Number(a.date) || 0);
       if (date) return date;
-      return String(a.name || a.username || a.id).localeCompare(String(b.name || b.username || b.id), "uz");
+      return byName();
     });
   }
 
@@ -485,7 +564,7 @@
       const rows = S.dialogs.filter(test);
       if (key !== "all" && key !== S.folder && !rows.length) return "";
       const count = rows.reduce((sum, d) => sum + (!d.muted && (Number(d.unread) > 0 || Number(d.mentions) > 0) ? 1 : 0), 0);
-      return `<button type="button" class="tg-folder${S.folder === key ? " active" : ""}" data-folder="${key}"${key.startsWith("f:") ? " data-raw-emoji" : ""} role="tab" aria-selected="${S.folder === key}">${esc(label)}${count ? `<span class="tg-folder-count">${count > 99 ? "99+" : count}</span>` : ""}</button>`;
+      return `<button type="button" class="tg-folder${S.folder === key ? " active" : ""}" data-folder="${key}"${key.startsWith("f:") ? " data-raw-emoji" : ""} role="tab" aria-selected="${S.folder === key}" title="${esc(label)}"><span class="tg-folder-ico">${ico(FOLDER_ICONS[key] || "folder")}</span><span class="tg-folder-name">${esc(label)}</span>${count ? `<span class="tg-folder-count">${count > 99 ? "99+" : count}</span>` : ""}</button>`;
     }).join("");
     if (S.foldersHtml !== html) { box.innerHTML = html; S.foldersHtml = html; }
   }
@@ -506,6 +585,7 @@
   }
 
   function dialogPreview(d) {
+    if (window.AccountShelf?.privateList()) return "Matn yashirilgan";
     const typing = plus("typing", d.id);
     if (typing) return `<span class="px-typing">${esc(typing)}</span>`;
     const draft = String(S.currentPeer) !== String(d.id) ? draftText(d.id) : "";
@@ -514,7 +594,7 @@
     const text = String(d.last || "").replace(/\s+/g, " ").trim();
     const you = d.last_out ? '<span class="tg-you">Siz:</span> ' : "";
     if (!text && !d.last_kind) return you || '<span class="tg-muted-text">Xabar yo\'q</span>';
-    return `${you}${icon ? `<span class="tg-kind">${icon}${text ? "" : ` ${esc(label)}`}</span> ` : ""}${esc(text.slice(0, 120))}`;
+    return `${you}${icon ? `<span class="tg-kind">${ico(icon)}${text ? "" : ` ${esc(label)}`}</span> ` : ""}${esc(text.slice(0, 120))}`;
   }
 
   function dialogsSignature(rows, query) {
@@ -524,17 +604,23 @@
   function renderDialogList({ force = false } = {}) {
     const box = el("accountDialogList");
     if (!box) return;
-    if (S.folder !== "all" && (!allFolders().some(([k]) => k === S.folder) || !folderRows(S.folder).length)) S.folder = "all";
+    if (S.folder !== "all" && !allFolders().some(([k]) => k === S.folder)) S.folder = "all";
     renderFolders();
-    const query = (el("accountDialogSearch")?.value || "").trim().toLowerCase();
-    const rows = folderRows(S.folder).filter((d) => !query || `${d.name || ""} ${d.username || ""}`.toLowerCase().includes(query));
-    setText("accountDialogCount", String(S.dialogs.length));
+    const filter = el("accountDialogFilter");
+    if (filter) filter.value = S.dialogFilter;
+    const query = (el("accountDialogSearch")?.value || "").trim().toLowerCase().replace(/^@/, "");
+    const rows = folderRows(S.folder, S.dialogOrder).filter(dialogFilters[S.dialogFilter])
+      .filter((d) => !query || [d.name, d.username, d.id].some((value) => String(value ?? "").toLowerCase().includes(query)));
+    setText("accountDialogCount", S.dialogsLoaded ? String(rows.length) : "—");
     renderAccountOverview();
-    const sig = dialogsSignature(rows, query);
+    const sig = JSON.stringify([S.dialogsLoaded, S.dialogFilter, S.dialogOrder, dialogsSignature(rows, query)]);
     if (!force && sig === S.dialogsSig) return;
     S.dialogsSig = sig;
     if (!rows.length) {
-      box.innerHTML = `<div class="account-empty tg-empty">${query ? `«${esc(query)}» bo'yicha suhbat topilmadi.` : (S.dialogs.length ? "Bu jildda suhbat yo'q." : "Suhbatlar yuklanmoqda...")}</div>`;
+      const message = !S.dialogsLoaded ? (S.linkReasons.dialogs || "Suhbatlar yuklanmoqda…")
+        : query ? `«${query}» bo‘yicha suhbat topilmadi.`
+          : S.dialogFilter !== "all" ? "Filtrga mos suhbat yo‘q." : "Bu jildda suhbat yo‘q.";
+      box.innerHTML = `<div class="account-empty tg-empty">${esc(message)}</div>`;
       return;
     }
     box.innerHTML = rows.map((d) => {
@@ -542,6 +628,7 @@
       const active = String(d.id) === String(S.currentPeer);
       const unread = Number(d.unread) || 0;
       const badges = [
+        window.AccountShelf?.favorite(d.id) ? '<span class="shelf-star" title="Sevimli suhbat">★</span>' : "",
         Number(d.mentions) > 0 ? '<span class="tg-badge tg-badge-mention" title="Sizni eslatishgan">@</span>' : "",
         unread ? `<span class="tg-badge${d.muted ? " muted" : ""}" title="${unread} ta o'qilmagan">${unread > 999 ? "999+" : unread}</span>` : "",
         Number(d.reactions_unread) > 0 ? `<span class="tg-badge tg-badge-mention" title="Xabaringizga yangi reaksiya">${ico("smile")}</span>` : "",
@@ -561,12 +648,13 @@
 
   // ---------- Sarlavha va ma'lumot paneli ----------
   function renderHeader() {
+    window.AccountShelf?.sync();
     const agent = S.mode === "agent";
     const d = currentDialog();
     window.AccountCalls?.header?.({ peer: S.currentPeer, dialog: d, agent });
     const avatar = el("accountChatAvatar");
     if (agent) {
-      if (avatar) avatar.innerHTML = '<span class="tg-avatar tg-agent" aria-hidden="true">🤖</span>';
+      if (avatar) { avatar.innerHTML = '<span class="tg-avatar tg-agent" aria-hidden="true">' + ico("bot") + "</span>"; avatar.dataset.sig = ""; }
       setText("accountChatTitle", "AI Agent");
       setText("accountChatSubtitle", S.agentBusy ? "yozmoqda..." : "Makhsudov agents jamoasi bilan suhbat");
       setText("accountPeerChip", "🤖 AI");
@@ -588,9 +676,9 @@
     setText("accountChatTitle", S.currentName);
     const parts = [plus("status", S.currentPeer) || window.AccountProfile?.status?.(S.currentPeer) || dialogType(d)];
     if (d?.username) parts.push(`@${d.username}`);
-    if (d?.muted) parts.push("🔇 ovozsiz");
+    if (d?.muted) parts.push("ovozsiz");
     setText("accountChatSubtitle", S.messageQuery ? `«${S.messageQuery}» bo'yicha natijalar` : parts.join(" · "));
-    setText("accountPeerChip", S.connected ? "👻 Ghost · Live" : "● Offline");
+    setText("accountPeerChip", S.connected ? "Ghost" : "Oflayn");
     if (S.infoOpen) renderInfo();
     plus("rendered");
   }
@@ -686,55 +774,27 @@
     const target = S.messages.find((row) => messageId(row) === String(m.reply_to));
     const hidden = m.reply_protected || isProtected(target);
     const who = target ? (target.out ? "Siz" : (target.from_name || S.currentName)) : "Javob";
-    let snippet = hidden ? "🔒 Maxfiy xabar" : (m.quote || target?.text || m.reply_text || "");
-    if (!snippet && target?.has_media) snippet = `${kindInfo(target.media_kind)[0]} ${kindInfo(target.media_kind)[1]}`;
+    let snippet = hidden ? "Maxfiy xabar" : (m.quote || target?.text || m.reply_text || "");
+    if (!snippet && target?.has_media) snippet = kindInfo(target.media_kind)[1];
     if (!snippet) snippet = `Xabar #${m.reply_to}`;
     return `<button type="button" class="account-reply-quote tg-quote" data-raw-emoji data-jump-to="${esc(m.reply_to)}" title="Asl xabarga o'tish"><b>${esc(who)}</b><span>${esc(String(snippet).replace(/\s+/g, " ").slice(0, 140))}</span></button>`;
   }
 
-  function pollBlock(m) {
-    const poll = m.poll;
-    if (!poll) return "";
-    const id = messageId(m);
-    if (poll.protected) return '<div class="tg-poll tg-poll-protected">🔒 Maxfiy so\'rovnoma: variantlar ko\'rsatilmaydi</div>';
-    const answers = Array.isArray(poll.answers) ? poll.answers : [];
-    const total = Number(poll.total_voters) || 0;
-    const rows = answers.map((answer, index) => {
-      const text = typeof answer === "string" ? answer : (answer?.text || "");
-      const voters = Number(answer?.voters) || 0;
-      const chosen = !!answer?.chosen;
-      const showCount = !!poll.can_view_stats || voters > 0 || chosen;
-      return `<button type="button" class="tg-poll-option${chosen ? " chosen" : ""}" data-poll-vote="${index}" data-msg-id="${esc(id)}" ${poll.closed ? "disabled" : ""} title="${poll.closed ? "So'rovnoma yopilgan" : "Ovoz berish"}"><span>${esc(text || `Variant ${index + 1}`)}</span><small>${showCount ? `${voters}${chosen ? " · sizning ovozingiz" : ""}` : ""}</small></button>`;
-    }).join("");
-    const canStop = !!m.out && !poll.closed;
-    return `<div class="tg-poll" data-poll-id="${esc(poll.id || id)}"><div class="tg-poll-question">${esc(poll.question || "So'rovnoma")}</div><div class="tg-poll-options">${rows || '<span class="tg-poll-meta">Variantlar mavjud emas</span>'}</div><div class="tg-poll-footer"><span>${poll.closed ? "Yopilgan" : "Ovoz berish"}${total ? ` · ${total} kishi` : ""}</span>${canStop ? `<button type="button" data-live-action="poll_stop" data-msg-id="${esc(id)}">To'xtatish</button>` : ""}</div></div>`;
-  }
-
   function mediaBlock(m) {
-    if (m.poll) return pollBlock(m);
+    if (m.poll) return window.AccountRich?.poll(m) || "";
+    if (m.todo) return window.AccountRich?.todo(m) || "";
     if (!m.has_media && !m.media_kind) return "";
     const kind = String(m.media_kind || m.kind || "").toLowerCase();
     const id = messageId(m);
     const [icon, label] = kindInfo(kind);
     const size = formatSize(m.media_size);
     if (isProtected(m)) {
-      return `<div class="tg-media tg-protected account-media-badge protected"><span class="tg-lock">🔒</span><span><b>Maxfiy media</b><small>${esc(label)} · ko'rish, yuklab olish va forward taqiqlangan</small></span></div>`;
+      return `<div class="tg-media tg-protected account-media-badge protected"><span class="tg-lock">${ico("lock")}</span><span><b>Maxfiy media</b><small>${esc(label)} · ko'rish, yuklab olish va forward taqiqlangan</small></span></div>`;
     }
     if (kind === "matn" || !kind) return ""; // havola ko'rinishi (web preview): matnning o'zi yetarli
-    if (VISUAL_KINDS.has(kind)) {
-      const key = `${S.currentPeer}:${id}`;
-      const cached = thumbCache.get(key) || "";
-      const play = ["video", "gif", "dumaloq video"].includes(kind) ? '<span class="tg-play-badge">▶</span>' : "";
-      return `<button type="button" class="tg-media tg-visual${kind === "dumaloq video" ? " round" : ""}${kind === "stiker" ? " sticker" : ""}${cached ? " has-thumb" : ""}" data-open-media="${esc(id)}" data-thumb-id="${esc(id)}" title="Kattaroq ko'rish">
-        ${cached ? `<img class="tg-thumb" src="${cached}" alt="">` : ""}<span class="tg-media-ph"><span class="tg-media-icon">${icon}</span><small>${esc(label)}${size ? ` · ${esc(size)}` : ""}</small></span>${play}</button>`;
-    }
-    if (kind === "ovozli xabar" || kind === "audio") {
-      return `<div class="tg-audio" data-audio-id="${esc(id)}"><button type="button" class="tg-play" data-play-media="${esc(id)}" title="Tinglash">▶</button><span><b>${esc(kind === "audio" && m.file_name ? m.file_name : label)}</b><small>${esc(size || "audio")}</small></span></div>`;
-    }
-    if (DOWNLOADABLE.has(kind)) {
-      return `<button type="button" class="tg-file" data-open-media="${esc(id)}" title="Ochish"><span class="tg-file-icon">${icon}</span><span><b>${esc(m.file_name || label)}</b><small>${esc([size, m.mime].filter(Boolean).join(" · "))}</small></span></button>`;
-    }
-    return `<div class="tg-media-chip">${icon} ${esc(label)}</div>`;
+    const html = MD()?.block(m);
+    if (html) return html;
+    return `<div class="tg-media-chip">${ico(icon)} ${esc(label)}</div>`;
   }
 
   const CALL_RESULT = { missed: "Javobsiz", declined: "Rad etildi", busy: "Band edi", unanswered: "Javob bermadi", cancelled: "Bekor qilindi", lost: "Aloqa uzildi" };
@@ -754,92 +814,126 @@
     const prot = isProtected(m);
     const kind = String(m.media_kind || "").toLowerCase();
     const media = !!(m.has_media || m.media_kind) && (DOWNLOADABLE.has(kind) || !kind);
-    const tools = [["reply", "↩", "Javob berish"]];
-    if (m.text && !prot) tools.push(["copytext", "⧉", "Matnni nusxalash"]);
-    tools.push(["quick-react", "😊", "Reaksiya"]);
-    if (media && !prot && kind !== "matn") tools.push(["preview", "👁", "Ko'rish"], ["download", "⬇", "Yuklab olish"]);
-    if (!prot) tools.push(["forward", "↗", "Forward"]);
-    if (out && !m.call) tools.push(["edit", "✏", "Tahrirlash"]);
-    if (m.poll && !m.poll.protected && !m.poll.closed) tools.push(["poll_vote", "📊", "Ovoz berish"]);
-    if (m.poll && out && !m.poll.closed) tools.push(["poll_stop", "■", "So'rovnomani to'xtatish"]);
-    tools.push(["more", "⋯", "Boshqa amallar"]);
-    return `<span class="tg-tools account-message-actions">${tools.map(([action, icon, label]) => `<button type="button" class="tg-tool account-message-action" data-live-action="${action}" data-msg-id="${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`).join("")}</span>`;
+    const tools = [["reply", "reply", "Javob berish"]];
+    if (m.text && !prot) tools.push(["copytext", "copy", "Matnni nusxalash"]);
+    tools.push(["quick-react", "smile", "Reaksiya"]);
+    if (media && !prot && kind !== "matn") tools.push(["preview", "eye", "Ko'rish"], ["download", "download", "Yuklab olish"]);
+    if (!prot) tools.push(["forward", "forward", "Ulashish"]);
+    if (out && !m.call && !m.poll && !m.todo) tools.push(["edit", "edit", "Tahrirlash"]);
+    if (m.poll && out && !m.poll.closed) tools.push(["poll_stop", "stop", "So'rovnomani to'xtatish"]);
+    tools.push(["more", "more", "Boshqa amallar"]);
+    return `<span class="tg-tools account-message-actions">${tools.map(([action, icon, label]) => `<button type="button" class="tg-tool account-message-action" data-live-action="${action}" data-msg-id="${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}">${ico(icon)}</button>`).join("")}</span>`;
   }
 
   function messageHtml(m, agent = false, ctx = {}) {
     if (agent) {
       const out = m.role === "user";
       const ms = toMs(m.date);
-      return `<div class="tg-row ${out ? "out" : "in"} first last account-message"><div class="tg-bubble" style="--mw:44px">${out ? "" : `<span class="tg-sender tg-n5">${esc(m.name || "AI Agent")}</span>`}<div class="tg-text account-message-text" data-raw-emoji>${richText(m.text || "", false)}</div><span class="tg-meta">${ms ? esc(hhmm(ms)) : ""}</span></div></div>`;
+      const jobMeta = m.jobId ? `<div class="tg-agent-job"><span>Vazifa #${esc(m.jobId)}</span><strong>${esc(m.jobStatus || "Qabul qilindi")}</strong></div>` : "";
+      return `<div class="tg-row ${out ? "out" : "in"} first last account-message"><div class="tg-bubble" style="--mw:44px">${out ? "" : `<span class="tg-sender tg-n5">${esc(m.name || "AI Agent")}</span>`}${jobMeta}<div class="tg-text account-message-text" data-raw-emoji>${richText(m.text || "", false)}</div><span class="tg-meta">${ms ? esc(hhmm(ms)) : ""}</span></div></div>`;
     }
+    m = MD()?.plain?.(m) || m; // bo'laklangan katta fayl: texnik qatorsiz
     const out = !!m.out;
     const id = messageId(m);
-    const selected = S.selected.has(id);
+    const selected = S.selected.has(id) || !!ctx.album?.some((row) => S.selected.has(messageId(row)));
     const ms = toMs(m.date);
     const prot = isProtected(m);
     const text = m.poll ? "" : String(m.text || "");
     const big = text && !m.has_media && !m.reply_to && emojiOnly(text);
     const sender = ctx.showSender ? `<span class="tg-sender tg-n${hashIndex(m.from_id || m.from_name)}">${esc(m.from_name || "Noma'lum")}</span>` : "";
-    const fwd = m.forwarded ? `<span class="tg-fwd">↪ Forward: <b>${esc(m.fwd_name || "yashirin")}</b></span>` : m.via_bot ? `<span class="tg-fwd">@${esc(String(m.via_bot).replace(/^@/, ""))} orqali</span>` : "";
-    const media = (mediaBlock(m) || callHtml(m)) + (plus("above", m) || "");
+    const fwd = m.forwarded ? `<span class="tg-fwd">${ico("forward")}Ulashilgan: <b>${esc(m.fwd_name || "yashirin")}</b></span>` : m.via_bot ? `<span class="tg-fwd">@${esc(String(m.via_bot).replace(/^@/, ""))} orqali</span>` : "";
+    const album = ctx.album?.length > 1 ? ctx.album : null;
+    const media = (album ? (MD()?.album(album) || mediaBlock(m)) : mediaBlock(m) || callHtml(m)) + (plus("above", m) || "");
     const under = plus("below", m) || "";
     const outside = plus("outside", m) || "";
     const author = String(m.author || "").slice(0, 24);
     const body = text ? `<div class="tg-text account-message-text" data-raw-emoji>${plus("textHtml", m, (part) => highlightDialogName(part, S.messageQuery)) || richText(text)}</div>` : (!media && m.kind && m.kind !== "matn" ? `<div class="tg-text tg-muted-text">${esc(kindInfo(m.kind)[1])}</div>` : "");
     const reactions = Array.isArray(m.reactions) && m.reactions.length
-      ? `<div class="tg-reactions" data-raw-emoji>${m.reactions.slice(0, 8).map((r) => `<button type="button" class="tg-reaction${r.mine ? " mine" : ""}" data-react="${esc(r.e)}" data-msg-id="${esc(id)}" title="${r.mine ? "Reaksiyani olib tashlash" : "Shu reaksiyani qo'yish"}">${esc(r.e)}<span>${esc(r.n || 1)}</span></button>`).join("")}</div>` : "";
+      ? `<div class="tg-reactions" data-raw-emoji>${m.reactions.slice(0, 8).map((r) => `<button type="button" class="tg-reaction${r.mine ? " mine" : ""}" ${r.d ? `data-react-doc="${esc(r.d)}"` : `data-react="${esc(r.e)}"`} data-msg-id="${esc(id)}" title="${r.mine ? "Reaksiyani olib tashlash" : "Shu reaksiyani qo'yish"}">${window.AccountRich?.reactionFace(r) ?? esc(r.e)}<span>${esc(r.n || 1)}</span></button>`).join("")}</div>` : "";
     const views = Number(m.views) > 0 ? (m.views > 9999 ? `${(m.views / 1000).toFixed(1)}K` : String(m.views)) : "";
     const meta = [
-      m.scheduled ? '<span title="Rejalashtirilgan">⏰</span>' : "",
-      m.pinned ? '<span title="Qadalgan">📌</span>' : "",
+      !prot && !ctx.local && window.AccountShelf?.has(id) ? ico("bookmark") : "",
+      m.scheduled ? `<span title="Rejalashtirilgan">${ico("clock")}</span>` : "",
+      m.pinned ? `<span title="Qadalgan">${ico("tack")}</span>` : "",
       m.edited ? '<span class="tg-edited">tahrirlangan</span>' : "",
-      views ? `<span title="Ko'rishlar">👁 ${esc(views)}</span>` : "",
+      views ? `<span title="Ko'rishlar">${ico("eye")}${esc(views)}</span>` : "",
       author ? `<span class="px-author">${esc(author)}</span>` : "",
       ms ? `<span title="${esc(fullDate(ms))}">${esc(hhmm(ms))}</span>` : "",
-      out ? (plus("tickHtml", m) || '<span class="tg-check" title="Yuborilgan">✓</span>') : "",
+      out ? (ctx.tick || plus("tickHtml", m) || '<span class="tg-check" title="Yuborilgan"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="m2 6.500 3.500 3.500L13.500 1.500"/></svg></span>') : "",
     ].join("");
     // Vaqt matn oxiriga Telegram kabi «oqib» joylashishi uchun taxminiy kenglik.
-    const metaWidth = 44 + (out ? 20 : 0) + (author ? 8 + author.length * 7 : 0) + (m.edited ? 80 : 0) + (m.pinned ? 18 : 0) + (m.scheduled ? 18 : 0) + (views ? 26 + views.length * 7 : 0);
+    const metaWidth = 44 + (out ? 22 : 0) + (author ? 8 + author.length * 7 : 0) + (m.edited ? 80 : 0) + (m.pinned ? 18 : 0) + (m.scheduled ? 18 : 0) + (views ? 26 + views.length * 7 : 0);
     const visual = VISUAL_KINDS.has(String(m.media_kind || "").toLowerCase()) && !prot;
-    const bubbleCls = ["tg-bubble", body ? "" : "no-text", visual && !body && !reactions && !under ? "media-only" : ""].filter(Boolean).join(" ");
-    const cls = ["tg-row", out ? "out" : "in", ctx.first ? "first" : "", ctx.last ? "last" : "", prot ? "protected" : "", m.has_media || m.media_kind ? "has-media" : "", big ? "big-emoji" : "", selected ? "selected" : "", "account-message"].filter(Boolean).join(" ");
-    const selectButton = S.selectMode || selected ? `<button type="button" class="tg-select-message" data-select-message="${esc(id)}" aria-pressed="${selected}" title="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}" aria-label="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}">${selected ? "✓" : ""}</button>` : "";
-    return `<div class="${cls}" data-message-id="${esc(id)}">${selectButton}${outside ? '<div class="px-wrap">' : ""}<div class="${bubbleCls}${under ? " px-under" : ""}" style="--mw:${metaWidth}px">${sender}${fwd}${replyQuote(m)}${media}${body}${under}${reactions}<span class="tg-meta">${meta}</span>${toolsHtml(m, out)}</div>${outside ? `${outside}</div>` : ""}</div>`;
+    const wide = visual ? MD()?.width(m, album) || 0 : 0;
+    const kind = String(m.media_kind || "").toLowerCase();
+    const bare = visual && (kind === "stiker" || kind === "dumaloq video"); // Telegramdagidek pufaksiz
+    const bubbleCls = ["tg-bubble", body ? "" : "no-text", !body && !reactions && !under && !visual && !prot && (kind === "ovozli xabar" || kind === "audio" || kind === "fayl") ? "tight" : "", bare ? "bare" : visual && !body && !reactions && !under ? "media-only" : "", wide ? "with-media" : ""].filter(Boolean).join(" ");
+    const cls = ["tg-row", out ? "out" : "in", ctx.first ? "first" : "", ctx.last ? "last" : "", ctx.fresh ? "new" : "", ctx.cls || "", prot ? "protected" : "", m.has_media || m.media_kind ? "has-media" : "", big ? "big-emoji" : "", selected ? "selected" : "", "account-message"].filter(Boolean).join(" ");
+    const selectButton = S.selectMode || selected ? `<button type="button" class="tg-select-message" data-select-message="${esc(id)}" aria-pressed="${selected}" title="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}" aria-label="${selected ? "Tanlanganni olib tashlash" : "Xabarni tanlash"}">${selected ? ico("check") : ""}</button>` : "";
+    const face = ctx.face === undefined ? "" : ctx.face ? `<span class="tg-face">${avatarHtml(m.from_id || m.from_name, m.from_name || "?", { photo: /^\d+$/.test(String(m.from_id || "")) })}</span>` : '<span class="tg-face"></span>';
+    return `<div class="${cls}" data-message-id="${esc(id)}">${selectButton}${face}${outside ? '<div class="px-wrap">' : ""}<div class="${bubbleCls}${under ? " px-under" : ""}" style="--mw:${metaWidth}px${wide ? `;--media-w:${wide}px` : ""}">${sender}${fwd}${replyQuote(m)}${media}${ctx.above || ""}${body}${ctx.below || ""}${under}${reactions}<span class="tg-meta">${meta}</span>${ctx.local ? "" : toolsHtml(m, out)}</div>${outside ? `${outside}</div>` : ""}</div>`;
   }
 
   function messagesSignature() {
     const visible = S.messages.map((m) => [
       messageId(m), m.out ? 1 : 0, m.from_id || "", m.from_name || "", m.username || "", m.date || "",
       String(m.text || ""), m.edited ? 1 : 0, m.pinned ? 1 : 0, m.scheduled ? 1 : 0, m.views || 0,
-      m.has_media ? 1 : 0, m.kind || "", m.media_kind || "", m.file_name || "", m.media_size || 0, m.mime || "", m.call ? `${m.call.outcome}:${m.call.seconds}` : "",
+      m.has_media ? 1 : 0, m.grouped || "", m.av ? `${m.av.w || 0}x${m.av.h || 0}:${m.av.dur || 0}` : "", m.kind || "", m.media_kind || "", m.file_name || "", m.media_size || 0, m.mime || "", m.call ? `${m.call.outcome}:${m.call.seconds}` : "",
       m.protected ? 1 : 0, m.view_once ? 1 : 0, m.ttl || 0, m.ttl_period || 0, m.noforwards ? 1 : 0,
       m.reply_to || "", m.reply_text || "", m.reply_protected ? 1 : 0,
       m.forwarded ? 1 : 0, m.fwd_name || "",
       JSON.stringify(m.poll || null),
       (m.reactions || []).map((r) => `${r.e}:${r.n}:${r.mine ? 1 : 0}`).join(","), m.via_bot || "", plus("signature", m) || "",
     ].join("\u0001"));
-    return [S.currentPeer, plus("thread")?.id || 0, S.messageQuery, S.unreadFromId, S.loadingOlder ? 1 : 0, S.selectMode ? 1 : 0, [...S.selected].sort().join(","), visible.join("\u0002")].join("#");
+    return [S.currentPeer, plus("thread")?.id || 0, S.messageQuery, S.unreadFromId, S.loadingOlder ? 1 : 0, S.selectMode ? 1 : 0, [...S.selected].sort().join(","), visible.join("\u0002"), outbox()?.signature?.(S.currentPeer) || ""].join("#");
   }
+
+  const albums = new Map(); // xabar id -> albomdagi hamma id
+  /** Ketma-ket kelgan bitta albom rasmlari bitta guruhga yig'iladi. */
+  function albumRows(list) {
+    const rows = [];
+    list.forEach((m) => {
+      const last = rows[rows.length - 1];
+      const visual = !!m.grouped && !isProtected(m) && !!MD() && ["rasm", "video"].includes(String(m.media_kind || "").toLowerCase());
+      if (visual && last?.visual && last[0].grouped === m.grouped && last.length < 10) return last.push(m);
+      const row = [m];
+      row.visual = visual;
+      return rows.push(row);
+    });
+    return rows;
+  }
+  const albumOf = (id) => albums.get(String(id)) || [String(id)];
 
   function messagesListHtml() {
     const d = currentDialog();
     const groupChat = !!(d?.is_group);
     const parts = [];
-    if (S.loadingOlder) parts.push('<div class="tg-older">⏳ Eski xabarlar yuklanmoqda...</div>');
+    if (S.loadingOlder) parts.push('<div class="tg-older"><span class="tg-spinner"></span></div>');
     else if (!S.hasMore && S.messages.length >= READ_LIMIT) parts.push('<div class="tg-older">Suhbat boshi</div>');
-    let prev = null;
-    S.messages.forEach((m, index) => {
+    let prev = null, open = false;
+    const seen = S.shown.peer === String(S.currentPeer) ? S.shown : null; // shu chatda endi kelganlar jonlanib chiqadi
+    albums.clear();
+    albumRows(S.messages).forEach((rows, index, all) => {
+      const m = rows.find((row) => row.text) || rows[0]; // albom: izohli rasm asosiy
+      if (rows.length > 1) rows.forEach((row) => albums.set(messageId(row), rows.map(messageId)));
       const ms = toMs(m.date);
-      const next = S.messages[index + 1];
-      if (ms && (!prev || dayKey(toMs(prev.date)) !== dayKey(ms))) parts.push(`<div class="tg-day"><span>${esc(dayLabel(ms))}</span></div>`);
-      if (S.unreadFromId && messageId(m) === S.unreadFromId) parts.push('<div class="tg-unread-divider" id="accountUnreadDivider"><span>O\'qilmagan xabarlar</span></div>');
+      const next = all[index + 1]?.[0];
+      if (ms && (!prev || dayKey(toMs(prev.date)) !== dayKey(ms))) { parts.push(`${open ? "</section>" : ""}<section class="tg-day-group"><div class="tg-day"><span>${esc(dayLabel(ms))}</span></div>`); open = true; }
+      const unreadHere = !!S.unreadFromId && rows.some((row) => messageId(row) === S.unreadFromId);
+      if (unreadHere) parts.push('<div class="tg-unread-divider" id="accountUnreadDivider"><span>O\'qilmagan xabarlar</span></div>');
       const same = (a, b) => !!a && !!b && !!a.out === !!b.out && String(a.from_id || a.from_name) === String(b.from_id || b.from_name)
         && Math.abs(toMs(b.date) - toMs(a.date)) < 10 * 60000 && dayKey(toMs(a.date)) === dayKey(toMs(b.date));
-      const first = !same(prev, m) || (S.unreadFromId && messageId(m) === S.unreadFromId);
+      const first = !same(prev, m) || unreadHere;
       const last = !same(m, next) || (S.unreadFromId && messageId(next) === S.unreadFromId);
-      parts.push(messageHtml(m, false, { first, last, showSender: groupChat && !m.out && first }));
+      parts.push(messageHtml(m, false, { first, last, showSender: groupChat && !m.out && first, album: rows, ...(groupChat && !m.out ? { face: !!last } : {}), fresh: !!seen && !!seen.ids.size && !seen.ids.has(messageId(m)) && (Number(messageId(m)) || 0) > seen.max && !outbox()?.claimed?.(messageId(m)) }));
       prev = m;
     });
+    const waiting = outbox()?.html?.(S.currentPeer) || "";
+    if (waiting) {
+      if (!prev || dayKey(toMs(prev.date)) !== dayKey(Date.now())) { parts.push(`${open ? "</section>" : ""}<section class="tg-day-group"><div class="tg-day"><span>Bugun</span></div>`); open = true; }
+      parts.push(waiting);
+    }
+    if (open) parts.push("</section>");
     return parts.join("");
   }
 
@@ -850,7 +944,7 @@
     if (!pinned.length) { bar.hidden = true; return; }
     const index = Math.min(S.pinnedIndex, pinned.length - 1);
     const m = pinned[pinned.length - 1 - index];
-    const text = isProtected(m) ? "🔒 Maxfiy xabar" : (m.text || (m.has_media ? `${kindInfo(m.media_kind)[0]} ${kindInfo(m.media_kind)[1]}` : `Xabar #${messageId(m)}`));
+    const text = isProtected(m) ? "Maxfiy xabar" : (m.text || (m.has_media ? kindInfo(m.media_kind)[1] : `Xabar #${messageId(m)}`));
     bar.hidden = false;
     bar.dataset.jumpTo = messageId(m);
     bar.innerHTML = `<span class="tg-pinned-line"></span><span class="tg-pinned-body"><b>Qadalgan xabar${pinned.length > 1 ? ` ${index + 1}/${pinned.length}` : ""}</b><span>${esc(String(text).replace(/\s+/g, " ").slice(0, 160))}</span></span><span class="tg-pinned-icon">${ico("tack")}</span>`;
@@ -885,7 +979,7 @@
     }
     renderPinned();
     if (!S.currentPeer) {
-      box.innerHTML = '<div class="account-empty tg-empty"><span class="tg-empty-icon">💬</span>Suhbatni tanlang va yozishni boshlang.<small>Xabarlar ghost rejimda o\'qiladi.</small></div>';
+      box.innerHTML = '<div class="account-empty tg-empty">Suhbatni tanlang</div>';
       S.messagesSig = "";
       plus("rendered");
       return true;
@@ -893,7 +987,7 @@
     const sig = messagesSignature();
     if (!force && preserveScroll && sig === S.messagesSig) return false;
     S.messagesSig = sig;
-    box.innerHTML = S.messages.length ? messagesListHtml() : `<div class="account-empty tg-empty">${S.messageQuery ? `«${esc(S.messageQuery)}» bo'yicha natija topilmadi.` : "Bu chatda hali xabar yo'q."}</div>`;
+    box.innerHTML = S.messages.length || outbox()?.html?.(S.currentPeer) ? messagesListHtml() : `<div class="account-empty tg-empty">${S.messageQuery ? `«${esc(S.messageQuery)}» bo'yicha natija topilmadi.` : "Bu chatda hali xabar yo'q."}</div>`;
     if (keepOffset) box.scrollTop = (Number(box.scrollHeight) || 0) - oldHeight + oldTop;
     else if (!preserveScroll && !S.messageQuery && S.unreadFromId) {
       const divider = box.querySelector?.("#accountUnreadDivider");
@@ -901,7 +995,10 @@
       else box.scrollTop = box.scrollHeight;
     } else box.scrollTop = stickToBottom ? box.scrollHeight : oldTop;
     if (stickToBottom && !keepOffset) S.newCount = 0;
+    S.shown = { peer: String(S.currentPeer), ids: new Set(S.messages.map(messageId)), max: S.messages.reduce((max, m) => Math.max(max, Number(messageId(m)) || 0), 0) };
     observeThumbs(box);
+    if (currentDialog()?.is_group) observeFaces(box);
+    MD()?.rendered(box);
     updateFab();
     updateSelectionBar();
     plus("rendered");
@@ -926,7 +1023,7 @@
     setText("accountAttachmentText", "");
     const preview = el("accountAttachmentPreview");
     if (preview) {
-      preview.querySelectorAll("audio").forEach((audio) => audio.pause());
+      preview.querySelectorAll("audio, video").forEach((audio) => audio.pause());
       preview.textContent = "";
     }
     if (old?.previewUrl?.startsWith("blob:")) {
@@ -935,27 +1032,31 @@
     if (release && old?.file && window.desktopAPI?.accountRelease) {
       try { Promise.resolve(window.desktopAPI.accountRelease(old.file)).catch(() => {}); } catch { /* eskisi tozalanadi */ }
     }
+    recorder()?.attachmentCleared?.();
   }
 
   function updateContextBars() {
     const replyBar = el("accountReplyBar");
-    if (replyBar) replyBar.hidden = !S.replyTo;
+    if (replyBar) { replyBar.hidden = !S.replyTo && !S.edit; replyBar.classList?.toggle("editing", !!S.edit); }
+    if (S.edit) { setText("accountReplyName", "Tahrirlash"); setText("accountReplyText", S.edit.was.replace(/\s+/g, " ").slice(0, 120)); }
     if (S.replyTo) {
       setText("accountReplyName", `Javob: ${S.replyName || S.currentName}`);
-      setText("accountReplyText", S.replyProtected ? "🔒 Maxfiy xabar" : (S.replyText ? S.replyText.replace(/\s+/g, " ").slice(0, 120) : `Xabar #${S.replyTo}`));
+      setText("accountReplyText", S.replyProtected ? "Maxfiy xabar" : (S.replyText ? S.replyText.replace(/\s+/g, " ").slice(0, 120) : `Xabar #${S.replyTo}`));
     }
     const attachmentBar = el("accountAttachmentBar");
     if (attachmentBar) attachmentBar.hidden = !S.attachment;
     const preview = el("accountAttachmentPreview");
     if (preview) {
-      preview.querySelectorAll("audio").forEach((audio) => audio.pause());
+      preview.querySelectorAll("audio, video").forEach((audio) => audio.pause());
       preview.textContent = "";
       if (S.attachment?.previewUrl && S.attachment.kind === "photo") {
         const image = document.createElement("img"); image.src = S.attachment.previewUrl; image.alt = "Tanlangan rasm"; preview.appendChild(image);
-      } else if (S.attachment?.previewUrl && ["voice", "audio"].includes(S.attachment.kind)) {
+      } else if (S.attachment?.previewUrl && ["voice", "video_note"].includes(S.attachment.kind) && recorder()) {
+        preview.appendChild(recorder().player(S.attachment));
+      } else if (S.attachment?.previewUrl && S.attachment.kind === "audio") {
         const audio = document.createElement("audio"); audio.controls = true; audio.src = S.attachment.previewUrl; preview.appendChild(audio);
       } else if (S.attachment) {
-        preview.textContent = S.attachment.kind === "video" ? "🎬" : "📄";
+        preview.innerHTML = ico(S.attachment.kind === "video" ? "video" : "doc");
       }
     }
     if (S.attachment) setText("accountAttachmentText", `${S.attachment.name} · ${formatSize(S.attachment.size) || "0 KB"}`);
@@ -974,7 +1075,7 @@
     if (!chip) return;
     const ms = raw ? new Date(raw).getTime() : 0;
     chip.hidden = !ms || !Number.isFinite(ms);
-    if (!chip.hidden) chip.innerHTML = `⏰ ${esc(fullDate(ms))} da yuboriladi <button type="button" id="btnAccountScheduleClear" title="Rejani bekor qilish">✕</button>`;
+    if (!chip.hidden) chip.innerHTML = `${ico("clock")}${esc(fullDate(ms))} da yuboriladi <button type="button" id="btnAccountScheduleClear" title="Rejani bekor qilish" aria-label="Rejani bekor qilish">${ico("x") || "×"}</button>`;
     el("btnAccountSend")?.classList.toggle("scheduled", !chip.hidden);
   }
 
@@ -1006,6 +1107,20 @@
     return messageId(incoming[incoming.length - unread]);
   }
 
+  const CACHED_CHATS = 20;
+  /** Chiqib ketilayotgan chat xotirada qoladi (faqat dastur ochiq turganda, diskka yozilmaydi). */
+  function rememberChat() {
+    if (!S.currentPeer || !S.messages.length || S.messageQuery || plus("thread") || plus("frozen") === true) return;
+    const key = draftKey(S.currentPeer);
+    S.chatCache.delete(key);
+    S.chatCache.set(key, { messages: S.messages.slice(-200), hasMore: S.hasMore || S.messages.length > 200 });
+    if (S.chatCache.size > CACHED_CHATS) S.chatCache.delete(S.chatCache.keys().next().value);
+  }
+  function enter(box) {
+    if (!box?.classList?.add || !box.animate) return;
+    box.classList.remove("tg-enter"); void box.offsetWidth; box.classList.add("tg-enter");
+  }
+
   async function openDialog(peer, name, query = "") {
     if (peer === null || peer === undefined || String(peer).trim() === "") return showToast("Avval suhbatni tanlang.", "warn");
     const id = String(peer);
@@ -1021,6 +1136,8 @@
     const input = el("accountMessageInput");
     hideConfirm();
     if (peerChanged) {
+      cancelEdit();
+      rememberChat();
       if (S.currentPeer !== null && S.currentPeer !== undefined && input) {
         keepDraft(S.currentPeer, input.value);
         plus("leaving", S.currentPeer, input.value);
@@ -1045,20 +1162,35 @@
     renderHeader();
     renderDialogList();
     const box = el("accountMessages");
-    if (box) box.innerHTML = '<div class="account-empty tg-empty"><span class="tg-spinner"></span>Xabarlar yuklanmoqda...</div>';
+    // Oxirgi ko'rinish darhol chiqadi, yangilari orqasidan qo'shiladi (Telegramdagidek kutishsiz).
+    const special = !!nextQuery || !!plus("thread") || plus("frozen") === true;
+    const saved = !special && peerChanged ? S.chatCache.get(draftKey(id)) : null;
+    if (saved) { S.messages = saved.messages; S.hasMore = saved.hasMore; }
+    const instant = !special && !queryChanged && S.messages.length > 0;
     S.messagesSig = "";
+    if (saved) { S.shown = { peer: "", ids: new Set(), max: 0 }; renderMessages(); enter(box); }
+    else if (!instant && box) box.innerHTML = skeleton("chat");
     const r = await readMessages({ peer: id, limit: READ_LIMIT, query: S.messageQuery });
     if (String(S.currentPeer) !== id || request !== S.dialogRequest || revision !== S.messageRevision || generation !== S.liveGeneration || messagesRequest !== S.messagesRequest) return;
     if (!r?.ok) {
       apiConnection("messages", r);
-      if (box) box.innerHTML = `<div class="account-empty tg-empty">⚠️ ${esc(r?.error || "Xabarlar olinmadi")}</div>`;
+      if (!instant && box) box.innerHTML = `<div class="account-empty tg-empty">${ico("alert")}${esc(r?.error || "Xabarlar olinmadi")}</div>`;
       return;
     }
     apiConnection("messages", r);
-    S.messages = Array.isArray(r.messages) ? r.messages.slice().reverse() : [];
-    S.hasMore = !S.messageQuery && (S.messages.length >= READ_LIMIT || plus("frozen") === true);
-    S.unreadFromId = computeUnreadAnchor(currentDialog());
-    renderMessages();
+    const latest = Array.isArray(r.messages) ? r.messages.slice().reverse() : [];
+    if (instant) {
+      const known = new Set(S.messages.map(messageId));
+      const joined = latest.some((m) => known.has(messageId(m))); // orada bo'shliq qolsa eskisi tashlanadi
+      S.messages = joined ? mergeLatest(latest, "") : latest;
+      S.hasMore = latest.length >= READ_LIMIT;
+    } else {
+      S.messages = latest;
+      S.hasMore = !S.messageQuery && (S.messages.length >= READ_LIMIT || plus("frozen") === true);
+    }
+    if (peerChanged || !instant) S.unreadFromId = computeUnreadAnchor(currentDialog());
+    renderMessages({ preserveScroll: instant && !S.unreadFromId });
+    if (!instant && peerChanged) enter(box);
     if (S.infoOpen) renderInfo();
   }
 
@@ -1074,7 +1206,7 @@
       if (!r?.ok) {
         apiConnection("dialogs", r);
         const box = el("accountDialogList");
-        if (box) box.innerHTML = `<div class="account-empty tg-empty">⚠️ ${esc(r?.error || "Suhbatlar yuklanmadi")}<small>Telegram hisob ulanganini Sozlamalar → Telegram hisob bo'limida tekshiring.</small></div>`;
+        if (box) box.innerHTML = `<div class="account-empty tg-empty">${ico("alert")}${esc(r?.error || "Suhbatlar yuklanmadi")}<small>Telegram hisob ulanganini Sozlamalar → Telegram hisob bo'limida tekshiring.</small></div>`;
         S.dialogsSig = "";
         return;
       }
@@ -1265,7 +1397,8 @@
       return;
     }
     const input = el("accountMessageInput");
-    if (S.currentPeer && input) {
+    if (S.mode === "agent" && input) S.agentDraft = input.value;
+    if (S.mode === "telegram" && S.currentPeer && input) {
       keepDraft(S.currentPeer, input.value);
     }
     stopLivePolling();
@@ -1273,20 +1406,28 @@
     avatarGeneration += 1; avatarCache.clear(); avatarQueue.length = 0; avatarPending.clear(); avatarActive = 0; S.avatarOff = false;
     thumbGeneration += 1; thumbCache.clear(); thumbQueue.length = 0; thumbPending.clear(); thumbActive = 0; S.thumbOff = false; S.thumbConfirmed = false;
     S.accountId = next;
+    window.AccountShelf?.load();
     S.dialogRequest += 1; S.messagesRequest += 1; S.messageRevision += 1; S.composerRevision += 1;
     S.statusRequest += 1; S.dialogsLoadRequest += 1; S.dialogsPollRequest += 1; S.aiRequest += 1;
     S.loading = false; S.loadingOlder = false; S.liveRequest = 0;
     S.dialogs = []; S.dialogsLoaded = false; S.currentPeer = null; S.currentName = "";
+    S.folder = "all"; S.dialogFilter = "all"; S.dialogOrder = "recent";
+    if (el("accountDialogSearch")) el("accountDialogSearch").value = "";
+    if (el("accountDialogOrder")) el("accountDialogOrder").value = S.dialogOrder;
+    S.chatCache.clear(); S.edit = null; S.shown = { peer: "", ids: new Set(), max: 0 };
     S.dialogsSig = ""; S.messagesSig = ""; S.foldersHtml = "";
     S.messages = []; S.messageQuery = ""; S.hasMore = true; S.newCount = 0; S.pinnedIndex = 0;
     S.account = null; S.accountStatusLoaded = false; S.accountStatusError = ""; S.lastSync = 0;
     S.links = { account: null, dialogs: null, messages: null }; S.linkReasons = { account: "", dialogs: "", messages: "" };
     S.connected = false; S.connectionReason = "";
     S.selected.clear(); S.selectMode = false; S.ai.busy = false; S.ai.peer = "";
-    if (S.voice.recording) cancelVoiceRecording(); else resetVoice(false);
+    window.AccountPlayer?.stop?.();
+    MD()?.stopRound?.();
+    MD()?.forget?.();
+    recorder()?.cancel();
     clearReply(); clearAttachment(true); hideConfirm(); closeMediaPreview(); closeModal(); closeContextMenu();
     if (el("accountMessageSearch")) el("accountMessageSearch").value = "";
-    if (input) { input.value = ""; autoGrow(); }
+    if (input) { input.value = S.mode === "agent" ? S.agentDraft : ""; autoGrow(); }
     renderConnection(); renderHeader(); renderDialogList(); renderMessages({ force: true }); updateSelectionBar();
     if (S.active) {
       setMode(S.mode);
@@ -1294,6 +1435,7 @@
       try { await Promise.all([loadAccountStatus(), loadDialogs()]); }
       catch { /* loader'lar o'z xatosini connection'ga yozadi */ }
       startLivePolling();
+      window.AccountAttach?.resume();
     }
   }
 
@@ -1307,6 +1449,72 @@
     const button = el("btnAccountConfirmSend");
     if (button) button.disabled = false;
     if (button?.focus) setTimeout(() => button.focus(), 0);
+  }
+
+  const DIRECT_TOOLS = new Set(["send_rich", "sticker_send", "dice", "inline_send"]);
+  /** Egasi Enter/tugmani bosdi: tasdiq yoqilmagan bo'lsa xabar shu zahoti navbatga tushadi. */
+  function sendOrAsk(pending, label) {
+    const args = pending.args || {};
+    const plain = !pending.story && !args.schedule && !args.whenOnline && !pending.payload?.scheduleAt;
+    const message = pending.tool ? DIRECT_TOOLS.has(pending.tool) : !pending.live || ["send", "reply"].includes(pending.payload?.action);
+    if (!direct() || !plain || !message) return setPending(pending, label);
+    hideConfirm();
+    const typed = !pending.tool || pending.tool === "send_rich";
+    if (typed) {
+      const input = el("accountMessageInput");
+      if (input) { input.value = ""; S.composerRevision += 1; autoGrow(); }
+      keepDraft(pending.peer, "");
+      clearAttachment(false);
+    }
+    outbox().push(pending, { reply: S.replyTo ? { id: S.replyTo, name: S.replyName, text: S.replyProtected ? "Maxfiy xabar" : S.replyText } : null });
+    if (S.replyTo && (typed || args.replyTo)) clearReply();
+    updateContextBars();
+    const past = plus("frozen") === true;
+    plus("sent", pending);
+    S.unreadFromId = ""; S.newCount = 0;
+    if (past) return plus("toLatest");
+    return renderMessages({ force: true });
+  }
+
+  /** Reaksiya, tahrir kabi bitta bosishlik amallar: tasdiq yoqilgan bo'lsa eski yo'l. */
+  async function runLive(action, payload, label, done = "") {
+    if (!direct()) return queueLive(action, payload, label);
+    const accountId = S.accountId;
+    let r;
+    try { r = await accountApi("/api/live", "POST", { action, ...payload, accountId, source: "desktop", confirm: true }); }
+    catch (e) { r = { ok: false, error: e.message || "ulanish xatosi" }; }
+    if (accountId !== S.accountId) return r;
+    if (!r?.ok) showToast(`Bajarilmadi: ${r?.error || "noma'lum xato"}`, "error");
+    else if (done) showToast(done, "success");
+    pollLive();
+    return r;
+  }
+
+  function startEdit(m) {
+    const input = el("accountMessageInput"); if (!input) return;
+    if (S.edit) cancelEdit();
+    clearReply();
+    S.edit = { id: messageId(m), peer: String(S.currentPeer), was: String(m.text || ""), draft: input.value };
+    input.value = S.edit.was; S.composerRevision += 1; autoGrow(); updateContextBars();
+    input.focus?.(); try { input.setSelectionRange(input.value.length, input.value.length); } catch { /* test muhiti */ }
+  }
+  function cancelEdit() {
+    if (!S.edit) return;
+    const input = el("accountMessageInput"), draft = S.edit.draft;
+    S.edit = null;
+    if (input) { input.value = draft; S.composerRevision += 1; autoGrow(); }
+    updateContextBars();
+  }
+  async function saveEdit(text) {
+    const edit = S.edit;
+    if (!text) return showToast("Matn bo'sh qoldirilmasin.", "warn");
+    cancelEdit();
+    if (text === edit.was) return undefined;
+    const m = S.messages.find((row) => messageId(row) === edit.id);
+    if (m) { m.text = text; m.edited = true; renderMessages({ preserveScroll: true, force: true }); }
+    const r = await runLive("edit", { peer: edit.peer, msgId: edit.id, text }, `Tahrirlash: #${edit.id}`);
+    if (r?.ok !== true && m && m.text === text) { m.text = edit.was; renderMessages({ preserveScroll: true, force: true }); }
+    return r;
   }
 
   function scheduleValue() {
@@ -1335,6 +1543,7 @@
     if (S.mode === "agent") return sendAgent();
     if (!S.currentPeer) return showToast("Avval suhbatni tanlang.", "warn");
     const text = raw.trim();
+    if (S.edit) return saveEdit(text);
     if (!text && !S.attachment) return showToast("Xabar matnini kiriting yoki fayl tanlang.", "warn");
     let scheduleAt = 0;
     try { scheduleAt = scheduleValue(); } catch (e) { return showToast(e.message, "warn"); }
@@ -1345,17 +1554,25 @@
       action: replyTo ? "reply" : "send", peer: S.currentPeer, text,
       replyTo, scheduleAt, accountId: S.accountId,
     };
-    if (S.attachment) { payload.file = S.attachment.file; payload.kind = fileKind(S.attachment); }
+    if (special?.silent) payload.silent = true;
+    if (S.attachment) {
+      payload.file = S.attachment.file; payload.kind = fileKind(S.attachment);
+      const extra = recorder()?.extra?.(S.attachment);
+      if (extra?.viewOnce && scheduleAt) return showToast("Bir martalik xabarni keyinga qoldirib bo'lmaydi: vaqtni yoki «1» belgisini olib tashlang.", "warn");
+      Object.assign(payload, extra);
+    }
     const short = (value) => String(value || "").replace(/\s+/g, " ").slice(0, 220);
     if (special?.tool) {
-      setPending({ tool: special.tool, args: special.args, peer: S.currentPeer, name: S.currentName, accountId: S.accountId }, `${S.currentName}: ${short(text)}${special.note || ""}${scheduleAt ? ` (⏰ ${fullDate(scheduleAt)})` : ""}`);
+      sendOrAsk({ tool: special.tool, args: special.args, peer: S.currentPeer, name: S.currentName, accountId: S.accountId }, `${S.currentName}: ${short(text)}${special.note || ""}${scheduleAt ? ` (${fullDate(scheduleAt)} da)` : ""}`);
       return;
     }
     if (advanced) {
-      setPending({ live: true, peer: S.currentPeer, name: S.currentName, payload, accountId: S.accountId }, `${S.currentName}: ${short(text || S.attachment.name)}${scheduleAt ? ` (⏰ ${fullDate(scheduleAt)})` : ""}`);
+      sendOrAsk({ live: true, peer: S.currentPeer, name: S.currentName, payload, accountId: S.accountId, media: S.attachment ? { name: S.attachment.name, kind: payload.kind, size: S.attachment.size } : null }, `${S.currentName}: ${short(text || S.attachment.name)}${payload.viewOnce ? " (bir martalik)" : ""}${payload.trim ? " (kesilgan)" : ""}${payload.silent ? " (ovozsiz)" : ""}${scheduleAt ? ` (${fullDate(scheduleAt)} da)` : ""}`);
       return;
     }
-    setPending({ live: false, peer: S.currentPeer, name: S.currentName, text, replyTo: S.replyTo || 0, accountId: S.accountId }, `${S.currentName}: ${short(text)}`);
+    // Oddiy yo'l 3500 belgida kesadi: uzun matn to'liq ketishi uchun boy yuborish ishlatiladi.
+    if (text.length > 3500 && direct()) return sendOrAsk({ tool: "send_rich", args: { text, ...(S.replyTo ? { replyTo: S.replyTo } : {}) }, peer: S.currentPeer, name: S.currentName, accountId: S.accountId }, "");
+    sendOrAsk({ live: false, peer: S.currentPeer, name: S.currentName, text, replyTo: S.replyTo || 0, accountId: S.accountId }, `${S.currentName}: ${short(text)}`);
   }
 
   async function confirmSend() {
@@ -1393,7 +1610,7 @@
         const input = el("accountMessageInput"); if (input) { input.value = ""; S.composerRevision += 1; autoGrow(); }
         const schedule = el("accountScheduleInput"); if (schedule) schedule.value = "";
         keepDraft(p.peer, "");
-        clearReply(); clearAttachment(false); resetVoice(false);
+        clearReply(); clearAttachment(false);
       } else if (isMessage) {
         // Eski chat'ning faqat eski yuborilgan draft'i tozalanadi; yangi qoralama saqlanadi.
         const sentText = String(p.tool ? p.args?.text || "" : p.live ? p.payload?.text || "" : p.text || "");
@@ -1404,7 +1621,7 @@
       if (ownsUi) {
         hideConfirm();
         updateScheduleChip();
-        setText("accountLiveStatus", "Har bir amal ✅ tasdiqdan keyin bajariladi");
+        setText("accountLiveStatus", "");
       }
       if (currentChatContext && S.currentPeer) await openDialog(S.currentPeer, S.currentName, S.messageQuery);
     } catch (e) {
@@ -1413,27 +1630,81 @@
     } finally { if (button && (!S.pending || (S.pending === p && p.messagesRequest === messagesRequest))) button.disabled = false; }
   }
 
+  function scheduleAgentJobs(delay = 2500) {
+    clearTimeout(S.agentJobsTimer);
+    S.agentJobsTimer = null;
+    if (S.active && S.mode === "agent" && !S.agentJobsPolling && S.agentHistory.some((item) => item.jobId && !item.jobDone)) {
+      S.agentJobsTimer = setTimeout(refreshAgentJobs, delay);
+    }
+  }
+
+  async function refreshAgentJobs() {
+    S.agentJobsTimer = null;
+    if (!S.active || S.mode !== "agent" || S.agentJobsPolling) return;
+    const pending = S.agentHistory.filter((item) => item.jobId && !item.jobDone).slice(0, 6);
+    if (!pending.length) return;
+    S.agentJobsPolling = true;
+    let changed = false;
+    const labels = { done: "Tayyor", running: "Ishlayapti", queued: "Navbatda", timeout: "Vaqt tugadi", cancelled: "Bekor qilindi", error: "Xato", failed: "Bajarilmadi" };
+    try {
+      const results = await Promise.allSettled(pending.map((item) => apiCall("/api/job-result", "POST", { id: item.jobId })));
+      results.forEach((entry, index) => {
+        const result = entry.status === "fulfilled" ? entry.value : null;
+        if (!result || result.ok === false) return;
+        const item = pending[index];
+        if (result.found === false && Date.now() - toMs(item.date) > 60000) {
+          item.jobStatus = "Natija topilmadi";
+          item.jobDone = true;
+          changed = true;
+        } else if (result.found) {
+          const status = labels[result.status] || "Holat yangilanmoqda";
+          const label = result.status === "queued" && result.position > 0 ? `${status} · ${result.position}-o‘rin` : status;
+          if (item.jobStatus !== label || result.done) changed = true;
+          item.jobStatus = label;
+          if (result.done) {
+            item.jobDone = true;
+            const files = Array.isArray(result.files) ? result.files : [];
+            item.text = [result.text || "Natija matni saqlanmagan.", ...files].join("\n");
+          }
+        }
+      });
+    } finally {
+      S.agentJobsPolling = false;
+      if (changed && S.active && S.mode === "agent") renderMessages();
+      scheduleAgentJobs();
+    }
+  }
+
   async function sendAgent() {
     const input = el("accountMessageInput");
     const text = input?.value.trim();
     if (!text) return showToast("Agentga xabar yozing.", "warn");
     if (S.agentBusy) return showToast("Agent hali javob yozmoqda...", "info");
     S.agentHistory.push({ role: "user", text, date: Math.floor(Date.now() / 1000) });
+    S.agentDraft = "";
     if (input) { input.value = ""; S.composerRevision += 1; autoGrow(); }
+    const revision = S.composerRevision;
     S.agentBusy = true;
     renderHeader(); renderMessages();
-    const history = S.agentHistory.slice(0, -1).slice(-20).map((m) => ({ role: m.role, text: m.text }));
+    const history = S.agentHistory.slice(0, -1).filter((m) => !m.jobId || m.jobDone).slice(-20).map((m) => ({ role: m.role, text: m.text }));
     let r;
     try { r = await apiCall("/api/chat-message", "POST", { message: text, target: "kibriddin", history }); }
     catch (e) { r = { ok: false, error: e.message || "Agent so'rovida xato" }; }
     finally { S.agentBusy = false; }
     if (!r?.ok) {
+      if (input && S.mode === "agent" && S.composerRevision === revision && !input.value) {
+        input.value = text;
+        S.agentDraft = text;
+        autoGrow();
+      }
       S.agentHistory.push({ role: "model", text: `Xato: ${r?.error || "agent javob bermayapti"}`, date: Math.floor(Date.now() / 1000) });
       renderHeader(); renderMessages();
       return showToast(`Agent javob bermadi: ${r?.error || "noma'lum xato"}`, "error");
     }
-    S.agentHistory.push({ role: "model", text: r.reply || "Javob olindi.", name: r.agentName || "AI Agent", date: Math.floor(Date.now() / 1000) });
+    const job = r.kind === "task" && Number.isSafeInteger(r.job?.id) ? { jobId: r.job.id, jobStatus: "Qabul qilindi" } : {};
+    S.agentHistory.push({ role: "model", text: r.reply || "Javob olindi.", name: r.agentName || "AI Agent", date: Math.floor(Date.now() / 1000), ...job });
     renderHeader(); renderMessages();
+    scheduleAgentJobs(0);
   }
 
   function openNewChat() {
@@ -1475,7 +1746,7 @@
 
   async function copyText(text, done = "Nusxalandi") {
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) { await navigator.clipboard.writeText(String(text || "")); showToast(`📋 ${done}`, "success"); return; }
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) { await navigator.clipboard.writeText(String(text || "")); showToast(done, "success"); return; }
     } catch { /* pastga */ }
     showToast("Nusxalab bo'lmadi.", "warn");
   }
@@ -1483,16 +1754,7 @@
   function openForwardModal(action, ids) {
     const list = [...new Set(ids.map((id) => String(id)).filter(Boolean))];
     if (!list.length) return showToast("Avval xabarlarni tanlang.", "warn");
-    openModal(action === "forward" ? "Xabarlarni forward qilish" : "Xabarlarni nusxa yuborish", `
-      <label>Kimga? <input id="accountLivePeer" placeholder="@username yoki Telegram ID" autocomplete="off" list="accountPeerSuggestions"></label>
-      <datalist id="accountPeerSuggestions">${S.dialogs.filter((d) => d.username).slice(0, 40).map((d) => `<option value="@${esc(d.username)}">${esc(d.name)}</option>`).join("")}</datalist>
-      <p class="account-modal-note">${list.length} ta xabar. ${action === "copy" ? "Forward sarlavhasisiz nusxa yuboriladi; maxfiylik cheklovi saqlanadi." : "Telegram forward sarlavhasi saqlanadi."}</p>`,
-    () => {
-      const peer = requirePeer(modalValue("accountLivePeer"));
-      const payload = { peer, fromPeer: S.currentPeer };
-      if (list.length > 1) payload.msgIds = list; else payload.msgId = list[0];
-      queueLive(action, payload, `${action === "forward" ? "Forward" : "Nusxa"}: ${list.length} xabar -> ${peer}`);
-    });
+    window.AccountForward?.open({ peer: S.currentPeer, ids: list, copy: action === "copy" });
   }
 
   function openDeleteModal(ids) {
@@ -1515,9 +1777,9 @@
     if (!m) return showToast("Xabar topilmadi; chatni yangilang.", "warn");
     const msgId = messageId(m);
     closeContextMenu();
+    if (action === "bookmark") return window.AccountShelf?.toggle(m);
     if (plus("messageAction", action, m)) return;
     if (action === "select") return beginSelection(msgId);
-    if (action === "poll_vote") return openPollVote(m);
     if (action === "poll_stop") {
       if (!m.poll || m.poll.protected || m.poll.closed) return showToast("Bu so'rovnomani to'xtatib bo'lmaydi.", "warn");
       if (!m.out) return showToast("Faqat o'zingiz yaratgan so'rovnomani to'xtatishingiz mumkin.", "warn");
@@ -1530,18 +1792,19 @@
     }
     if (action === "saved") {
       if (isProtected(m)) return showToast("Maxfiy xabarni Saved Messages’ga yuborish mumkin emas.", "warn");
-      return queueLive("forward", { peer: "me", fromPeer: S.currentPeer, msgId }, `Saqlangan xabarlar: #${msgId}`);
+      return runLive("forward", { peer: "me", fromPeer: S.currentPeer, ...(albumOf(msgId).length > 1 ? { msgIds: albumOf(msgId) } : { msgId }) }, `Saqlangan xabarlar: #${msgId}`, "Saqlangan xabarlarga qo'shildi");
     }
     if (action === "reply") {
       S.composerRevision += 1;
       if (S.pending) hideConfirm();
       S.replyTo = Number(msgId) || msgId; S.replyName = m.out ? "Siz" : (m.from_name || S.currentName);
-      S.replyText = m.text || (m.has_media ? kindInfo(m.media_kind).join(" ") : ""); S.replyProtected = isProtected(m);
+      S.replyText = m.text || (m.has_media ? kindInfo(m.media_kind)[1] : ""); S.replyProtected = isProtected(m);
       updateContextBars(); el("accountMessageInput")?.focus?.(); return;
     }
+    if (action === "reply" && S.edit) cancelEdit();
     if (action === "quick-react" || action === "more") return openContextMenu(msgId, null);
     if (action === "preview") return openMediaPreview(m);
-    if (action === "download") return downloadMedia(m);
+    if (action === "download" || action === "downloadas") return downloadMedia(m, action === "downloadas");
     if (action === "copytext") {
       if (isProtected(m)) return showToast("Maxfiy xabar matni nusxalanmaydi.", "warn");
       return copyText(m.text || "", "Matn nusxalandi");
@@ -1552,23 +1815,26 @@
     }
     if (action === "forward" || action === "copy") {
       if (isProtected(m)) return showToast("Bu maxfiy kontent forward/copy qilinmaydi.", "warn");
-      return openForwardModal(action, [msgId]);
+      return openForwardModal(action, albumOf(msgId));
     }
     if (action === "edit") {
       if (!m.out) return showToast("Faqat o'z xabaringizni tahrirlash mumkin.", "warn");
       if (plus("edit", m)) return; // bezakli matn: bezagi yo'qolmasin
+      if (direct() && m.text) return startEdit(m);
       openModal("Xabarni tahrirlash", `<label>Yangilangan matn <textarea id="accountLiveText">${esc(m.text || "")}</textarea></label>`, () => {
         const text = modalValue("accountLiveText").trim();
         if (!text) throw new Error("Matn bo'sh qoldirilmasligi kerak.");
-        queueLive("edit", { peer: S.currentPeer, msgId, text }, `Tahrirlash: #${msgId}`);
+        return runLive("edit", { peer: S.currentPeer, msgId, text }, `Tahrirlash: #${msgId}`).then(() => { if (direct()) closeModal(); });
       });
       return;
     }
     if (action === "remind") return window.AccountFocus?.remind({ peer: S.currentPeer, name: window.AccountChat.current().name, msgId, text: isProtected(m) ? "" : m.text || "" });
-    if (action === "delete") return openDeleteModal([msgId]);
+    if (action === "delete") return openDeleteModal(albumOf(msgId));
     if (action === "reaction") {
       openModal("Reaksiya qo'shish", `<label>Emoji <input id="accountLiveReaction" value="👍" maxlength="64"></label><p class="account-modal-note">Bo'sh qoldirsangiz reaksiyani olib tashlaysiz.</p>`, () => {
-        queueLive("reaction", { peer: S.currentPeer, msgId, reaction: modalValue("accountLiveReaction") }, `Reaksiya: #${msgId}`);
+        const reaction = modalValue("accountLiveReaction");
+        if (direct()) closeModal();
+        runLive("reaction", { peer: S.currentPeer, msgId, reaction }, `Reaksiya: #${msgId}`);
       });
       return;
     }
@@ -1583,7 +1849,14 @@
     closeContextMenu();
     const mine = (m.reactions || []).find((r) => r.mine);
     const remove = !!mine && mine.e === emoji;
-    queueLive("reaction", { peer: S.currentPeer, msgId: messageId(m), reaction: remove ? "" : emoji }, remove ? `Reaksiyani olib tashlash: #${messageId(m)}` : `Reaksiya ${emoji}: #${messageId(m)}`);
+    if (direct()) {
+      // Bosilgan zahoti ko'rinadi; xato bo'lsa keyingi yangilanish asl holatni qaytaradi.
+      const rows = (m.reactions || []).map((r) => (r.mine ? { ...r, mine: false, n: (Number(r.n) || 1) - 1 } : { ...r })).filter((r) => Number(r.n) > 0);
+      if (!remove) { const same = rows.find((r) => r.e === emoji && !r.d); if (same) { same.n = (Number(same.n) || 0) + 1; same.mine = true; } else rows.push({ e: emoji, n: 1, mine: true }); }
+      m.reactions = rows;
+      renderMessages({ preserveScroll: true, force: true });
+    }
+    runLive("reaction", { peer: S.currentPeer, msgId: messageId(m), reaction: remove ? "" : emoji }, remove ? `Reaksiyani olib tashlash: #${messageId(m)}` : `Reaksiya ${emoji}: #${messageId(m)}`);
   }
 
   // ---------- Kontekst menyu (o'ng tugma / ⋯) ----------
@@ -1593,7 +1866,7 @@
     S.ctxMsgId = "";
   }
 
-  function openContextMenu(msgId, event) {
+  function openContextMenu(msgId, event, reactsOnly = false) {
     const menu = el("accountContextMenu");
     const m = S.messages.find((row) => messageId(row) === String(msgId));
     if (!menu || !m) return;
@@ -1602,18 +1875,19 @@
     const media = !!(m.has_media || m.media_kind) && !prot && DOWNLOADABLE.has(kind);
     const items = [
       ["reply", "reply", "Javob berish"],
+      !prot && window.AccountShelf ? ["bookmark", "bookmark", window.AccountShelf.has(id) ? "Belgini olib tashlash" : "Shu qurilmada belgilash"] : null,
       m.text && !prot ? ["copytext", "copy", "Matnni nusxalash"] : null,
       m.text && !prot ? ["translate", "translate", "Tarjima qilish"] : null,
       media ? ["preview", "eye", "Ko'rish"] : null,
       media ? ["download", "download", "Yuklab olish"] : null,
-      !prot ? ["forward", "forward", "Forward qilish"] : null,
+      media ? ["downloadas", "folder", "Joyini tanlab saqlash..."] : null,
+      !prot ? ["forward", "forward", "Ulashish"] : null,
       !prot ? ["copy", "send", "Nusxa yuborish"] : null,
       !prot ? ["saved", "send", "Saqlanganlarga yuborish"] : null,
       messageLink(m) ? ["link", "link", "Xabar havolasini nusxalash"] : null,
       ["select", "check", "Xabarlarni tanlash"],
-      m.out ? ["edit", "edit", "Tahrirlash"] : null,
+      m.out && !m.poll && !m.todo && !MD()?.partOf?.(m) ? ["edit", "edit", "Tahrirlash"] : null,
       [m.pinned ? "unpin" : "pin", "tack", m.pinned ? "Qadashni olib tashlash" : "Qadash"],
-      m.poll && !m.poll.protected && !m.poll.closed ? ["poll_vote", "chart", "Ovoz berish"] : null,
       m.poll && m.out && !m.poll.closed ? ["poll_stop", "stop", "So'rovnomani to'xtatish"] : null,
       ["reaction", "smile", "Boshqa reaksiya"],
       window.AccountFocus ? ["remind", "clock", "Eslatma qo'yish"] : null,
@@ -1623,6 +1897,7 @@
     menu.innerHTML = `<div class="tg-ctx-reacts">${QUICK_REACTIONS.map((e) => `<button type="button" data-quick-react="${esc(e)}" data-msg-id="${esc(msgId)}" title="${esc(e)}">${esc(e)}</button>`).join("")}</div>
       ${items.map(([action, icon, label, cls]) => `<button type="button" class="tg-ctx-item${cls ? ` ${cls}` : ""}" data-live-action="${action}" data-msg-id="${esc(msgId)}"><span>${ico(icon)}</span>${esc(label)}</button>`).join("")}
       <div class="tg-ctx-foot">${esc(fullDate(toMs(m.date)))} · #${esc(msgId)}</div>`;
+    menu.classList?.toggle("reacts-only", reactsOnly);
     menu.hidden = false;
     S.ctxMsgId = String(msgId);
     const w = menu.offsetWidth || 240;
@@ -1637,12 +1912,13 @@
       x = rect ? (m.out ? rect.left - w - 8 : rect.right + 8) : 200;
       y = rect ? rect.top : 200;
     }
+    if (reactsOnly && event?.clientX !== undefined) { x -= w / 2; y -= h + 14; }
     menu.style.left = `${Math.max(8, Math.min(x, vw - w - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(y, vh - h - 8))}px`;
   }
 
   // ---------- Popover'lar: biriktirish, emoji, AI ----------
-  const POPOVERS = [["accountLiveToolbar", "btnAccountAttachMenu"], ["accountStickerPanel", "btnAccountStickers"], ["accountEmojiPanel", "btnAccountEmoji"], ["accountAiMenu", "btnAccountAiMenu"]];
+  const POPOVERS = [["accountLiveToolbar", "btnAccountAttachMenu"], ["accountStickerPanel", "btnAccountStickers"], ["accountEmojiPanel", "btnAccountEmoji"], ["accountAiMenu", "btnAccountAiMenu"], ["accountMeMenu", "btnAccountMe"]];
 
   function closePopovers(except = "") {
     POPOVERS.forEach(([id, btn]) => {
@@ -1682,6 +1958,7 @@
     try { input.setSelectionRange(pos, pos); } catch { /* test muhiti */ }
     input.focus?.();
     autoGrow();
+    updateDialogDraft(input.value);
   }
 
   // ---------- AI yordamchi: xulosa va javob taklifi (hech narsa yubormaydi) ----------
@@ -1749,7 +2026,7 @@
     if (action === "copy") return copyText(S.ai.text, "AI matni nusxalandi");
     if (action === "use") {
       const input = el("accountMessageInput");
-      if (input) { input.value = S.ai.text; S.composerRevision += 1; if (S.pending) hideConfirm(); autoGrow(); input.focus?.(); }
+      if (input) { input.value = S.ai.text; S.composerRevision += 1; if (S.pending) hideConfirm(); autoGrow(); updateDialogDraft(input.value); input.focus?.(); }
       closeAiCard();
       showToast("Taklif qoralamaga qo'yildi. Tahrirlab, Enter bosing.", "info");
     }
@@ -1803,6 +2080,8 @@
     window.MediaStudio.open({
       attachment: current,
       onSave: (staged) => {
+        const sheet = window.AccountAttach;
+        if (sheet) { clearAttachment(true); window.desktopAPI.accountRead?.(staged.file).then((p) => sheet.open([{ ...sheet.item(staged), preview: p?.ok ? p.dataUrl : "" }])).catch(() => sheet.open([sheet.item(staged)])); return; }
         clearAttachment(true);
         S.attachment = staged;
         updateContextBars();
@@ -1897,39 +2176,6 @@
     }
   }
 
-  function openPollVote(m) {
-    const poll = m.poll;
-    if (!poll || poll.protected) return showToast("Bu so'rovnoma variantlari maxfiy.", "warn");
-    if (poll.closed) return showToast("Bu so'rovnoma yopilgan.", "info");
-    const answers = Array.isArray(poll.answers) ? poll.answers : [];
-    if (!answers.length) return showToast("So'rovnoma variantlari topilmadi.", "warn");
-    const fields = answers.map((answer, index) => {
-      const text = typeof answer === "string" ? answer : (answer?.text || `Variant ${index + 1}`);
-      const voters = Number(answer?.voters) || 0;
-      return `<label class="account-check"><input type="checkbox" id="accountPollOption${index}" ${answer?.chosen ? "checked" : ""}> ${esc(text)}${voters ? ` <small>(${voters})</small>` : ""}</label>`;
-    }).join("");
-    openModal(`So'rovnoma: ${poll.question || messageId(m)}`, `${fields}<p class="account-modal-note">${poll.multiple_choice ? "Bir nechta variantni tanlash mumkin." : "Faqat bitta variantni tanlang."} Tanlanmagan bo'lsa ovozingiz qaytariladi.</p>`, () => {
-      const options = answers.map((_answer, index) => index).filter((index) => !!el(`accountPollOption${index}`)?.checked);
-      if (!poll.multiple_choice && options.length > 1) throw new Error("Faqat bitta variantni tanlang.");
-      queueLive("poll_vote", { peer: S.currentPeer, msgId: messageId(m), options }, `Ovoz berish: #${messageId(m)} [${options.join(", ")}]`);
-    });
-  }
-
-  function openPoll() {
-    closePopovers();
-    if (!S.currentPeer) return showToast("Avval suhbatni tanlang.", "warn");
-    openModal("So'rovnoma yaratish", `
-      <label>Savol <input id="accountLiveQuestion" maxlength="300" placeholder="Savolni yozing"></label>
-      <label>Variantlar (har biri yangi qatorda) <textarea id="accountLiveOptions" placeholder="Ha\nYo'q"></textarea></label>
-      <label class="account-check"><input type="checkbox" id="accountLiveMultiple"> Bir nechta variantni tanlash mumkin</label>`,
-    () => {
-      const question = modalValue("accountLiveQuestion").trim();
-      const options = modalValue("accountLiveOptions").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-      if (!question || options.length < 2) throw new Error("Savol va kamida 2 ta variant kiriting.");
-      queueLive("poll", { peer: S.currentPeer, question, options, multiple_choice: !!el("accountLiveMultiple")?.checked }, `So'rovnoma: ${question}`);
-    });
-  }
-
   function openContact() {
     closePopovers();
     if (!S.currentPeer) return showToast("Avval suhbatni tanlang.", "warn");
@@ -1957,206 +2203,34 @@
     });
   }
 
-  // ---------- Ovozli xabar ----------
-  function blobDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("Audio o'qib bo'lmadi"));
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  function resetVoice(release = true) {
-    const voice = S.voice;
-    if (voice.timer) clearInterval(voice.timer);
-    if (voice.recorder && voice.recorder.state === "recording") {
-      voice.cancelled = true;
-      try { voice.recorder.stop(); } catch { /* allaqachon to'xtagan */ }
-    }
-    voice.stream?.getTracks().forEach((track) => track.stop());
-    if (release && voice.url) { try { URL.revokeObjectURL(voice.url); } catch { /* allaqachon */ } }
-    S.voice = { recorder: null, stream: null, chunks: [], blob: null, url: "", recording: false, timer: null, startedAt: 0, cancelled: false };
-    setHidden("accountVoiceBar", true);
-    setText("accountVoiceStatus", "");
-    el("btnAccountVoice")?.classList.toggle("recording", false);
-  }
-
-  function stopVoiceRecording() {
-    if (!S.voice.recording) return;
-    S.voice.recording = false;
-    if (S.voice.timer) clearInterval(S.voice.timer);
-    el("btnAccountVoice")?.classList.toggle("recording", false);
-    setText("accountVoiceStatus", "Ovoz tayyorlanmoqda...");
-    try { S.voice.recorder?.stop(); } catch (e) { showToast(e.message || "Ovoz to'xtatilmadi", "error"); }
-  }
-
-  function cancelVoiceRecording() {
-    S.voice.cancelled = true;
-    resetVoice(true);
-    showToast("Ovoz yozish bekor qilindi.", "info");
-  }
-
-  async function stageRecordedVoice(voice, blob) {
-    if (!window.desktopAPI?.accountStageAudio) throw new Error("Audio saqlash API mavjud emas");
-    const dataUrl = await blobDataUrl(blob);
-    if (S.voice !== voice) return;
-    const staged = await window.desktopAPI.accountStageAudio(dataUrl);
-    if (!staged?.ok) throw new Error(staged?.error || "Ovoz saqlanmadi");
-    if (S.voice !== voice) { await window.desktopAPI.accountRelease?.(staged.file); return; }
+  // ---------- Ovozli va dumaloq xabar (yozish oynasi account-recorder.js da) ----------
+  const recorder = () => window.AccountRecorder;
+  /** Yozilgan media biriktiriladi; yuborish odatdagi ✅ tasdiqdan o'tadi. */
+  function stageMedia(attachment) {
     clearAttachment(true);
-    S.attachment = {
-      file: staged.file, name: staged.name || `voice-${Date.now()}.webm`, size: Number(staged.size) || blob.size,
-      kind: "voice", mime: staged.mime || blob.type || "audio/webm", previewUrl: voice.url,
-    };
+    S.attachment = attachment;
     updateContextBars();
-    setText("accountLiveStatus", "Ovoz tayyor: yuborishda ✅ tasdiq so'raladi");
-    setText("accountVoiceStatus", "Ovoz tayyor. Matnga o'girilmoqda...");
-    try {
-      const stt = await apiCall("/api/stt", "POST", { audioBase64: dataUrl.split(",")[1] || "", mime: blob.type || "audio/webm" });
-      if (S.voice !== voice) return;
-      if (stt?.ok && stt.text) {
-        const input = el("accountMessageInput");
-        if (input && !input.value.trim()) { input.value = stt.text; autoGrow(); }
-        setText("accountLiveStatus", "Ovoz va matni tayyor: ✅ tasdiqdan keyin yuboriladi");
-      } else {
-        setText("accountLiveStatus", "Ovoz tayyor (matnga o'girish mavjud emas): ✅ bilan yuborishingiz mumkin");
-      }
-    } catch {
-      setText("accountLiveStatus", "Ovoz tayyor (matnga o'girish mavjud emas): ✅ bilan yuborishingiz mumkin");
-    }
+    setText("accountLiveStatus", "Tayyor: yuborishda ✅ tasdiq so'raladi");
   }
 
-  async function toggleVoiceRecording() {
-    if (S.voice.recording) return stopVoiceRecording();
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return showToast("Bu qurilmada mikrofon yozish qo'llab-quvvatlanmaydi.", "error");
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const supported = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((type) => MediaRecorder.isTypeSupported?.(type));
-      const recorder = supported ? new MediaRecorder(stream, { mimeType: supported }) : new MediaRecorder(stream);
-      const voice = { recorder, stream, chunks: [], blob: null, url: "", recording: true, timer: null, startedAt: Date.now(), cancelled: false };
-      S.voice = voice;
-      recorder.ondataavailable = (event) => { if (event.data?.size) voice.chunks.push(event.data); };
-      recorder.onerror = () => { showToast("Mikrofon yozish xatosi.", "error"); resetVoice(true); };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        if (voice.timer) clearInterval(voice.timer);
-        if (voice.cancelled) return;
-        const blob = new Blob(voice.chunks, { type: recorder.mimeType || "audio/webm" });
-        if (!blob.size) return showToast("Ovoz bo'sh yozildi.", "warn");
-        voice.blob = blob; voice.url = URL.createObjectURL(blob); voice.recording = false;
-        setHidden("accountVoiceBar", true);
-        try { await stageRecordedVoice(voice, blob); }
-        catch (e) { showToast(e.message || "Ovozni saqlashda xato", "error"); setText("accountLiveStatus", "Ovoz saqlanmadi. Qayta yozib ko'ring."); }
-      };
-      clearAttachment(true);
-      recorder.start(1000);
-      setHidden("accountVoiceBar", false);
-      el("btnAccountVoice")?.classList.toggle("recording", true);
-      setText("accountVoiceStatus", "Ovoz yozilmoqda... 00:00 (maks 5 daqiqa)");
-      voice.timer = setInterval(() => {
-        const seconds = Math.floor((Date.now() - voice.startedAt) / 1000);
-        setText("accountVoiceStatus", `Ovoz yozilmoqda... ${pad2(Math.floor(seconds / 60))}:${pad2(seconds % 60)}`);
-        if (seconds >= 300) stopVoiceRecording();
-      }, 1000);
-    } catch (e) {
-      stream?.getTracks().forEach((track) => track.stop());
-      showToast(`Mikrofon xatosi: ${e.message}`, "error");
-    }
-  }
-
-  // ---------- Media ko'rish / yuklab olish / tinglash ----------
-  async function fetchAccountMedia(message) {
-    const r = await accountApi("/api/account", "POST", { action: "media", peer: S.currentPeer, msgId: messageId(message) });
-    if (!r?.ok || !r.dataUrl) throw new Error(r?.error || "Media yuklanmadi");
-    return r;
-  }
-
-  function closeMediaPreview() {
-    S.mediaRequest += 1;
-    setHidden("accountMediaModal", true);
-    const box = el("accountMediaPreview");
-    if (box) { box.querySelectorAll("audio,video").forEach((media) => media.pause()); box.textContent = ""; }
-    setText("accountMediaMeta", "");
-    S.mediaPreview = null;
-  }
-
-  function paintMediaPreview(result) {
-    const box = el("accountMediaPreview"); if (!box) return;
-    box.textContent = "";
-    const mime = String(result.mime || "application/octet-stream").toLowerCase();
-    if (mime.startsWith("image/")) {
-      const image = document.createElement("img"); image.src = result.dataUrl; image.alt = result.name || "Telegram rasm"; box.appendChild(image);
-    } else if (mime.startsWith("audio/")) {
-      const audio = document.createElement("audio"); audio.controls = true; audio.src = result.dataUrl; box.appendChild(audio);
-    } else if (mime.startsWith("video/")) {
-      const video = document.createElement("video"); video.controls = true; video.playsInline = true; video.src = result.dataUrl; box.appendChild(video);
-    } else {
-      const file = document.createElement("div"); file.className = "account-media-file"; file.textContent = `📄 Fayl tayyor: ${result.name || "telegram-media"}`; box.appendChild(file);
-    }
-    setText("accountMediaMeta", `${result.name || "telegram-media"} · ${mime} · ${formatSize(result.size) || "—"}`);
-  }
-
-  async function openMediaPreview(message) {
+  // ---------- Media ko'rish / yuklab olish (account-media.js, account-viewer.js) ----------
+  /** list berilsa (masalan, umumiy media oynasidan) shu ro'yxat ichida varaqlanadi. */
+  function openMediaPreview(message, { peer = S.currentPeer, list = null, from = null } = {}) {
     if (isProtected(message)) return showToast("Maxfiy media ko'rsatilmaydi.", "warn");
-    const request = ++S.mediaRequest;
-    S.mediaPreview = null;
-    setHidden("accountMediaModal", false);
-    setText("accountMediaTitle", "Telegram media yuklanmoqda...");
-    const box = el("accountMediaPreview"); if (box) box.innerHTML = '<span class="tg-spinner"></span>';
-    try {
-      const result = await fetchAccountMedia(message);
-      if (request !== S.mediaRequest) return;
-      S.mediaPreview = result;
-      setText("accountMediaTitle", result.name || "Telegram media");
-      paintMediaPreview(result);
-    } catch (e) {
-      if (request === S.mediaRequest) { if (box) box.textContent = e.message; setText("accountMediaTitle", "Media ochilmadi"); }
+    const media = MD();
+    if (!media) return undefined;
+    const kind = media.kindOf(message);
+    if (["ovozli xabar", "audio"].includes(kind) && !list) return media.playAudio(messageId(message));
+    if (media.documentViewable?.(message)) {
+      media.pauseAll();
+      return window.AccountDocuments?.open(message, { peer });
     }
+    if (!media.viewable(message) && kind !== "dumaloq video" && kind !== "stiker") return media.save(message, peer);
+    media.pauseAll();
+    return window.AccountViewer?.open(message, { peer, list, from });
   }
-
-  async function saveCurrentMedia() {
-    if (!S.mediaPreview) return showToast("Avval media oching.", "warn");
-    if (!window.desktopAPI?.accountSaveMedia) return showToast("Saqlash API mavjud emas.", "error");
-    try {
-      const result = await window.desktopAPI.accountSaveMedia(S.mediaPreview.dataUrl, S.mediaPreview.name);
-      if (result?.canceled) return showToast("Saqlash bekor qilindi.", "info");
-      if (!result?.ok) throw new Error(result?.error || "Media saqlanmadi");
-      showToast(`Media saqlandi: ${result.name || result.path}`, "success");
-    } catch (e) { showToast(e.message || "Media saqlanmadi", "error"); }
-  }
-
-  async function downloadMedia(message) {
-    if (isProtected(message)) return showToast("Maxfiy media yuklab olinmaydi.", "warn");
-    if (!window.desktopAPI?.accountSaveMedia) return showToast("Saqlash API mavjud emas.", "error");
-    try {
-      const result = await fetchAccountMedia(message);
-      const saved = await window.desktopAPI.accountSaveMedia(result.dataUrl, result.name);
-      if (saved?.canceled) return showToast("Yuklab olish bekor qilindi.", "info");
-      if (!saved?.ok) throw new Error(saved?.error || "Media saqlanmadi");
-      showToast(`Yuklab olindi: ${saved.name || saved.path}`, "success");
-    } catch (e) { showToast(e.message || "Yuklab bo'lmadi", "error"); }
-  }
-
-  async function playInline(id, button) {
-    const m = S.messages.find((row) => messageId(row) === String(id));
-    if (!m || isProtected(m)) return;
-    const holder = button?.closest?.(".tg-audio");
-    if (!holder) return;
-    button.disabled = true; button.textContent = "⏳";
-    try {
-      const result = await fetchAccountMedia(m);
-      if (!/^data:(audio|video)\//.test(String(result.dataUrl || "")) && !/^audio\/|^video\//.test(String(result.mime || ""))) throw new Error("Audio formati qo'llanmaydi");
-      const audio = document.createElement("audio");
-      audio.controls = true; audio.src = result.dataUrl; audio.className = "tg-audio-player";
-      holder.replaceChildren(audio);
-      audio.play?.().catch(() => {});
-    } catch (e) {
-      button.disabled = false; button.textContent = "▶";
-      showToast(e.message || "Audio yuklanmadi", "error");
-    }
-  }
+  const closeMediaPreview = () => window.AccountViewer?.close();
+  const downloadMedia = (message, choose = false) => MD()?.save(message, S.currentPeer, choose);
 
   async function jumpToMessage(id) {
     const find = () => [...(el("accountMessages")?.querySelectorAll("[data-message-id]") || [])].find((node) => node.dataset.messageId === String(id));
@@ -2233,6 +2307,16 @@
     });
     el("accountNewPeer")?.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); openNewChat(); } });
     el("accountDialogSearch")?.addEventListener("input", () => renderDialogList());
+    el("accountDialogFilter")?.addEventListener("change", (event) => setDialogFilter(event.target.value));
+    el("accountDialogOrder")?.addEventListener("change", (event) => {
+      S.dialogOrder = event.target.value;
+      renderDialogList();
+      el("accountDialogList")?.scrollTo?.({ top: 0 });
+    });
+    el("accountOverview")?.addEventListener("click", (event) => {
+      const filter = event.target.closest("[data-account-filter]");
+      if (filter) setDialogFilter(filter.dataset.accountFilter, true);
+    });
     el("accountDialogSearch")?.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -2281,13 +2365,7 @@
         toggleSelection(select.dataset.selectMessage);
         return;
       }
-      const pollVote = event.target.closest("[data-poll-vote]");
-      if (pollVote) {
-        event.preventDefault();
-        const pollMessage = S.messages.find((row) => messageId(row) === pollVote.dataset.msgId);
-        if (pollMessage) openPollVote(pollMessage);
-        return;
-      }
+      if (outbox()?.click?.(event)) return;
       if (plus("messageClick", event)) return;
       const link = event.target.closest("[data-external]");
       if (link) {
@@ -2300,23 +2378,28 @@
       if (jump) return jumpToMessage(jump.dataset.jumpTo);
       const react = event.target.closest("[data-react]");
       if (react) return quickReact(react.dataset.msgId, react.dataset.react);
+      if (S.selectMode && event.target.closest(".tg-bubble") && !event.target.closest(".tg-tools")) {
+        const row = event.target.closest("[data-message-id]");
+        if (row) return toggleSelection(row.dataset.messageId);
+      }
+      if (MD()?.click(event)) return;
       const play = event.target.closest("[data-play-media]");
-      if (play) return playInline(play.dataset.playMedia, play);
+      if (play) {
+        if (!MD()) return showToast("Media moduli yuklanmadi. Sahifani qayta yuklang.", "error");
+        MD().playAudio(play.dataset.playMedia);
+        return;
+      }
       const again = event.target.closest("[data-call-back]");
       if (again) {
         window.AccountCalls?.dial?.({ peer: S.currentPeer, name: S.currentName, video: again.dataset.callBack === "video" });
         return;
       }
-      const media = event.target.closest("[data-open-media]");
-      if (media) {
-        const m = S.messages.find((row) => messageId(row) === media.dataset.openMedia);
-        if (m) return openMediaPreview(m);
-      }
       const button = event.target.closest("[data-live-action]");
       if (button) {
         if (button.dataset.liveAction === "quick-react" || button.dataset.liveAction === "more") {
           event.stopPropagation();
-          return openContextMenu(button.dataset.msgId, { clientX: event.clientX, clientY: event.clientY });
+          // Klaviaturadan bosilganda (detail 0) sichqoncha nuqtasi yo'q: menyu xabar yonida ochiladi
+          return openContextMenu(button.dataset.msgId, event.detail === 0 ? null : { clientX: event.clientX, clientY: event.clientY }, button.dataset.liveAction === "quick-react");
         }
         return openMessageAction(button.dataset.liveAction, button.dataset.msgId);
       }
@@ -2324,7 +2407,8 @@
     messages?.addEventListener("dblclick", (event) => {
       if (S.mode !== "telegram" || event.target.closest("button, a, .tg-text")) return;
       const row = event.target.closest("[data-message-id]");
-      if (row) openMessageAction("reply", row.dataset.messageId);
+      const action = window.AccountShelf?.gesture() || "reply";
+      if (row && action !== "off") openMessageAction(action, row.dataset.messageId);
     });
     messages?.addEventListener("contextmenu", (event) => {
       if (S.mode !== "telegram") return;
@@ -2406,6 +2490,7 @@
       const button = event.target.closest("[data-ai-action]");
       if (button) aiAction(button.dataset.aiAction);
     });
+    el("btnAccountMe")?.addEventListener("click", (event) => { event.stopPropagation(); togglePopover("accountMeMenu"); });
     el("btnAccountAttachMenu")?.addEventListener("click", (event) => { event.stopPropagation(); togglePopover("accountLiveToolbar"); });
     el("btnAccountStickers")?.addEventListener("click", (event) => { event.stopPropagation(); togglePopover("accountStickerPanel"); });
     el("btnAccountEmoji")?.addEventListener("click", (event) => { event.stopPropagation(); togglePopover("accountEmojiPanel"); });
@@ -2420,9 +2505,7 @@
       const input = el("accountScheduleInput"); if (input) input.value = "";
       scheduleChanged();
     });
-    el("btnAccountVoice")?.addEventListener("click", toggleVoiceRecording);
-    el("btnAccountVoiceStop")?.addEventListener("click", stopVoiceRecording);
-    el("btnAccountVoiceCancel")?.addEventListener("click", cancelVoiceRecording);
+    // Voice/round pointer va keyboard controls account-recorder.js da bir joyda bind qilinadi.
     el("btnAccountTelegramMode")?.addEventListener("click", () => setMode("telegram"));
     el("btnAccountAgentMode")?.addEventListener("click", () => setMode("agent"));
     el("btnAccountSend")?.addEventListener("click", requestSend);
@@ -2432,22 +2515,25 @@
     input?.addEventListener("input", () => {
       S.composerRevision += 1;
       autoGrow();
+      updateDialogDraft(input.value);
       if (S.pending) hideConfirm(); // matn o'zgarsa eski tasdiq bekor
     });
     input?.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); requestSend(); return; }
+      if (event.key === "Escape" && S.edit) { event.preventDefault(); event.stopPropagation?.(); cancelEdit(); return; }
       if (event.key === "ArrowUp" && !input.value && S.mode === "telegram") {
         const own = [...S.messages].reverse().find((m) => m.out && m.text && !isProtected(m));
         if (own) { event.preventDefault(); openMessageAction("edit", messageId(own)); }
       }
     });
-    el("btnAccountAttach")?.addEventListener("click", attachFile);
+    el("btnAccountAttach")?.addEventListener("click", () => (window.AccountAttach ? window.AccountAttach.pick() : attachFile()));
     el("btnAccountMediaStudio")?.addEventListener("click", openMediaStudio);
     el("btnAccountStories")?.addEventListener("click", () => openStories().catch((e) => showToast(e.message || "Istoriyalarni yuklashda xato", "error")));
-    el("btnAccountPoll")?.addEventListener("click", openPoll);
+    el("btnAccountPoll")?.addEventListener("click", () => window.AccountRich?.openPoll());
+    el("btnAccountTodo")?.addEventListener("click", () => window.AccountRich?.openTodo());
     el("btnAccountContact")?.addEventListener("click", openContact);
     el("btnAccountLocation")?.addEventListener("click", openLocation);
-    el("btnAccountReplyCancel")?.addEventListener("click", clearReply);
+    el("btnAccountReplyCancel")?.addEventListener("click", () => (S.edit ? cancelEdit() : clearReply()));
     el("btnAccountAttachmentCancel")?.addEventListener("click", () => clearAttachment(true));
     el("btnAccountLiveClose")?.addEventListener("click", closeModal);
     el("btnAccountLiveCancel")?.addEventListener("click", closeModal);
@@ -2463,10 +2549,10 @@
       if (event.key === "Enter" && event.target.tagName === "INPUT") { event.preventDefault(); el("btnAccountLiveApply")?.click(); }
     });
     el("accountLiveModal")?.addEventListener("click", (event) => { if (event.target === el("accountLiveModal")) closeModal(); });
-    el("btnAccountMediaClose")?.addEventListener("click", closeMediaPreview);
-    el("btnAccountMediaCancel")?.addEventListener("click", closeMediaPreview);
-    el("btnAccountMediaDownload")?.addEventListener("click", saveCurrentMedia);
-    el("accountMediaModal")?.addEventListener("click", (event) => { if (event.target === el("accountMediaModal")) closeMediaPreview(); });
+
+
+
+
     if (docOk) {
       document.addEventListener("keydown", onKeydown);
       document.addEventListener("click", (event) => {
@@ -2484,15 +2570,18 @@
     bind();
     S.accountId = String(window.AccountManager?.selectedId?.() || S.accountId || "primary");
     S.active = true;
+    window.AccountShelf?.load();
     if (!S.agentHistory.length) S.agentHistory.push({ role: "model", text: "Assalomu alaykum! Men Makhsudov agents AI agentiman. Savol yoki topshiriq yozing.", name: "AI Agent", date: Math.floor(Date.now() / 1000) });
     setMode(S.mode);
     plus("activate");
     try { await Promise.all([loadAccountStatus(), loadDialogs()]); }
     catch { /* alohida loader'lar o'z xatosini connection'ga yozadi */ }
     startLivePolling();
+    window.AccountAttach?.resume();
   }
   function deactivate() {
     S.active = false;
+    scheduleAgentJobs();
     plus("deactivate");
     S.statusRequest += 1;
     S.dialogsLoadRequest += 1;
@@ -2503,8 +2592,8 @@
     updateSelectionBar();
     stopLivePolling();
     renderConnection();
-    if (S.voice.recording) cancelVoiceRecording(); else resetVoice(false);
-    closeMediaPreview(); hideConfirm(); closeModal(); closePopovers(); closeContextMenu();
+    if (recorder()?.active()) recorder().cancel();
+    MD()?.stopRound(); closeMediaPreview(); hideConfirm(); closeModal(); closePopovers(); closeContextMenu();
   }
 
   window.AccountChat = {
@@ -2512,13 +2601,20 @@
     accountId: () => S.accountId,
     // account-calls.js va account-profile.js uchun
     current: () => ({ peer: S.mode === "telegram" ? S.currentPeer : null, name: S.currentName, dialog: currentDialog() }),
-    avatar: avatarHtml, wantAvatar, insert: insertAtCursor, jumpToMessage, openMediaPreview, runAssist, copyText, closePopovers,
+    avatar: avatarHtml, wantAvatar, setAvatar, thumb: (id, peer = S.currentPeer) => thumbCache.get(`${peer}:${id}`) || "", insert: insertAtCursor, jumpToMessage, openMediaPreview, runAssist, copyText, closePopovers,
     refreshHeader: renderHeader, searchHere: () => setSearchOpen(true),
     messageLink, selectedIds, toggleSelection, clearSelection,
     // account-plus*.js uchun ichki ko'prik
     bridge: {
-      S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: setPending,
-      action: openMessageAction, send: requestSend, isProtected,
+      S, dialog: currentDialog, render: renderMessages, dialogs: renderDialogList, pending: sendOrAsk, live: queueLive, api: accountApi, link: apiConnection, linkError: apiException, idOf: messageId, html: messageHtml, kindInfo,
+      action: openMessageAction, send: requestSend, isProtected, stage: stageMedia, clearAttachment, unconfirm: hideConfirm, insert: insertAtCursor, status: (text) => setText("accountLiveStatus", text),
+      /** Yozilgan matn fayllar bilan ketdi: yozish maydoni, javob va vaqt tozalanadi. */
+      taken: (text) => {
+        const input = el("accountMessageInput"), schedule = el("accountScheduleInput");
+        if (input && input.value === text) { input.value = ""; keepDraft(S.currentPeer, ""); autoGrow(); }
+        if (schedule) schedule.value = "";
+        clearReply(); plus("sent", { tool: "files_send" }); updateContextBars();
+      },
       poll: ({ dialogs = false } = {}) => { if (dialogs) S.tick = 0; return pollLive(); },
     },
   };

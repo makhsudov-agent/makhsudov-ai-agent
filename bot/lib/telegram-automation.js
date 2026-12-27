@@ -3,7 +3,7 @@
  * Kiruvchi xabarni avval egasiga hisobot qilib beradi, keyin sozlamaga qarab:
  *   off     = faqat hisobot;
  *   confirm = AI javobni egasiga tasdiq uchun yuboradi;
- *   auto    = privat chatda avtomatik javob yuboradi (rate-limit bilan).
+ *   auto    = fixed rule matnini avtomatik yuboradi; AI-generated reply har doim alohida draft approval’ga muhtoj.
  * Qo'ng'iroq ruxsatlari: owner har doim, boshqalar faqat auto_call + known/all.
  * Dedup, rate-limit va uzilishda qolmagan outbox lokal diskda saqlanadi.
  */
@@ -177,12 +177,39 @@ function createTelegramAutomation({
     return true;
   }
 
-  async function generateReply(msg, s) {
+  function protectedMessage(msg) {
+    return msg?.protected === true || msg?.noforwards === true || msg?.view_once === true
+      || Number(msg?.ttl_period || msg?.ttl || 0) > 0;
+  }
+
+  function secretText(value) {
+    const text = String(value || '');
+    if (typeof security.containsSecrets === 'function') return security.containsSecrets(text);
+    return security.maskSecrets(text) !== text;
+  }
+
+  async function generateReply(msg, s, { allowExternal = false } = {}) {
+    // Explicit owner consent bo'lmasa, context o'qilishi ham LLM chaqiruvi ham bo'lmaydi.
+    if (!allowExternal) {
+      const error = new Error('AI generation uchun egasining explicit roziligi kerak');
+      error.kind = 'ai_consent_required';
+      throw error;
+    }
+    if (protectedMessage(msg) || secretText(msg.text)) {
+      const error = new Error('Protected yoki maxfiy xabar AI xizmatiga yuborilmaydi');
+      error.kind = 'protected_content';
+      throw error;
+    }
     if (!llm || (typeof llm.available === 'function' && !llm.available().length)) throw new Error('AI miya sozlanmagan');
     const clean = security.maskSecrets(String(msg.text || '')).slice(0, 3000);
     let context = '';
     if (s.aiContext && call && typeof call.readChat === 'function') {
       const rows = await call.readChat({ peer: Number(msg.chatId || msg.fromId), limit: 8, accountId }).catch(() => []);
+      if (rows.some((x) => protectedMessage(x) || secretText(x.text))) {
+        const error = new Error('Protected yoki maxfiy chat konteksti AI xizmatiga yuborilmaydi');
+        error.kind = 'protected_content';
+        throw error;
+      }
       context = rows.map((x) => `${x.out ? 'agent' : 'foydalanuvchi'}: ${security.maskSecrets(String(x.text || '')).slice(0, 700)}`).join('\n');
     }
     const system = [
@@ -345,17 +372,26 @@ function createTelegramAutomation({
           return;
         }
         markSeen(key);
-        let text;
-        try { text = String(rule?.text || '').trim() ? String(rule.text).trim() : await generateReply(msg, s); }
-        catch (e) {
-          log.warn?.('telegram automation: javob tayyorlanmadi:', e.message);
-          await emit({ type: 'telegram', action: 'reply_failed', status: 'error', title: 'AI javobi tayyorlanmadi', detail: security.maskSecrets(e.message).slice(0, 240), peer: String(peer), direction: 'out' });
-          await onNotice(`⚠️ Agent akkauntidagi xabarga avtomatik javob tayyorlanmadi: ${security.maskSecrets(e.message).slice(0, 180)}`);
-          return;
-        }
+        const fixedText = String(rule?.text || '').trim();
         // Global auto rejimida ham rule confirm/off bo‘lsa, tasdig‘i saqlanadi.
         // Global confirm/off rejimida rule auto tasdig‘isiz yuborishga ruxsat bermaydi.
         const mode = s.autoReply === 'auto' && (rule ? rule.mode === 'auto' : globalAutoAllowed) ? 'auto' : 'confirm';
+        if (!fixedText) {
+          // AI-generated text is never auto-sent in any mode; external generation requires explicit consent.
+          if (protectedMessage(msg) || secretText(msg.text)) {
+            await emit({ type: 'telegram', action: 'reply_failed', status: 'error', title: 'AI generation rad etildi', detail: 'Protected yoki maxfiy xabar tashqi AI xizmatiga yuborilmaydi.', peer: String(peer), direction: 'out' });
+            await onNotice('⚠️ Protected yoki maxfiy xabar uchun AI qoralama tayyorlanmadi. O‘zingiz matn yozmog‘ingiz mumkin.');
+            return;
+          }
+          await onConfirm({
+            peer, name: msg.who || String(peer), text: '', aiRequired: true,
+            generate: () => generateReply(msg, s, { allowExternal: true }),
+            source: 'agent-inbox', msgId: Number(msg.msgId) || 0, ruleId: rule?.id || '', accountId,
+          });
+          await emit({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: 'AI qoralama uchun ruxsat kutilyapti', detail: 'Faqat egasi “AI qoralama” tugmasini bosganda tashqi AI chaqiruvi bajariladi. Natija avtomatik yuborilmaydi.', peer: String(peer), direction: 'out' });
+          return;
+        }
+        const text = fixedText;
         if (mode === 'confirm') {
           await onConfirm({ peer, name: msg.who || String(peer), text, source: 'agent-inbox', msgId: Number(msg.msgId) || 0, ruleId: rule?.id || '', accountId });
           await emit({ type: 'telegram', action: 'confirmation_required', status: 'pending', title: "Egasi tasdig'i kutilyapti", detail: text.slice(0, 240), peer: String(peer), direction: 'out' });

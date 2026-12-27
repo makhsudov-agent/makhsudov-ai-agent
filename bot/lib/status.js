@@ -18,11 +18,12 @@ function stepLine(s, now) {
   return `${a?.icon || '🤖'} ${a?.name || s.agent} — ${what} ${mark} ${secs} s`;
 }
 
-const SIZE_TEXT = { kichik: 'Kichik ish: boshqaruvchi o\'zi bajaradi', orta: 'O\'rta ish: dasturchi va sinovchi', katta: 'Katta ish: to\'liq jamoa', hisob: 'Agent hisobi amali' };
+const SIZE_TEXT = { kichik: 'Kichik ish', orta: 'O‘rta ish', katta: 'Katta ish', hisob: 'Agent hisobi amali' };
 /** Tanlangan ish yo'li: egasi nega shuncha agent ishlayotganini ko'rib turadi. */
 function planLine(p) {
   const st = STYLE_INFO[p.style] || STYLE_INFO.auto;
-  return `${st.icon} ${SIZE_TEXT[p.size] || p.size} (${st.name.toLowerCase()})`;
+  const route = (p.team || []).map((key) => AGENTS[key]?.name || (key === 'akkaunt' ? 'Akkaunt' : key));
+  return `${st.icon} ${SIZE_TEXT[p.size] || p.size} · ${st.name}${p.departmentName ? ` · ${p.departmentName}` : ''}\n${route.length ? route.join(' → ') : 'Boshqaruvchi'}`;
 }
 const fmtTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} mln` : n >= 1000 ? `${Math.round(n / 1000)} ming` : String(n));
 
@@ -30,15 +31,20 @@ const fmtTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} mln` : n >= 1000 ?
 function renderRunning(job, now = Date.now(), position = 0) {
   const mgr = AGENTS.kibriddin?.name || 'Sardor';
   if (job.status === 'queued') {
-    return position > 0 ? `🕒 Navbatga qo'shildi (#${position})` : `📥 Qabul qildim. ${mgr} jamoani yig'yapti...${job.presentation ? ' Abbos Marketing ham ishlaydi.' : ' Abbos Marketing dam oladi.'}`;
+    const label = position > 0 ? `🕒 Navbatga qo‘shildi (#${position})` : '📥 Qabul qildim.';
+    return job.plan ? `${label}\n${planLine(job.plan)}` : label;
   }
   const running = job.steps.some((s) => !s.endedAt);
   const lines = [
     ...(job.plan ? [planLine(job.plan)] : []),
     running ? `👔 ${mgr} — ishni boshqarmoqda` : (job.steps.length ? `👔 ${mgr} — natijani tekshirmoqda` : `🧠 ${mgr} — rejalashtirmoqda`),
+    ...(job.steps.length ? ['Bosqichlar · ' + job.steps.filter(s => s.status === 'done').length + ' tugadi · ' +
+      job.steps.filter(s => !s.endedAt).length + ' davom etmoqda · ' + job.steps.filter(s => s.status === 'error').length + ' xato'] : []),
+    ...(job.attempts > 1 ? [job.attempts + '-urinish'] : []),
     ...job.steps.slice(-12).map((s) => stepLine(s, now)),
+    ...(job.timeoutAt ? ['⏳ Qolgan vaqt chegarasi ' + fmtClock(Math.max(0, job.timeoutAt - now))] : []),
     '',
-    `⏱ ${fmtClock(now - (job.startedAt || now))} · ${modeLabel(job.mode)}${job.denied && job.denied.length ? ` · ⛔ ${job.denied.length} rad etildi` : ''}`,
+    `⏱ ${fmtClock(now - (job.firstStart || job.startedAt || now))} · ${modeLabel(job.mode)}${job.denied && job.denied.length ? ` · ⛔ ${job.denied.length} rad etildi` : ''}`,
   ];
   return lines.join('\n');
 }
@@ -53,9 +59,14 @@ function renderFinal(job, outcome, now = Date.now()) {
     timeout: '⏱ Vaqt tugadi',
   }[outcome.status] || 'ℹ️ Tugadi';
   const bits = [fmtClock(outcome.durationMs)];
+  if (job.firstStart - job.createdAt >= 1000) bits.push('navbatda ' + fmtClock(job.firstStart - job.createdAt));
+  if (job.attempts > 1) bits.push(job.attempts + ' urinish');
+  const errors = job.steps.filter(s => s.status === 'error').length;
+  if (errors) bits.push('⚠️ ' + errors + ' bosqichda xato');
   if (outcome.costUsd != null) bits.push(`💲${outcome.costUsd.toFixed(2)}`);
   if (outcome.tokens) bits.push(`🪙 ${fmtTokens(outcome.tokens)} token`);
   if (outcome.files && outcome.files.length) bits.push(`📎 ${outcome.files.length} fayl`);
+  if (outcome.verdict) bits.push(({ PASS: 'Tekshiruvdan o‘tdi', FAIL: 'Tekshiruvdan o‘tmadi', UNVERIFIED: 'Tekshiruv tasdiqlanmagan' })[outcome.verdict] || outcome.verdict);
   if (outcome.denied && outcome.denied.length) bits.push(`⛔ ${outcome.denied.length} rad etildi`);
   const lines = [`${head} — ${bits.join(' · ')}`];
   if (job.steps.length) lines.push('', ...job.steps.slice(-12).map((s) => stepLine(s, now)));

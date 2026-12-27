@@ -19,14 +19,15 @@ class RetrospectiveEngine {
   evaluateTask({ taskId, title, executionTimeMs, errorCount = 0, testPassRate = 1.0, mistakes = [], lessonsLearned = [] }) {
     let score = 100;
     if (errorCount > 0) score -= Math.min(40, errorCount * 15);
-    if (testPassRate < 1.0) score -= Math.round((1.0 - testPassRate) * 50);
+    const assessed = Number.isFinite(testPassRate);
+    if (assessed && testPassRate < 1.0) score -= Math.round((1.0 - testPassRate) * 50);
 
     const evaluation = {
       taskId,
       title,
       timestamp: new Date().toISOString(),
-      qualityScore: Math.max(0, score),
-      grade: score >= 90 ? 'A (Mukammal)' : score >= 75 ? 'B (Yaxshi)' : 'C (Yaxshilash zarur)',
+      qualityScore: assessed ? Math.max(0, score) : null,
+      grade: !assessed ? 'Tekshiruv tasdiqlanmagan' : score >= 90 ? 'A (Mukammal)' : score >= 75 ? 'B (Yaxshi)' : 'C (Yaxshilash zarur)',
       executionTimeMs,
       mistakes,
       lessonsLearned,
@@ -50,7 +51,7 @@ class RetrospectiveEngine {
       }
     }
 
-    this.log.info?.(`[JARVIS Retrospective] Vazifa baholandi: ${title} -> Sifat: ${evaluation.grade} (${evaluation.qualityScore}/100)`);
+    this.log.info?.(`[JARVIS Retrospective] ${title} · ${evaluation.grade}${assessed ? ` (${evaluation.qualityScore}/100)` : ''}`);
     return evaluation;
   }
 

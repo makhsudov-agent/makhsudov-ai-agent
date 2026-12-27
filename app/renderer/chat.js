@@ -72,7 +72,7 @@ const Chat = (() => {
   const mmss = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
   const tok = (t) => { const n = Number(t) || 0; return !n ? '' : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)} ming token` : `${n} token`; };
   const agentsOf = () => (state.agents || []).filter((a) => a && a.key);
-  const agent = (key) => agentsOf().find((a) => a.key === key);
+  const agent = (key) => agentsOf().find((a) => a.key === key) || agentsOf().find((a) => a.department === key);
   const manager = () => { const a = agent('kibriddin'); return { name: a?.name || document.querySelector('.managerName')?.textContent || 'Boshqaruvchi', role: a?.role || 'Boshqaruvchi', icon: a?.icon || '👔' }; };
 
   // ------------------------------------------------------------ Saqlash
@@ -148,7 +148,8 @@ const Chat = (() => {
   }
   function typing(on) {
     $('#chatTypingRow')?.remove(); if (!on) return;
-    const key = $('#taskTargetAgent')?.value; const a = agent(key) || manager();
+    const key = $('#taskTargetAgent')?.value; const selected = $('#taskTargetAgent')?.selectedOptions?.[0];
+    const a = agent(key) || (key && key !== 'all' && selected ? { name: selected.textContent || key, role: '', icon: '🤖' } : manager());
     const row = document.createElement('div'); row.className = 'chat-message-row ai'; row.id = 'chatTypingRow';
     row.innerHTML = `<div class="cm-avatar" aria-hidden="true">${esc(a.icon || '👔')}</div><div class="cm-content"><div class="cm-body"><span class="ch-dots" role="status" aria-label="Javob tayyorlanmoqda"><i></i><i></i><i></i></span></div></div>`;
     feed()?.append(row); toEnd();
@@ -332,9 +333,10 @@ const Chat = (() => {
     try { localStorage.setItem('mk.chat.intent', intent); } catch { /* ixtiyoriy */ }
   }
   function fillAgents() {
-    const sel = $('#taskTargetAgent'); const list = agentsOf(); const sig = list.map((a) => `${a.key}:${a.name}:${a.role}`).join('|');
+    const sel = $('#taskTargetAgent'); const list = agentsOf(); const sig = list.map((a) => `${a.key}:${a.name}:${a.role}:${a.department || ''}`).join('|');
     if (!sel || !list.length || fillAgents.sig === sig) return; fillAgents.sig = sig; const cur = sel.value;
-    const keep = [...sel.options].filter((o) => o.value === 'all' || (o.value === 'gemini' && !list.some((a) => a.key === 'gemini')));
+    // AI bo'lim optgroup'larini dinamik agent ro'yxati bilan almashtirmaslik kerak.
+    const keep = [...(sel.children || sel.options)].filter((el) => el.tagName === 'OPTGROUP' || el.parentElement?.tagName === 'OPTGROUP' || el.value === 'all' || (el.value === 'gemini' && !list.some((a) => a.key === 'gemini')));
     sel.replaceChildren(...keep, ...list.map((a) => { const o = document.createElement('option'); o.value = a.key; o.textContent = `${a.icon || '🤖'} ${a.name} · ${a.role || ''}`.replace(/ · $/, ''); return o; }));
     if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
   }

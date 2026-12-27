@@ -29,6 +29,7 @@ import { LIVE_ACTIONS } from './live-actions.generated.js';
 const TG_PUBKEY_PROD = 'e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOGIN_TTL = 10 * 60000;
+const MAX_AUTH_FUTURE_SEC = 60; // small clock-skew allowance, not future-dated login tokens
 const PAIR_TTL = 10 * 60000;
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SESSION_TTL = 30 * 86400000;
@@ -48,7 +49,23 @@ const AGENT_KEYS = ['kibriddin', 'reception', 'peter', 'mark', 'jackson', 'teste
 const enc = new TextEncoder();
 const str = (v, n) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').slice(0, n);
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+// Client-provided timestamps are untrusted. Never persist a future fact time;
+// invalid/missing values use the server's receive time instead.
+const timeNotFuture = (value, now) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, now) : now;
+};
 const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const loginSchema = new WeakMap();
+async function ensureLoginBinding(db) {
+  if (loginSchema.has(db)) return loginSchema.get(db);
+  const ready = (async () => {
+    try { await db.prepare('ALTER TABLE logins ADD COLUMN binding TEXT').run(); }
+    catch (e) { if (!/duplicate column/i.test(String(e && e.message || e))) throw e; }
+  })();
+  loginSchema.set(db, ready);
+  return ready;
+}
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (s) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
 async function hmacHex(key, msg) {
@@ -130,7 +147,7 @@ export async function verifyInitData(initData, botId, env, { now = Date.now(), m
   catch { try { ok = await crypto.subtle.verify({ name: 'NODE-ED25519' }, await tgKey(env), b64urlToBytes(sig), enc.encode(dcs)); } catch { ok = false; } }
   if (!ok) return { ok: false, reason: 'imzo mos emas' };
   const age = Math.floor(now / 1000) - num(params.get('auth_date'));
-  if (!(age >= -300 && age <= maxAgeSec)) return { ok: false, reason: 'kirish muddati o\'tgan, Mini App\'ni qayta oching' };
+  if (!(age >= -MAX_AUTH_FUTURE_SEC && age <= maxAgeSec)) return { ok: false, reason: 'kirish muddati o\'tgan, Mini App\'ni qayta oching' };
   const user = parse(params.get('user'), null);
   if (!user || !/^\d{1,15}$/.test(String(user.id))) return { ok: false, reason: 'foydalanuvchi yo\'q' };
   return { ok: true, user: { id: String(user.id), first_name: str(user.first_name, 64), last_name: str(user.last_name, 64), username: str(user.username, 64) } };
@@ -153,7 +170,9 @@ function cleanFact(f, now) {
   if (!f || typeof f !== 'object') return null;
   const id = str(f.id, 40).replace(/[^\w-]/g, '');
   if (!id) return null;
-  const out = { id, text: str(f.text, FACT_LEN).replace(/\s+/g, ' ').trim(), kind: f.kind === 'rule' ? 'rule' : 'fact', source: str(f.source, 20), created: num(f.created) || now, updated: Math.min(num(f.updated) || now, now + 60000) };
+  const updated = timeNotFuture(f.updated, now);
+  const created = Math.min(timeNotFuture(f.created, now), updated);
+  const out = { id, text: str(f.text, FACT_LEN).replace(/\s+/g, ' ').trim(), kind: f.kind === 'rule' ? 'rule' : 'fact', source: str(f.source, 20), created, updated };
   if (f.deleted) out.deleted = true;
   if (!out.deleted && out.text.length < 2) return null;
   return out;
@@ -438,26 +457,39 @@ export class InstanceHub {
 
 async function loginStart(req, env, now) {
   const db = env.DB;
+  await ensureLoginBinding(db);
   if (await limited(db, 'login:' + ipOf(req), 30, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish, keyinroq' });
   let b; try { b = await readBody(req, 4096); } catch { return json(400, { ok: false, error: 'json emas' }); }
   const botId = String(b.botId || '');
-  if (!/^\d{3,15}$/.test(botId)) return json(400, { ok: false, error: 'bot_id noto\'g\'ri' });
+  const ownerId = String(b.ownerId || '');
+  const instanceId = String(b.instanceId || '').toLowerCase();
+  if (!/^\d{3,15}$/.test(botId) || !/^\d{1,15}$/.test(ownerId) || !UUID.test(instanceId)) return json(400, { ok: false, error: 'bot_id, ownerId yoki instanceId noto\'g\'ri' });
+  const auth = await instanceAuth(req, db, instanceId);
+  if (!auth.ok) return json(auth.status || 401, { ok: false, error: 'Desktop instance kaliti noto‘g‘ri' });
+  if (!auth.exists) return json(403, { ok: false, error: 'Faqat linked desktop instance login boshlay oladi' });
+  const link = await db.prepare('SELECT * FROM links WHERE instance_id = ?').bind(instanceId).first();
+  if (!link || String(link.owner_tg || '') !== ownerId || String(link.bot_id || '') !== botId) return json(403, { ok: false, error: 'Desktop instance egasi yoki bot mos emas' });
+  const binding = JSON.stringify({ ownerTg: ownerId, instanceId, instanceKeyHash: auth.keyHash });
   const nonce = randomToken(24);
   await db.prepare('DELETE FROM logins WHERE expires_at < ?').bind(now).run();
-  await db.prepare('INSERT INTO logins (nonce_hash, bot_id, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await sha256(nonce), botId, 'wait', now, now + LOGIN_TTL).run();
+  await db.prepare('INSERT INTO logins (nonce_hash, bot_id, status, binding, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').bind(await sha256(nonce), botId, 'wait', binding, now, now + LOGIN_TTL).run();
   const origin = new URL(req.url).origin;
   return json(200, { ok: true, nonce, url: `${origin}/app?login=${nonce}`, expiresAt: now + LOGIN_TTL });
 }
 
 async function loginConfirm(req, env, now) {
   const db = env.DB;
+  await ensureLoginBinding(db);
   if (await limited(db, 'confirm:' + ipOf(req), 60, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish' });
   let b; try { b = await readBody(req, 16384); } catch { return json(400, { ok: false, error: 'json emas' }); }
+  if (b.confirm !== true) return json(400, { ok: false, error: 'Kirish uchun explicit tasdiq kerak' });
   const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await sha256(String(b.nonce || ''))).first();
   if (!row || row.expires_at < now) return json(410, { ok: false, error: 'Kirish kaliti eskirgan. Dasturda «Telegram orqali kirish»ni qayta bosing.' });
   if (row.status !== 'wait') return json(409, { ok: false, error: 'Bu kalit allaqachon ishlatilgan' });
   const v = await verifyInitData(b.initData, row.bot_id, env, { now, maxAgeSec: 3600 });
   if (!v.ok) return json(403, { ok: false, error: 'Telegram tasdig\'i o\'tmadi: ' + v.reason });
+  const binding = parse(row.binding, {});
+  if (!binding.ownerTg || String(v.user.id) !== String(binding.ownerTg)) return json(403, { ok: false, error: 'Telegram foydalanuvchisi login egasi emas' });
   const { account, isNew } = await upsertAccount(db, v.user, now);
   const desktop = await newSession(db, v.user.id, 'app', now);
   const mini = await newSession(db, v.user.id, 'mini', now);
@@ -467,14 +499,24 @@ async function loginConfirm(req, env, now) {
 
 async function loginPoll(req, env, url, now) {
   const db = env.DB;
+  await ensureLoginBinding(db);
   if (await limited(db, 'loginpoll:' + ipOf(req), 120, 60000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish, bir daqiqa kuting' });
+  const instanceId = String(url.searchParams.get('instanceId') || '').toLowerCase();
+  const auth = await instanceAuth(req, db, instanceId);
+  if (!auth.ok) return json(auth.status || 401, { ok: false, status: 'unauthorized', error: 'Desktop instance proof’i kerak' });
+  if (!auth.exists) return json(401, { ok: false, status: 'unauthorized', error: 'Desktop instance proof’i kerak' });
   const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await sha256(String(url.searchParams.get('nonce') || ''))).first();
   if (!row || row.expires_at < now) return json(410, { ok: false, status: 'expired' });
+  const binding = parse(row.binding, {});
+  const link = await db.prepare('SELECT * FROM links WHERE instance_id = ?').bind(instanceId).first();
+  if (!link || binding.instanceId !== instanceId || binding.instanceKeyHash !== auth.keyHash
+    || String(binding.ownerTg || '') !== String(link.owner_tg || '')
+    || (link.tg_id && row.tg_id && String(link.tg_id) !== String(row.tg_id))) return json(403, { ok: false, status: 'forbidden', error: 'Login poll boshqa desktop instance’ga tegishli' });
   if (row.status === 'wait') return json(200, { ok: true, status: 'wait' });
   if (!row.session) return json(410, { ok: false, status: 'used' });
-  // Ikki parallel poll bir sessiyani ikki marta ololmasin: atomar da'vo.
-  const claimed = await db.prepare('UPDATE logins SET session = NULL, status = ? WHERE nonce_hash = ? AND status <> ? AND session IS NOT NULL')
-    .bind('used', row.nonce_hash, 'used').run();
+  // Ikki parallel poll bir sessiyani ikki marta ololmasin: atomar da'vo va binding check.
+  const claimed = await db.prepare('UPDATE logins SET session = NULL, status = ? WHERE nonce_hash = ? AND status <> ? AND session IS NOT NULL AND binding = ?')
+    .bind('used', row.nonce_hash, 'used', row.binding).run();
   if (Number(claimed && claimed.meta && claimed.meta.changes != null ? claimed.meta.changes : 1) !== 1) {
     return json(409, { ok: false, status: 'used', error: 'Bu kalit allaqachon ishlatilgan' });
   }
@@ -545,24 +587,43 @@ async function mobileConfig(env) {
 
 async function mobileStart(req, env, now) {
   const db = env.DB;
+  await ensureLoginBinding(db);
   if (await limited(db, 'mstart:' + ipOf(req), 30, 3600000, now)) return json(429, { ok: false, error: 'juda ko\'p urinish, keyinroq' });
+  let b; try { b = await readBody(req, 4096); } catch { return json(400, { ok: false, error: 'json emas' }); }
+  const deviceId = str(b.deviceId, 80).trim();
+  const deviceKey = String(b.deviceKey || '');
+  if (deviceId.length < 8 || deviceKey.length < 16 || deviceKey.length > 256) return json(400, { ok: false, error: 'deviceId va deviceKey kerak' });
   const bot = await loginBotName(env);
   if (!bot) return json(503, { ok: false, error: 'Kirish boti hali sozlanmagan. Kod bilan ulaning.' });
+  const binding = { deviceId, deviceKeyHash: await sha256('mobile-device:' + deviceKey) };
+  const existing = await sessionOf(req, db, now);
+  if (existing) { binding.ownerTg = existing.tgId; binding.authenticated = true; }
   const nonce = randomToken(24);
   await db.prepare('DELETE FROM logins WHERE expires_at < ?').bind(now).run();
-  await db.prepare('INSERT INTO logins (nonce_hash, bot_id, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await mobileKey(nonce), 'mobile', 'wait', now, now + LOGIN_TTL).run();
+  await db.prepare('INSERT INTO logins (nonce_hash, bot_id, status, binding, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').bind(await mobileKey(nonce), 'mobile', 'wait', JSON.stringify(binding), now, now + LOGIN_TTL).run();
   return json(200, { ok: true, nonce, bot, check: await checkCode(nonce), url: `https://t.me/${bot}?start=m_${nonce}`, tgUrl: `tg://resolve?domain=${bot}&start=m_${nonce}`, expiresAt: now + LOGIN_TTL });
 }
 
 async function mobilePoll(req, env, url, now) {
   const db = env.DB;
+  await ensureLoginBinding(db);
   if (await limited(db, 'mpoll:' + ipOf(req), 240, 60000, now)) return json(429, { ok: false, status: 'slow', error: 'juda tez, biroz kuting' });
   const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await mobileKey(String(url.searchParams.get('nonce') || ''))).first();
   if (!row || row.bot_id !== 'mobile' || row.expires_at < now) return json(410, { ok: false, status: 'expired' });
+  const binding = parse(row.binding, {});
+  const deviceId = String(url.searchParams.get('deviceId') || '');
+  const deviceKey = String(req.headers.get('x-device-key') || '');
+  if (!binding.deviceId || !binding.deviceKeyHash || binding.deviceId !== deviceId || deviceKey.length < 16
+    || binding.deviceKeyHash !== await sha256('mobile-device:' + deviceKey)) return json(403, { ok: false, status: 'forbidden', error: 'Mobile device proof’i mos emas' });
+  if (!binding.authenticated) {
+    const proof = String(url.searchParams.get('proof') || req.headers.get('x-mobile-proof') || '');
+    if (!binding.pollHash || !proof || binding.pollHash !== await sha256('mobile-poll:' + proof)) return json(403, { ok: false, status: 'forbidden', error: 'Telegram’dagi private poll proof’i kerak' });
+  }
+  if (binding.ownerTg && row.tg_id && String(binding.ownerTg) !== String(row.tg_id)) return json(403, { ok: false, status: 'forbidden', error: 'Mobile account mos emas' });
   if (row.status === 'wait' || row.status === 'busy') return json(200, { ok: true, status: 'wait' });
   if (row.status === 'denied') return json(403, { ok: false, status: 'denied', error: 'Kirish rad etildi' });
   if (!row.session) return json(410, { ok: false, status: 'used' });
-  const claimed = await db.prepare('UPDATE logins SET session = NULL, status = ? WHERE nonce_hash = ? AND status <> ? AND session IS NOT NULL').bind('used', row.nonce_hash, 'used').run();
+  const claimed = await db.prepare('UPDATE logins SET session = NULL, status = ? WHERE nonce_hash = ? AND status <> ? AND session IS NOT NULL AND binding = ?').bind('used', row.nonce_hash, 'used', row.binding).run();
   if (Number(claimed && claimed.meta && claimed.meta.changes != null ? claimed.meta.changes : 1) !== 1) return json(409, { ok: false, status: 'used', error: 'Bu kalit allaqachon ishlatilgan' });
   const acc = await getAccount(db, row.tg_id);
   const links = await db.prepare('SELECT * FROM links WHERE tg_id = ? ORDER BY state_at DESC').bind(String(row.tg_id)).all();
@@ -590,6 +651,14 @@ async function mobileHook(req, env, now) {
     const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await mobileKey(nonce)).first();
     if (!row || row.bot_id !== 'mobile' || row.expires_at < now) { await say(m.chat.id, '⌛ Kirish kaliti eskirgan. Ilovada «Telegram orqali kirish»ni qayta bosing.'); return json(200, { ok: true }); }
     if (row.status !== 'wait') { await say(m.chat.id, 'Bu kirish so\'rovi allaqachon ishlatilgan. Ilovada qayta boshlang.'); return json(200, { ok: true }); }
+    const binding = parse(row.binding, {});
+    if (!binding.deviceId || !binding.deviceKeyHash) { await say(m.chat.id, '⌛ Mobile device proof’i yo‘q. Ilovada qayta boshlang.'); return json(200, { ok: true }); }
+    if ((binding.ownerTg && String(binding.ownerTg) !== String(m.from.id)) || (binding.chatId && String(binding.chatId) !== String(m.chat.id))) {
+      await say(m.chat.id, '⛔ Bu pairing so‘rovi boshqa Telegram foydalanuvchisi yoki chat’ga tegishli.'); return json(200, { ok: true });
+    }
+    binding.ownerTg = String(m.from.id);
+    binding.chatId = String(m.chat.id);
+    await db.prepare('UPDATE logins SET binding = ? WHERE nonce_hash = ? AND status = ?').bind(JSON.stringify(binding), row.nonce_hash, 'wait').run();
     await say(m.chat.id, `📱 Telefondagi <b>Makhsudov AI Agent</b> ilovasi hisobingizga kirmoqchi.\n\nIlovada ko'rinayotgan kod: <b>${await checkCode(nonce)}</b>\n\nKod bir xil bo'lsa va ilovani o'zingiz ochgan bo'lsangiz, tasdiqlang. Boshqa birov yuborgan havola bo'lsa, <b>rad eting</b>.`, {
       reply_markup: { inline_keyboard: [[{ text: '✅ Ha, bu menman', callback_data: 'mc:' + nonce }, { text: '✖️ Rad etish', callback_data: 'mx:' + nonce }]] },
     });
@@ -608,9 +677,23 @@ async function mobileHook(req, env, now) {
     const row = await db.prepare('SELECT * FROM logins WHERE nonce_hash = ?').bind(await mobileKey(nonce)).first();
     if (!row || row.bot_id !== 'mobile' || row.expires_at < now) { await answer('Kalit eskirgan'); await edit('⌛ Kirish kaliti eskirgan. Ilovada qayta boshlang.'); return json(200, { ok: true }); }
     // atomar da'vo: so'rov faqat bir marta tasdiqlanadi
+    const binding = parse(row.binding, {});
+    if (!binding.deviceId || !binding.deviceKeyHash || !binding.ownerTg || !binding.chatId
+      || String(binding.ownerTg) !== String(cb.from.id) || String(binding.chatId) !== String(chat)) {
+      await answer('Bu so‘rov boshqa foydalanuvchi yoki chat’ga tegishli'); return json(200, { ok: true });
+    }
     const claimed = await db.prepare('UPDATE logins SET status = ? WHERE nonce_hash = ? AND status = ?').bind(accept ? 'busy' : 'denied', row.nonce_hash, 'wait').run();
     if (Number(claimed && claimed.meta && claimed.meta.changes != null ? claimed.meta.changes : 1) !== 1) { await answer('Allaqachon bajarilgan'); return json(200, { ok: true }); }
     if (!accept) { await answer('Rad etildi'); await edit('✖️ Kirish rad etildi.'); return json(200, { ok: true }); }
+    if (!binding.authenticated) {
+      const pollSecret = randomToken(32);
+      binding.pollHash = await sha256('mobile-poll:' + pollSecret);
+      await db.prepare('UPDATE logins SET binding = ? WHERE nonce_hash = ?').bind(JSON.stringify(binding), row.nonce_hash).run();
+      const proofUrl = `${new URL(req.url).origin}/open?nonce=${encodeURIComponent(nonce)}&proof=${encodeURIComponent(pollSecret)}`;
+      await say(chat, `🔑 Telefonni ulash proof’i: <code>${pollSecret}</code>\n\nFaqat sizing Telegram chat’ingizda ko'rinadi. Ilovada shu proof’ni kiriting yoki pastdagi tugmani bosing.`, {
+        reply_markup: { inline_keyboard: [[{ text: '🔑 Ilovaga ulash', url: proofUrl }]] },
+      });
+    }
     const user = { id: String(cb.from.id), first_name: str(cb.from.first_name, 64), last_name: str(cb.from.last_name, 64), username: str(cb.from.username, 64) };
     const { account, isNew } = await upsertAccount(db, user, now);
     // Bu odam egasi bo'lgan kompyuterlar hisobga ulanadi (Mini App'dagi kabi, lekin menyu tugmasisiz)
@@ -636,11 +719,19 @@ async function mobileSetup(req, env) {
 }
 
 /** Ilovaga qaytish sahifasi: botdagi tugma shu yerga olib keladi, u ilovani ochadi. */
-function openPage() {
+function openPage(rawUrl = '') {
+  let target = 'makhsudov://pair';
+  try {
+    const u = new URL(rawUrl);
+    if (u.searchParams.get('nonce') && u.searchParams.get('proof')) target += `?nonce=${encodeURIComponent(u.searchParams.get('nonce'))}&proof=${encodeURIComponent(u.searchParams.get('proof'))}`;
+  } catch { /* proof’siz oddiy ochilish */ }
+  const attr = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const intent = `intent://pair${target.includes('?') ? target.slice(target.indexOf('?')) : ''}#Intent;scheme=makhsudov;package=uz.makhsudov.agents.mobile;end`;
+  const intentAttr = intent.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const html = '<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<meta http-equiv="refresh" content="0;url=makhsudov://pair"><title>Makhsudov AI Agent</title></head>'
+    + `<meta http-equiv="refresh" content="0;url=${attr}"><title>Makhsudov AI Agent</title></head>`
     + '<body><h2>Makhsudov AI Agent</h2><p>Ilova ochilmasa, tugmani bosing:</p>'
-    + '<p><a href="intent://pair#Intent;scheme=makhsudov;package=uz.makhsudov.agents.mobile;end"><b>Ilovani ochish</b></a></p></body></html>';
+    + `<p><a href="${intentAttr}"><b>Ilovani ochish</b></a></p></body></html>`;
   return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; base-uri 'none'; form-action 'none'", ...SEC } });
 }
 
@@ -843,7 +934,7 @@ export async function accountsRoute(req, env, url, now) {
   if (p === '/api/mobile/poll') return req.method === 'GET' ? mobilePoll(req, env, url, now) : json(405, { ok: false });
   if (p === '/api/mobile/setup') return req.method === 'POST' ? mobileSetup(req, env) : json(405, { ok: false });
   if (p === '/api/tg/hook') return req.method === 'POST' ? mobileHook(req, env, now) : json(405, { ok: false });
-  if (p === '/open') return req.method === 'GET' ? openPage() : json(405, { ok: false });
+  if (p === '/open') return req.method === 'GET' ? openPage(req.url) : json(405, { ok: false });
   if (p === '/api/app/auth') return req.method === 'POST' ? appAuth(req, env, now) : json(405, { ok: false });
   if (p === '/api/live/request') return liveRequest(req, env, now);
   if (p === '/api/live/poll') return livePoll(req, env, url, now);

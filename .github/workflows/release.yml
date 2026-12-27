@@ -59,17 +59,31 @@ jobs:
             node bot/test/activity-test.js
             node bot/test/live-approval-test.js
             node bot/test/brain-test.js
+            node bot/test/departments-test.js
             node bot/test/workflow-test.js
             node bot/test/sidecar-guard-env-test.js
             node server/admin/live-test.js
             node server/admin/test.js
             node server/cloud/test.js
             node app/account-files.test.js
+            node app/instagram-service.test.js
+            node app/instagram-config.test.js
+            node app/instagram-renderer.test.js
+            node app/media-protocol.test.js
             node app/account-chat.test.js
+            node app/account-shelf.test.js
+            node app/account-cloud.test.js
+            node app/account-rich.test.js
+            node app/account-attach.test.js
+            node app/account-outbox.test.js
             node app/account-connection.test.js
             node app/account-auth.test.js
             node app/media-studio.test.js
             node app/agents-dossier.test.js
+            node app/chat-departments.test.js
+            node app/office-ui.test.js
+            node app/office-model.test.js
+            node bot/test/panel-visual-test.js
             node app/settings-pro.test.js
             node app/setup-autopilot.test.js
             node app/updates.test.js
@@ -128,8 +142,22 @@ jobs:
       - name: ZIP (setup.exe + O'QING.txt)
         run: node deploy/make-release-zip.js
 
+      - name: Avval chiqarilgan versiya fayllarini saqlash
+        if: github.ref_type == 'tag'
+        id: existing
+        uses: actions/github-script@v7
+        with:
+          script: |
+            try {
+              const {data} = await github.rest.repos.getReleaseByTag({...context.repo, tag: process.env.RELEASE_TAG});
+              return !data.draft && data.assets.some(asset => asset.name === 'update-manifest.json');
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              return false;
+            }
+
       - name: Releases'ga joylash
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && steps.existing.outputs.result != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}

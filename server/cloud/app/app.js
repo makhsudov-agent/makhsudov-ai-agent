@@ -109,7 +109,11 @@
     }
     setupTelegram();
     if (!tg || !tg.initData) return gate('Bu ilova Telegram ichida ochiladi: botingizdagi «Boshqaruv» tugmasini bosing.', true);
-    if (loginNonce && !store('get', 'mk_done_' + loginNonce, true)) return confirmLogin();
+    if (loginNonce && !store('get', 'mk_done_' + loginNonce, true)) {
+      const approved = await confirmBox('Kompyuterdagi dastur hisobingizga kirishga ruxsat berasizmi? Faqat siz ochgan havolani tasdiqlang.');
+      if (!approved) return gate('Kirish rad etildi. Hech qanday sessiya yaratilmadi.', true);
+      return confirmLogin();
+    }
     try {
       if (inst) {
         const d = await authByInstance();
@@ -126,7 +130,7 @@
     gate('Kirish tasdiqlanmoqda…');
     let d;
     try {
-      const r = await fetch('/api/login/confirm', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce: loginNonce, initData: tg.initData }) });
+      const r = await fetch('/api/login/confirm', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce: loginNonce, initData: tg.initData, confirm: true }) });
       d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || 'Kirish rad etildi');
     } catch (e) { haptic('err'); return gate(e.message, true); }

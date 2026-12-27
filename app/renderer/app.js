@@ -113,9 +113,15 @@ function switchView(viewName) {
     if (viewName === 'account') AccountChat.activate();
     else AccountChat.deactivate();
   }
+  if (typeof InstagramView !== 'undefined') {
+    if (viewName === 'instagram') InstagramView.activate();
+    else InstagramView.deactivate();
+  }
 
   if (typeof BrainView !== 'undefined') { if (viewName === 'brain') BrainView.activate(); else BrainView.deactivate(); }
   if (typeof UpgradeStudio !== 'undefined') { if (viewName === 'upgrade') UpgradeStudio.activate(); else UpgradeStudio.deactivate(); }
+  if (typeof ApkReader !== 'undefined') { if (viewName === 'apk') ApkReader.activate(); else ApkReader.deactivate(); }
+  if (typeof AndroidApps !== 'undefined') { if (viewName === 'android') AndroidApps.activate(); else AndroidApps.deactivate(); }
 
   if (viewName === 'chat' && typeof Chat !== 'undefined') Chat.onShow();
   if (viewName === 'ofis') renderOfficeCanvas();
@@ -1378,6 +1384,9 @@ const COMMANDS = [
   { id: 'view:voice', title: 'Ovozli xabar', desc: 'Mikrofon orqali gapiring va ovozli topshiriq bering', icon: '🎙️', cat: 'Bo\'limlar', action: () => switchView('voice') },
   { id: 'view:call', title: 'Qo\'ng\'iroqlar', desc: 'Sardor bilan jonli telefon va audio muloqot', icon: '📞', cat: 'Bo\'limlar', action: () => switchView('call') },
   { id: 'view:account', title: 'Agent hisobi (Telegram)', desc: 'Agent hisobingiz suhbatlar va xabar yuborish', icon: '✈️', cat: 'Bo\'limlar', action: () => switchView('account') },
+  { id: 'view:instagram', title: 'Instagram Desktop Studio (rasmiy API)', desc: 'Lenta, Reels, Stories, Carousel, Publish Studio, statistika va lokal arxiv', icon: '📷', cat: 'Bo\'limlar', action: () => switchView('instagram') },
+  { id: 'view:apk', title: 'Android · APK tahlili', desc: 'Hajm cheklovisiz lokal APK manifesti, ruxsatlar, DEX, resurslar va imzo (ZIP64)', icon: '📦', cat: 'Bo\'limlar', action: () => switchView('apk') },
+  { id: 'view:android', title: 'Android (Runtime & APK)', desc: 'APK o‘rnatish, ilovalar kutubxonasi va agent ichidagi Android ekrani', icon: '🤖', cat: 'Bo\'limlar', action: () => switchView('android') },
   { id: 'view:brain', title: 'Ikkinchi miya', desc: 'ChatGPT, Claude va Gemini bilimi, Obsidian va agent xotirasi', icon: '🧠', cat: 'Bo\'limlar', action: () => switchView('brain') },
   { id: 'view:upgrade', title: 'Upgrade Studio (Ega)', desc: 'Faqat Telegram egasi tasdig\'i bilan ayrı AI chat va engine kollaboratsiyasi', icon: '🛠️', cat: 'Bo\'limlar', action: () => switchView('upgrade') },
   { id: 'view:agents', title: 'Agentlar', desc: '8 ta mutaxassis profili va ixtisosliklari', icon: '🤖', cat: 'Bo\'limlar', action: () => switchView('agents') },

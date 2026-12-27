@@ -6,6 +6,17 @@
  */
 (function () {
   // Bot ulanmagan paytdagi asos: bot/lib/agents.js dagi standart qiymatlar.
+  const DEPARTMENT_BY_AGENT = {
+    jarvis: ['core', 'AI yadrosi'],
+    kibriddin: ['management', 'Boshqaruv bo’limi'],
+    reception: ['reception', 'Qabulxona bo’limi'],
+    peter: ['architecture', 'Arxitektura bo’limi'],
+    mark: ['design', 'Dizayn bo’limi'],
+    jackson: ['engineering', 'Muhendislik bo’limi'],
+    tester: ['quality', 'Sifat va xavfsizlik bo’limi'],
+    'abbos-marketing': ['media', 'Media va taqdimot bo’limi'],
+    gemini: ['cognitive', 'Kognitiv tahlil bo’limi'],
+  };
   const BASE = [
     { key: 'jarvis', name: 'JARVIS', role: 'Oliy Boshqaruvchi', title: 'Chief Autonomous Intelligence & Lead Systems Architect', icon: '🧠', color: '#06b6d4' },
     { key: 'kibriddin', name: 'Sardor', role: 'Boshqaruvchi', title: 'Bosh Boshqaruvchi & Executive PM', icon: '👔', color: '#6366f1' },
@@ -16,7 +27,10 @@
     { key: 'tester', name: 'Tester', role: 'Tekshiruvchi', title: 'QA & Kiberxavfsizlik Skaneri', icon: '🧪', color: '#f59e0b' },
     { key: 'abbos-marketing', name: 'Abbos Marketing', role: 'Taqdimot', title: 'Media & Pitch Deck Direktori', icon: '📊', color: '#db2777' },
     { key: 'gemini', name: 'Gemini Core', role: 'Kognitiv AI', title: 'Bosh Kognitiv AI Maslahatchi', icon: '⚡', color: '#38bdf8' },
-  ];
+  ].map((a) => {
+    const d = DEPARTMENT_BY_AGENT[a.key];
+    return d ? { ...a, department: d[0], departmentName: d[1] } : a;
+  });
   const CACHE_KEY = 'mk.agents.v1';
   const esc = (v) => (typeof escapeHtml === 'function' ? escapeHtml(String(v ?? '')) : String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const str = (v, n = 400) => String(v ?? '').slice(0, n);
@@ -28,6 +42,8 @@
     return {
       key: str(a.key, 40), name: str(a.name || a.key, 60), role: str(a.role, 60), title: str(a.title, 120),
       icon: str(a.icon, 8), color: color(a.color, '#6366f1'), motto: str(a.motto, 240), bio: str(a.bio, 600),
+      department: str(a.department || DEPARTMENT_BY_AGENT[a.key]?.[0] || '', 40),
+      departmentName: str(a.departmentName || DEPARTMENT_BY_AGENT[a.key]?.[1] || '', 80),
       skills: list(a.skills), tools: list(a.tools), badge: str(a.badge, 60),
       voice: a.voice && typeof a.voice === 'object' ? { name: str(a.voice.name, 60), style: str(a.voice.style, 80) } : null,
     };
@@ -78,7 +94,7 @@
       else if (a.key === 'kibriddin' && cur) { status = 'busy'; now = steps.length ? `Jamoani boshqaryapti: ${str(cur.text, 120)}` : `Rejalashtirmoqda: ${str(cur.text, 120)}`; }
       else if (a.key === 'reception' && live && s.chat) { status = 'busy'; now = 'Suhbatga javob yozmoqda'; }
       else if (last) { status = last.status === 'error' ? 'error' : 'done'; now = last.desc || ''; }
-      return { ...a, runs, ok, ms, lastAt, status, now: str(now, 200) };
+      return { ...a, live, runs, ok, ms, lastAt, status, now: str(now, 200) };
     });
     const done = history.filter((h) => h.status === 'done').length;
     return {
@@ -100,7 +116,7 @@
       if (filter === 'busy' && r.status !== 'busy') return false;
       if (filter === 'idle' && r.status === 'busy') return false;
       if (!q) return true;
-      return [r.name, r.role, r.title, r.key, r.bio, ...(r.skills || [])].join(' ').toLocaleLowerCase('uz').includes(q);
+      return [r.name, r.role, r.title, r.key, r.bio, r.departmentName, ...(r.skills || [])].join(' ').toLocaleLowerCase('uz').includes(q);
     });
     if (sort === 'runs') out = out.slice().sort((a, b) => b.runs - a.runs || b.ms - a.ms);
     else if (sort === 'recent') out = out.slice().sort((a, b) => (b.status === 'busy') - (a.status === 'busy') || b.lastAt - a.lastAt);
@@ -129,6 +145,12 @@
 
   const STATUS = { busy: 'Ishlayapti', done: 'Bosqich tayyor', error: 'Xato bilan qaytdi', idle: "Bo'sh" };
   const officeHas = (key) => typeof Office !== 'undefined' && typeof Office.has === 'function' && Office.has(key);
+  const initials = (name) => {
+    const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+    return `${[...(words[0] || 'A')][0] || 'A'}${[...(words[1] || '')][0] || ''}`;
+  };
+  const avatarHTML = (r) => `<span class="adc-avatar ad-avatar" data-agent-avatar="${esc(r.key)}" data-agent="${esc(r.key)}" data-name="${esc(r.name)}" data-color="${esc(r.color)}" style="--avatar-c:${esc(r.color)}" aria-hidden="true">${esc(initials(r.name))}</span>`;
+  const hydrateAvatars = (root) => window.StudioIcons?.hydrateAvatars?.(root);
 
   function card(r) {
     const open = ui.open.has(r.key);
@@ -136,16 +158,18 @@
     const skills = r.skills || [];
     const shownSkills = open ? skills : skills.slice(0, 4);
     const more = skills.length - shownSkills.length;
-    const role = [r.role, r.title].filter(Boolean).join(' · ');
+    const statusText = r.live === false ? 'Kesh' : STATUS[r.status];
     return `
-      <article class="ad-card is-${r.status}" data-key="${esc(r.key)}" style="--ad-c:${esc(r.color)}">
+      <article class="ad-card is-${r.status}${r.live === false ? ' is-offline' : ''}" data-key="${esc(r.key)}" style="--ad-c:${esc(r.color)}">
         <header class="ad-head">
-          <div class="ad-avatar-wrap"><div class="adc-avatar" data-agent="${esc(r.key)}">${esc(r.icon || '🤖')}</div><span class="ad-dot" aria-hidden="true"></span></div>
+          <div class="ad-avatar-wrap">${avatarHTML(r)}<span class="ad-avatar-orbit" aria-hidden="true"></span><span class="ad-dot" aria-hidden="true"></span></div>
           <div class="ad-id">
             <div class="ad-name">${esc(r.name)}</div>
-            <div class="ad-role" title="${esc(role)}">${esc(role)}</div>
+            <div class="ad-role" title="${esc(r.role)}">${esc(r.role)}</div>
+            ${r.departmentName ? `<div class="ad-department">${esc(r.departmentName)}</div>` : ''}
+            ${r.title ? `<div class="ad-title" title="${esc(r.title)}">${esc(r.title)}</div>` : ''}
           </div>
-          <span class="ad-pill ${r.status}">${STATUS[r.status]}</span>
+          <span class="ad-pill ${r.status}">${esc(statusText)}</span>
         </header>
         ${r.now ? `<div class="ad-now ${r.status}"><span class="ad-now-dot" aria-hidden="true"></span><span>${esc(r.now)}</span></div>` : ''}
         ${r.motto ? `<p class="ad-motto">${esc(r.motto)}</p>` : ''}
@@ -163,9 +187,9 @@
           ${r.badge ? `<div class="ad-kv"><span>Daraja</span><b>${esc(r.badge)}</b></div>` : ''}
         </div>` : ''}
         <footer class="ad-actions">
-          <button type="button" class="btn small primary" data-ad="task">Topshiriq berish</button>
-          ${officeHas(r.key) ? `<button type="button" class="btn small" data-ad="office">Ofisda ko'rish</button>` : ''}
-          <button type="button" class="btn small ad-ghost" data-ad="more" aria-expanded="${open}">${open ? 'Yig\'ish' : 'Batafsil'}</button>
+          <button type="button" class="btn small primary" data-ad="task" aria-label="${esc(r.name)}ga topshiriq berish">Topshiriq berish</button>
+          ${officeHas(r.key) ? `<button type="button" class="btn small" data-ad="office" aria-label="${esc(r.name)}ni virtual ofisda ko'rish">Ofisda ko'rish</button>` : ''}
+          <button type="button" class="btn small ad-ghost" data-ad="more" aria-expanded="${open}" aria-label="${esc(r.name)} haqida batafsil">${open ? 'Yig\'ish' : 'Batafsil'}</button>
         </footer>
       </article>`;
   }
@@ -177,8 +201,10 @@
       box.innerHTML = `<div class="ad-offline">Bot hozir ishlamayapti. Jonli holat va ish statistikasi bot ishga tushgach shu yerda chiqadi.</div>`;
       return;
     }
+    const departmentCount = new Set(m.agents.map((a) => a.department).filter(Boolean)).size;
     const cells = [
       ['Jamoa', `${m.agents.length} agent`],
+      ["AI bo'limlari", departmentCount || '—'],
       ['Hozir ishlayapti', m.busy],
       ['Navbatda', m.queue],
       ["So'nggi ishlar", m.histTotal ? `${m.histDone} tayyor · ${m.histFailed} xato` : '—'],
@@ -202,7 +228,9 @@
     if (count) count.textContent = `${m.agents.length} ta agent`;
     const busy = $id('agentsBusyChip');
     if (busy) { busy.hidden = !m.busy; busy.textContent = `${m.busy} tasi ishlayapti`; }
+    grid.classList.toggle('is-offline', !m.live);
     grid.innerHTML = rows.map(card).join('');
+    hydrateAvatars(grid);
     const empty = $id('agentsEmpty');
     if (empty) empty.hidden = rows.length > 0;
   }

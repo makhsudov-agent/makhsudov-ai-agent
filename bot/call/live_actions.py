@@ -69,6 +69,14 @@ ALIASES = {
 MAX_FILE_BYTES = 50 * 1024 * 1024
 
 
+VIEW_ONCE = 0x7FFFFFFF  # Telegram: bir marta ochiladigan media
+
+
+def is_person(entity: Any) -> bool:
+    """Shaxsiy chat (bot, guruh, kanal va «Saqlangan xabarlar» emas)."""
+    return type(entity).__name__ in {"User", "InputPeerUser", "InputPeerUserFromMessage"} and not (getattr(entity, "bot", False) or getattr(entity, "is_self", False))
+
+
 class LiveActionError(Exception):
     """Foydalanuvchiga ko'rsatilishi mumkin bo'lgan xavfsiz xato."""
 
@@ -325,23 +333,29 @@ class LiveActions:
     async def _do_reply(self, body: dict[str, Any], entity: Any) -> dict[str, Any]:
         return await self._send(body, entity, reply_required=True)
 
-    async def _prepare_voice(self, files: list[str]) -> tuple[list[str], Path | None]:
+    async def _prepare_voice(self, files: list[str], trim: Any = None) -> tuple[list[str], Path | None]:
         """Telegram voice uchun OGG/Opus yaratadi; vaqtinchalik fayl cleanup qilinadi."""
         if len(files) != 1:
             raise LiveActionError("Voice message uchun bittagina audio fayl kerak", kind="media")
         source = files[0]
-        if Path(source).suffix.lower() == ".ogg":
+        if Path(source).suffix.lower() == ".ogg" and not trim:
             return files, None
-        output = await voice_note.to_opus(source, self.relay_dir)
+        output = await self._cut(voice_note.to_opus, source, trim)
         if output is None:
             raise LiveActionError("Ovoz OGG/Opusga aylantirilmadi: FFmpeg topilmadi yoki yozuv buzilgan", kind="media")
         return [str(output)], output
 
-    async def _prepare_round(self, files: list[str]) -> tuple[list[str], Path]:
+    async def _cut(self, convert: Any, source: str, trim: Any) -> Path | None:
+        try:
+            return await convert(source, self.relay_dir, trim)
+        except ValueError as exc:
+            raise LiveActionError(str(exc), kind="media") from None
+
+    async def _prepare_round(self, files: list[str], trim: Any = None) -> tuple[list[str], Path]:
         """Dumaloq video: 384x384 H.264. Telegram boshqa o'lchamni oddiy video qilib ko'rsatadi."""
         if len(files) != 1:
             raise LiveActionError("Dumaloq video uchun bittagina fayl kerak", kind="media")
-        output = await voice_note.to_round(files[0], self.relay_dir)
+        output = await self._cut(voice_note.to_round, files[0], trim)
         if output is None:
             raise LiveActionError("Dumaloq video tayyorlanmadi: FFmpeg topilmadi yoki yozuv buzilgan", kind="media")
         return [str(output)], output
@@ -363,6 +377,9 @@ class LiveActions:
         if kind in {"voice", "video_note"} and not files:
             raise LiveActionError("Ovozli yoki dumaloq xabar uchun yozuv fayli kerak", kind="media")
         scheduled = common["schedule"] is not None
+        once = _bool(body.get("viewOnce"), False)
+        if once and (kind not in {"voice", "video_note"} or scheduled or not is_person(entity)):
+            raise LiveActionError("Bir martalik yuborish faqat shaxsiy chatdagi ovozli va dumaloq xabar uchun, vaqt belgilanmagan holda ishlaydi", kind="media")
         kwargs = {
             "reply_to": common["reply_to"], "silent": common["silent"],
             "schedule": common["schedule"],
@@ -370,14 +387,16 @@ class LiveActions:
         if files:
             temporary = None
             if kind == "voice":
-                files, temporary = await self._prepare_voice(files)
+                files, temporary = await self._prepare_voice(files, body.get("trim"))
             elif kind == "video_note":
-                files, temporary = await self._prepare_round(files)
+                files, temporary = await self._prepare_round(files, body.get("trim"))
             try:
                 attributes = (await voice_note.voice_attributes(files[0]) if kind == "voice"
                               else await voice_note.round_attributes(files[0]) if kind == "video_note" else [])
                 if attributes:
                     kwargs["attributes"] = attributes
+                if once:
+                    kwargs["ttl"] = VIEW_ONCE
                 sent = await self.client.send_file(
                     entity, files if len(files) > 1 else files[0], caption=text or None,
                     voice_note=kind == "voice", video_note=kind == "video_note",

@@ -119,7 +119,7 @@ assert(helperSource.includes('expectedVersion'), 'helper kutilgan update versiya
 assert(mainSource.includes('expectedVersion: String(pendingUpdate.version'), 'main updater config expectedVersion uzatadi');
 
 // O'rnatishdan oldin hash qayta tekshiriladi, eski versiya taklif qilinmaydi, sinov (soxta) yangilanish yo'q
-const apply = mainSource.slice(mainSource.indexOf("ipcMain.handle('updater:apply'"));
+const apply = mainSource.slice(mainSource.indexOf("trustedIpcMain.handle('updater:apply'"));
 assert(apply.indexOf('verifyFileSha256') < apply.indexOf('spawn(') && apply.indexOf('updateBusyReason') < apply.indexOf('stopBotAndWait'));
 assert(/isNewerVersion\(manifest\.latestVersion, app\.getVersion\(\)\)/.test(mainSource));
 assert(!/simulate/i.test(rendererSource) && !/simulate/i.test(mainSource));

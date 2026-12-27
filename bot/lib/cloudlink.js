@@ -45,12 +45,13 @@ function instanceKey(keyFile) {
  * Kirishni boshlaydi: bulutdan bir martalik kalit oladi va egasiga o'z botidan «🔑 Kirish» tugmasini yuboradi.
  * Tugma Mini App'ni ochadi, Telegram foydalanuvchini tasdiqlaydi, dastur pollLogin bilan sessiyani o'zi oladi.
  */
-async function startLogin({ base, botToken, ownerId, product = 'Makhsudov AI Agent', fetchImpl = fetch }) {
+async function startLogin({ base, botToken, ownerId, product = 'Makhsudov AI Agent', instanceId, instanceKey, fetchImpl = fetch }) {
   const botId = String(botToken || '').split(':')[0];
   if (!/^\d{3,15}$/.test(botId)) throw new Error('Bot tokeni kiritilmagan');
   if (!/^\d{1,15}$/.test(String(ownerId || ''))) throw new Error('Telegram ID aniqlanmagan: avval Telegramda botingizni oching va «Start» (Boshlash) tugmasini bosing');
+  if (!/^[0-9a-f-]{36}$/i.test(String(instanceId || '')) || !/^[0-9a-f]{64}$/i.test(String(instanceKey || ''))) throw new Error('Linked desktop instance kaliti kerak');
   const r = await fetchImpl(base.replace(/\/+$/, '') + '/api/login/start', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ botId }), signal: AbortSignal.timeout(15000),
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-instance-key': instanceKey }, body: JSON.stringify({ botId, ownerId: String(ownerId), instanceId }), signal: AbortSignal.timeout(15000),
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.nonce) throw new Error(d.error || `Server javob bermadi (HTTP ${r.status})`);
@@ -68,8 +69,11 @@ async function startLogin({ base, botToken, ownerId, product = 'Makhsudov AI Age
 }
 
 /** { status: 'wait'|'ok'|'expired'|'used', session?, isNew?, account? } */
-async function pollLogin({ base, nonce, fetchImpl = fetch }) {
-  const r = await fetchImpl(base.replace(/\/+$/, '') + '/api/login/poll?nonce=' + encodeURIComponent(nonce), { signal: AbortSignal.timeout(15000) });
+async function pollLogin({ base, nonce, instanceId, instanceKey, fetchImpl = fetch }) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(instanceId || '')) || !/^[0-9a-f]{64}$/i.test(String(instanceKey || ''))) throw new Error('Linked desktop instance kaliti kerak');
+  const r = await fetchImpl(base.replace(/\/+$/, '') + '/api/login/poll?nonce=' + encodeURIComponent(nonce) + '&instanceId=' + encodeURIComponent(instanceId), {
+    headers: { 'x-instance-key': instanceKey }, signal: AbortSignal.timeout(15000),
+  });
   const d = await r.json().catch(() => ({}));
   if (r.status === 410) return { status: d.status || 'expired' };
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);

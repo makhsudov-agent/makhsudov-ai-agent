@@ -337,6 +337,32 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
 .inbox-item .hd { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
 .inbox-item .who { font-weight: 650; } .inbox-item .src { font-size: 11.5px; color: var(--muted); }
 .inbox-item .tx { font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
+/* Professional agent visual layer: pixel sahna funksiyasi saqlanadi */
+.agent .avatar, .agst-av, .agent-modal-avatar { color: var(--c, var(--accent)); }
+.agent .avatar svg, .agst-av svg, .agent-modal-avatar svg {
+  display: block; width: 28px; height: 28px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.agst-av svg { width: 30px; height: 30px; }
+.agent-modal-avatar svg { width: 32px; height: 32px; }
+.hq-header { align-items: flex-start; }
+.hq-title { flex-direction: column; align-items: flex-start; gap: 4px; }
+.hq-title h2 { font-size: 20px; letter-spacing: -.02em; }
+.hq-actions .btn { min-height: 34px; }
+.pix-viewport { border: 1px solid color-mix(in srgb, var(--ring) 80%, var(--accent) 12%); border-radius: 18px; box-shadow: 0 18px 44px -28px rgba(0,0,0,.65); }
+.pix-canvas-wrap { background: radial-gradient(circle at 50% 35%, #34415b, #202839 75%); }
+.pix-hud-badge { border-radius: 10px; background: rgba(15,23,42,.82); }
+.legend { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.agent, .agst { border-radius: 17px; }
+.agent .avatar, .agst-av, .agent-modal-avatar { box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 7px 18px -12px var(--c, var(--accent)); }
+@media (max-width: 600px) {
+  .hq-actions { width: 100%; }
+  .hq-title h2 { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view.on, .agent, .agst, .agent .avatar, .agent[data-status="working"] .bars i, .office svg path.on { animation: none !important; transition: none !important; }
+  .agent:hover, .agst:hover, .agent:hover .avatar { transform: none; }
+}
 </style>
 </head>
 <body>
@@ -755,6 +781,33 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
   }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 
+  // Veb-panel agent avatar'lari desktop SVG ikonka tizimiga mos.
+  var PANEL_AGENT_PATHS = {
+    jarvis: 'M9.5 4.5 4.5 5.5A3.5 3.5 0 0 0 4 14.5 3.5 3.5 0 0 0 8 20h1.5V4.5zM14.5 4.5a3.5 3.5 0 0 1 5.8 1.2A3.5 3.5 0 0 1 20 14.5a3.5 3.5 0 0 1-4 5.5h-1.5V4.5zM9.5 9h5M9.5 14h5',
+    kibriddin: 'M4 18h16M4 15 3 6l5 4 4-6 4 6 5-4-1 9z',
+    boss: 'M4 18h16M4 15 3 6l5 4 4-6 4 6 5-4-1 9z',
+    reception: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4.4 3.6-8 8-8s8 3.6 8 8',
+    peter: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+    mark: 'M12 3l6 9-2.500 6h-7L6 12zM12 3v7M12 12.500a1.500 1.500 0 1 0 0-.01M9 21h6',
+    jackson: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+    tester: 'M12 3l8 3v5c0 5-3.500 8.500-8 10-4.500-1.500-8-5-8-10V6zM8.500 12l2.500 2.500 4.500-5',
+    'abbos-marketing': 'M4 20h16M6 20v-5M11 20v-8M16 20v-6M4 10l5-4 3 2 7-5M15 3h4v4',
+    gemini: 'M13 2 3 14h9l-1 8 10-12h-9z',
+    akkaunt: 'M21 3 3 11l7 3 3 7zM10 14 21 3',
+    spark: 'M11 3c.800 5 2.500 7 8 8-5.500 1-7.200 3-8 8-.800-5-2.500-7-8-8 5.500-1 7.200-3 8-8zM19 3v4M17 5h4'
+  };
+  function panelAvatarIcon(key) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'panel-agent-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', PANEL_AGENT_PATHS[key] || PANEL_AGENT_PATHS.spark);
+    svg.appendChild(path);
+    return svg;
+  }
+
   var S = null, offset = 0, logs = [], MAXLOG = 400;
   var openTrees = {};
   var activeAgentKey = null;
@@ -1105,8 +1158,11 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
     var info = null;
     (S && S.agents || []).forEach(function(a) { if (a.key === key) info = a; });
     if (!info) return;
-    $('#agentModalAvatar').textContent = info.icon || '👔';
-    $('#agentModalAvatar').style.borderColor = info.color || 'var(--accent)';
+    var modalAvatar = $('#agentModalAvatar');
+    clear(modalAvatar);
+    modalAvatar.appendChild(panelAvatarIcon(key));
+    modalAvatar.style.color = info.color || 'var(--accent)';
+    modalAvatar.style.borderColor = info.color || 'var(--accent)';
     $('#agentModalName').textContent = info.name;
     $('#agentModalRole').textContent = info.title || info.role;
     $('#agentModalDept').textContent = '🏢 ' + (info.dept || 'Bosh ofis');
@@ -1717,7 +1773,7 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
         return h('span', { class: 'skill-pill', text: s });
       });
       var el = h('article', { class: 'agent', 'data-key': a.key, 'data-status': 'idle', style: '--c: var(--s' + a.slot + ')', onclick: function() { openAgentModal(a.key); } },
-        h('div', { class: 'avatar', 'aria-hidden': 'true', text: a.icon }),
+        h('div', { class: 'avatar', 'aria-hidden': 'true' }, panelAvatarIcon(a.key)),
         h('div', { class: 'header-meta' },
           h('h3', null, a.name),
           h('p', { class: 'role', text: a.title || a.role }),
@@ -1934,7 +1990,7 @@ canvas#pix { display: block; image-rendering: pixelated; image-rendering: crisp-
       var card = h('div', { class: 'agst', style: '--c: var(--s' + a.slot + ');cursor:pointer', onclick: function(){ openAgentModal(a.key); } },
         h('div', null,
           h('div', { class: 'agst-head' },
-            h('div', { class: 'agst-av', text: a.icon }),
+            h('div', { class: 'agst-av' }, panelAvatarIcon(a.key)),
             h('div', { class: 'agst-info' },
               h('h3', null, a.name),
               h('div', { class: 'title', text: a.title || a.role }),

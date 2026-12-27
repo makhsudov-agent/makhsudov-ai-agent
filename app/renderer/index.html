@@ -7,7 +7,7 @@
     panel API main jarayon orqali (desktopAPI.panelApi). Iframe faqat lokal panelning sandbox'langan
     loyiha previewi (/p/...) uchun. Audio: data:/blob:. Inline style atributlari dizaynda ko'p ishlatilgan.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: tgmedia:; media-src 'self' data: blob: tgmedia:; font-src 'self' data:; connect-src 'none'; frame-src http://127.0.0.1:*; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: tgmedia: igmedia:; media-src 'self' data: blob: tgmedia: igmedia:; font-src 'self' data:; connect-src tgmedia:; frame-src http://127.0.0.1:*; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Makhsudov AI Agent · Boshqaruv Markazi</title>
   <link rel="stylesheet" href="style.css">
@@ -21,12 +21,23 @@
   <link rel="stylesheet" href="account-plus.css">
   <link rel="stylesheet" href="account-focus.css">
   <link rel="stylesheet" href="account-auth.css">
+  <link rel="stylesheet" href="account-player.css">
+  <link rel="stylesheet" href="account-media.css">
+  <link rel="stylesheet" href="account-settings.css">
+  <link rel="stylesheet" href="account-rich.css">
+  <link rel="stylesheet" href="account-cloud.css">
+  <link rel="stylesheet" href="account-look.css">
+  <link rel="stylesheet" href="account-shelf.css">
+  <link rel="stylesheet" href="instagram.css">
   <link rel="stylesheet" href="agents-dossier.css">
+  <link rel="stylesheet" href="office.css">
   <link rel="stylesheet" href="brain.css">
   <link rel="stylesheet" href="chat.css">
   <link rel="stylesheet" href="settings-home.css">
   <link rel="stylesheet" href="mac.css">
   <link rel="stylesheet" href="upgrade-studio.css">
+  <link rel="stylesheet" href="apk-reader.css">
+  <link rel="stylesheet" href="android.css">
 </head>
 <body>
 
@@ -98,6 +109,14 @@
           <span class="nav-icon">✈️</span> Agent hisobi
           <span class="nav-badge" id="navAccountBadge" style="display:none">Live</span>
         </button>
+        <button class="nav-item" data-view="instagram">
+          <span class="nav-icon ig-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg></span> Instagram
+          <span class="nav-badge">API</span>
+        </button>
+        <button class="nav-item" data-view="android">
+          <span class="nav-icon" aria-hidden="true">🤖</span> Android
+          <span class="nav-badge">Runtime</span>
+        </button>
         <button class="nav-item" data-view="call">
           <span class="nav-icon">📞</span> Qo'ng'iroqlar
           <span class="nav-badge alert" id="navCallBadge" style="display:none">Live</span>
@@ -125,6 +144,10 @@
         </button>
 
         <div class="nav-section-title">Tizim</div>
+        <button class="nav-item" data-view="apk">
+          <span class="nav-icon">📦</span> Android · APK
+          <span class="nav-badge">Cheksiz</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <span class="nav-icon">⚙️</span> Sozlamalar
         </button>
@@ -240,6 +263,18 @@
                   </div>
                   <select class="ch-sel" id="taskTargetAgent" title="Kimga yuboriladi">
                     <option value="all">🧑‍💻 Butun jamoa</option>
+                    <optgroup label="AI bo’limlari">
+                      <option value="core">🧠 AI yadrosi</option>
+                      <option value="management">👔 Boshqaruv bo’limi</option>
+                      <option value="reception">💁‍♀️ Qabulxona bo’limi</option>
+                      <option value="architecture">📝 Arxitektura bo’limi</option>
+                      <option value="design">🎨 Dizayn bo’limi</option>
+                      <option value="engineering">💻 Muhendislik bo’limi</option>
+                      <option value="quality">🧪 Sifat va xavfsizlik bo’limi</option>
+                      <option value="media">📊 Media va taqdimot bo’limi</option>
+                      <option value="cognitive">⚡ Kognitiv tahlil bo’limi</option>
+                      <option value="account">📱 Hisob va avtomatika bo’limi</option>
+                    </optgroup>
                     <option value="gemini">✨ Gemini</option>
                   </select>
                   <select class="ch-sel" id="taskStyleSelect" title="Ish uslubi: tezlik, sifat va token sarfi">
@@ -283,43 +318,88 @@
       </section>
 
       <!-- 2. VIEW: VIRTUAL PIXEL OFFICE -->
-      <section class="view-panel" id="view-ofis">
-        <div class="view-header">
-          <div>
-            <h2>🏢 <span class="teamName">Makhsudov agents</span> · Virtual ofis</h2>
-            <p>Jamoa jonli ishlaydi: kim kimga topshiriq beryapti, kim nima qilyapti. Sichqonchani ushlab otsangiz kamera o'sha tomonga aylanadi, qimirlatmay bosib tursangiz magnit tortadi, ikki marta bossangiz asl holatga qaytadi. Scroll (tepa, past, chap, o'ng) kamerani aylantiradi, pinch kattalashtiradi. Agentni bosib vazifa bering.</p>
+      <section class="view-panel office-view" id="view-ofis">
+        <div class="view-header office-header">
+          <div class="office-heading">
+            <div class="office-kicker"><span class="office-live-dot offline" id="officeConnectionDot" aria-hidden="true"></span><span id="officeConnectionText">Ulanish kutilmoqda</span><span class="office-kicker-separator">·</span><span id="officeLastUpdate">—</span></div>
+            <h2>Virtual AI ofis</h2>
+            <p><span class="teamName">Makhsudov agents</span> jamoasining ish markazi</p>
           </div>
-          <div class="header-actions">
-            <button class="btn small primary" id="btnOfficeDemo">▶ Namoyish</button>
-            <button class="btn small gold" id="btnOfficeGemini">⚡ Gemini Maslahatchi</button>
-            <button class="btn small" id="btnOfficeSound">🔕 Ovoz o'chiq</button>
-            <button class="btn small" id="btnOfficeFull">⛶ To'liq ekran</button>
+          <div class="header-actions office-actions">
+            <button type="button" class="btn small primary" id="btnOfficeCompose">Yangi vazifa</button>
+            <button type="button" class="btn small" id="btnOfficeDemo" aria-pressed="false">▶ Namoyish</button>
+            <button type="button" class="btn small gold" id="btnOfficeGemini">⚡ Gemini Maslahatchi</button>
+            <button type="button" class="btn small" id="btnOfficeSound" aria-pressed="false">🔕 Ovoz o'chiq</button>
+            <button type="button" class="btn small" id="btnOfficeFull" aria-pressed="false">⛶ To'liq ekran</button>
+            <button type="button" class="btn small" id="btnOfficeScene" aria-controls="pixViewport" aria-expanded="true">3D sahnani yig‘ish</button>
           </div>
         </div>
 
-        
+        <div class="off-stats" id="officeStats" aria-label="Jamoa statistikasi"></div>
+        <details id="officeAnalytics"><summary>Faollik va agentlar yuklamasi</summary><div id="officeActivityMap"></div></details>
         <div class="pix-viewport" id="pixViewport">
           <div class="pix-hud">
-            <div class="pix-hud-badge" id="hudActiveJob">Jamoa bo'sh, vazifa kutmoqda</div>
-            <div class="pix-hud-badge" id="hudHoverInfo" style="display:none">Agent ma'lumoti</div>
+            <div class="pix-hud-badge" id="hudActiveJob" role="status" aria-live="polite">Jamoa bo'sh, vazifa kutmoqda</div>
+            <div class="pix-hud-badge pix-hud-secondary" id="hudHoverInfo" style="display:none">Agent ma'lumoti</div>
+            <p class="pix-scene-hint" id="officeSceneHelp">Agentni bosing · kamera uchun sudrang · zoom uchun Ctrl + scroll · klaviaturada + / − / 0 · asl holat uchun ikki marta bossing</p>
           </div>
           <div class="pix-canvas-wrap" id="pixwrap">
-            <div class="scene-zoom">
-              <button type="button" id="btnSceneIn" title="Kattalashtirish">+</button>
-              <button type="button" id="btnSceneOut" title="Kichiklashtirish">−</button>
-              <button type="button" id="btnSceneReset" title="Asl holat">⟲</button>
+            <div class="scene-zoom" role="group" aria-label="Sahna boshqaruvi">
+              <label class="scene-quality"><span>Sifat</span><select id="officeSceneQuality" aria-label="Sahna sifat darajasi"><option value="auto">Avto</option><option value="0">Yuqori</option><option value="1">O'rta</option><option value="2">Tejamkor</option></select></label>
+              <button type="button" id="btnSceneIn" title="Kattalashtirish" aria-label="Kattalashtirish">+</button>
+              <button type="button" id="btnSceneOut" title="Kichiklashtirish" aria-label="Kichiklashtirish">−</button>
+              <button type="button" id="btnSceneReset" title="Asl holat" aria-label="Asl holatga qaytarish">⟲</button>
             </div>
-            <canvas id="pix" role="img" aria-label="Agentlar jamoasining jonli sahnasi"></canvas>
+            <div class="office-scene-fallback" id="officeSceneFallback" hidden><b>3D sahna mavjud emas</b><span>Jamoa roster’i orqali agentni tanlang va topshiriq bering.</span></div>
+            <canvas id="pix" tabindex="0" role="img" aria-label="Agentlar jamoasining jonli 3D sahnasi" aria-describedby="officeSceneHelp"></canvas>
           </div>
         </div>
 
-        <div class="off-roster" id="officeRoster" role="toolbar" aria-label="Jamoa a'zolari"></div>
-        <div class="off-card" id="officeAgent" hidden></div>
-        <div class="off-stats" id="officeStats"></div>
-        <h3 class="off-title">Hozirgi ish zanjiri</h3>
-        <div class="off-card" id="officePipe"></div>
-        <h3 class="off-title">Jonli harakatlar</h3>
-        <div class="off-feed" id="officeFeed" aria-live="polite"></div>
+        <div class="office-dashboard-grid">
+          <div class="office-primary-column">
+            <section class="off-panel off-roster-panel" aria-labelledby="officeTeamTitle">
+              <div class="off-panel-head"><h3 id="officeTeamTitle">Jamoa a'zolari</h3><span class="off-panel-note" id="officeRosterCount">0 agent</span></div>
+              <div class="off-roster-tools">
+                <label class="off-search"><span class="off-sr-only">Agent qidirish</span><input id="officeRosterSearch" type="search" placeholder="Ism, rol yoki vazifa bo'yicha qidirish" autocomplete="off"></label>
+                <select id="officeRosterFilter" class="off-filter" aria-label="Agent holati bo'yicha filtr"><option value="all">Hammasi</option><option value="busy">Ishlayapti</option><option value="idle">Bo'sh</option></select>
+              </div>
+              <div class="off-roster" id="officeRoster" role="toolbar" aria-label="Jamoa a'zolari"></div>
+              <p class="off-empty" id="officeRosterEmpty" hidden>Qidiruvga mos agent topilmadi.</p>
+              <div class="off-card off-inspector" id="officeAgent" hidden></div>
+            </section>
+            <section class="off-panel off-quick-panel" aria-labelledby="officeQuickTitle">
+              <div class="off-panel-head"><h3 id="officeQuickTitle">Yangi vazifa</h3></div>
+              <form class="off-quick-task" id="officeQuickTask">
+                <div class="off-quick-task-row off-task-options">
+                  <label class="off-field"><span>Ijrochi</span><select id="officeQuickTaskTarget" aria-label="Topshiriqni kimga yuborish"></select></label>
+                  <label class="off-field"><span>Ish uslubi</span><select id="officeQuickTaskStyle"><option value="">Jamoa sozlamasi</option><option value="auto">Avtomatik</option><option value="tejamkor">Tejamkor</option><option value="puxta">Puxta</option></select></label>
+                </div>
+                <label class="off-field"><span>Vazifa matni</span><textarea id="officeQuickTaskInput" rows="3" maxlength="2000" placeholder="Natija, talablar va sinov mezonlarini yozing"></textarea></label>
+                <div class="off-plan-preview" id="officeTaskPlan" role="status" hidden></div>
+                <div class="off-quick-task-actions"><span class="off-task-status" id="officeQuickTaskStatus" role="status"></span><button type="button" class="btn small" id="btnOfficePlan">Rejani ko‘rish</button><button type="submit" class="btn small primary" id="officeQuickTaskSend">Vazifa yuborish</button></div>
+              </form>
+            </section>
+            <section class="off-panel" aria-labelledby="officePipelineTitle">
+              <div class="off-panel-head"><h3 id="officePipelineTitle">Faol vazifa</h3></div>
+              <div class="off-card off-pipeline" id="officePipe" aria-live="polite"></div>
+            </section>
+            <section class="off-panel" aria-labelledby="officeHistoryTitle">
+              <div class="off-panel-head"><h3 id="officeHistoryTitle">Vazifalar tarixi</h3><select class="off-filter" id="officeHistoryFilter" aria-label="Tarixni natija bo‘yicha saralash"><option value="all">Hammasi</option><option value="done">Tayyor</option><option value="issues">Xato va bekor qilingan</option></select></div>
+              <div id="officeHistory" class="off-history"></div>
+              <div id="officeResult" class="off-plan-preview off-result" role="status" hidden></div>
+            </section>
+          </div>
+          <div class="office-secondary-column">
+            <aside class="off-panel off-activity-panel" aria-labelledby="officeActivityTitle">
+              <div class="off-panel-head"><h3 id="officeActivityTitle">Faoliyat</h3><span class="off-panel-note">So'nggi 30 ta</span></div>
+              <div class="off-feed" id="officeFeed" aria-live="polite"></div>
+            </aside>
+            <section class="off-panel off-queue-panel" aria-labelledby="officeQueueTitle">
+              <div class="off-panel-head"><h3 id="officeQueueTitle">Vazifa navbati</h3><span class="off-panel-note" id="officeQueueCount">0 ta</span></div>
+              <div class="off-queue" id="officeQueue" aria-live="polite"></div>
+            </section>
+          </div>
+        </div>
       </section>
 
       <!-- 3. VIEW: OVOZLI XABAR (VOICE STUDIO) -->
@@ -469,53 +549,58 @@
 
       <!-- 5. VIEW: TELEGRAM ACCOUNT CHAT -->
       <section class="view-panel" id="view-account">
-        <div class="tg-account-overview" id="accountOverview" aria-label="Telegram hisobi holati">
-          <div class="tg-account-identity">
-            <span class="tg-account-logo" aria-hidden="true"><svg class="tg-ico" viewBox="0 0 24 24"><path d="M4 20.2 21 12 4 3.8 4 10.2l11 1.8-11 1.8z"/></svg></span>
-            <span class="tg-account-identity-text"><b id="accountIdentityName">Telegram hisobi</b><small id="accountIdentityMeta">Ulanish tekshirilmoqda...</small></span>
-            <div class="tg-account-switch" aria-label="Telegram account'i">
-              <select id="accountSwitcher" aria-label="Telegram account'ni tanlang"><option value="primary">Agent hisobi</option></select>
-              <button type="button" class="tg-icon-btn" id="btnAccountManage" title="Hisoblarni boshqarish" aria-label="Hisoblarni boshqarish">⚙</button>
-              <button type="button" class="tg-icon-btn" id="btnAccountAdd" title="Yangi Telegram hisobi" aria-label="Yangi Telegram hisobi">＋</button>
-            </div>
-          </div>
-          <div class="tg-account-metrics" aria-label="Suhbat statistikasi">
-            <span><b id="accountMetricDialogs">—</b><small>suhbat</small></span>
-            <span><b id="accountMetricUnread">—</b><small>o'qilmagan</small></span>
-            <span class="tg-account-ghost" title="O'qish Telegramda «o'qilgan» deb belgilanmaydi">Ghost rejim</span>
-            <button type="button" class="fc-open" id="btnAccountFocus" title="Javob kutayotgan suhbatlar, qaytarilmagan qo'ng'iroqlar va eslatmalar"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></svg>E'tibor markazi<em class="fc-badge" id="accountFocusBadge" hidden></em></button>
-          </div>
-          <div class="tg-account-sync">
-            <span class="tg-sync-dot" aria-hidden="true"></span>
-            <span id="accountSyncStatus">Hisob holati tekshirilmoqda</span>
-            <button type="button" class="tg-icon-btn" id="btnAccountStatusRefresh" title="Hisob holatini qayta tekshirish" aria-label="Hisob holatini qayta tekshirish"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/></svg></button>
-          </div>
-        </div>
         <div class="tg-shell" id="accountChatLayout">
+          <nav class="tg-rail" id="accountOverview" aria-label="Telegram bo'limlari">
+            <div class="tg-pop-wrap tg-rail-me">
+              <button type="button" class="tg-rail-avatar" id="btnAccountMe" title="Hisob va holat" aria-label="Hisob va holat" aria-haspopup="true"><span id="accountRailAvatar"><span class="tg-avatar tg-c1"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4 3 11.200l5.500 2.100L18 7l-7.200 7.600.3 5.400 2.900-3.300 4 3z"/></svg></span></span><i class="tg-rail-dot" aria-hidden="true"></i></button>
+              <div class="tg-popover tg-me" id="accountMeMenu" hidden>
+                <div class="tg-me-id"><b id="accountIdentityName">Telegram hisobi</b><small id="accountIdentityMeta">Ulanish tekshirilmoqda...</small></div>
+            <div class="tg-me-num">
+            <button type="button" class="tg-metric" data-account-filter="all" aria-pressed="true"><b id="accountMetricDialogs">—</b><small>suhbat</small></button>
+            <button type="button" class="tg-metric" data-account-filter="unread" aria-pressed="false"><b id="accountMetricUnread">—</b><small>o‘qilmagan xabar</small></button>
+            <button type="button" class="tg-metric" data-account-filter="drafts" aria-pressed="false"><b id="accountMetricDrafts">—</b><small>qoralama</small></button>
+            </div>
+                <div class="tg-me-sync"><span class="tg-sync-dot" aria-hidden="true"></span><span id="accountSyncStatus">Hisob holati tekshirilmoqda</span><button type="button" class="tg-icon-btn" id="btnAccountStatusRefresh" title="Hisob holatini qayta tekshirish" aria-label="Hisob holatini qayta tekshirish"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.500-4.500L4 8M4 4v4h4M4 13a8 8 0 0 0 14.500 4.500L20 16M20 20v-4h-4"/></svg></button></div>
+                <p class="tg-me-ghost"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg><span><b>Ghost rejim yoqilgan</b><small>Xabarni o'qisangiz ham suhbatdosh «o'qildi» belgisini ko'rmaydi</small></span></p>
+                <label class="tg-me-switch"><small>Hisobni almashtirish</small><select id="accountSwitcher" aria-label="Telegram account'ni tanlang"><option value="primary">Agent hisobi</option></select></label>
+                <div class="tg-me-act"><button type="button" id="btnAccountAdd"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Hisob qo'shish</button><button type="button" id="btnAccountManage"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.870M16 3.130a4 4 0 0 1 0 7.750"/></svg>Hisoblarni boshqarish</button><button type="button" id="btnAccountRefresh"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.500-4.500L4 8M4 4v4h4M4 13a8 8 0 0 0 14.500 4.500L20 16M20 20v-4h-4"/></svg>Hammasini yangilash</button></div>
+                <span hidden><b id="accountDialogCount">0</b></span>
+              </div>
+            </div>
+            <div class="tg-folders tg-only" id="accountFolders" role="tablist" aria-label="Jildlar"></div>
+            <div class="tg-rail-tools">
+              <span class="tg-rail-mode" role="tablist" aria-label="Rejim">
+                <button type="button" class="tg-rail-btn active" id="btnAccountTelegramMode" role="tab" aria-selected="true" title="Suhbatlarga qaytish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4 3 11.200l5.500 2.100L18 7l-7.200 7.600.3 5.400 2.900-3.300 4 3z"/></svg><span>Telegram</span></button>
+                <button type="button" class="tg-rail-btn" id="btnAccountAgentMode" role="tab" aria-selected="false" title="AI Agent bilan suhbat"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M7 7h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM9 12.5h.01M15 12.5h.01M9.500 16h5"/></svg><span>AI Agent</span></button>
+              </span>
+              <button type="button" class="tg-rail-btn" id="btnAccountFocus" title="E'tibor markazi: javob kutayotgan suhbatlar, qaytarilmagan qo'ng'iroqlar, eslatmalar"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></svg><span>E'tibor</span><em class="fc-badge" id="accountFocusBadge" hidden></em></button>
+              <button type="button" class="tg-rail-btn" id="btnAccountCloud" title="Bulut: Telegramdagi fayl omboringiz"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.500a4.500 4.500 0 0 1-.500-8.970A6 6 0 0 1 18 10.500a4 4 0 0 1 0 8zM12 18v-6M9.500 14 12 11.500 14.500 14"/></svg><span>Bulut</span></button>
+              <button type="button" class="tg-rail-btn" id="btnAccountCalls" title="Qo'ng'iroqlar tarixi" aria-label="Qo'ng'iroqlar tarixi"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.600 3.500 9.500 8 7.600 10a12 12 0 0 0 6.400 6.400l2-1.900 4.500 2.900-.9 2.600c-.3.8-1.100 1.300-2 1.200C9.900 20.400 3.600 14.100 2.800 6.400c-.1-.9.4-1.700 1.200-2z"/></svg><span>Qo'ng'iroq</span></button>
+              <button type="button" class="tg-rail-btn" id="btnAccountContacts" title="Telegram kontaktlari" aria-label="Telegram kontaktlari"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4.400 3.600-8 8-8s8 3.600 8 8"/></svg><span>Kontaktlar</span></button>
+              <button type="button" class="tg-rail-btn" id="btnAccountSettings" title="Telegram sozlamalari" aria-label="Telegram sozlamalari"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM19.400 13.500l2 1.600-2 3.400-2.500-.9a7.500 7.500 0 0 1-2.300 1.300L14.200 21.500h-4.400l-.4-2.600a7.500 7.500 0 0 1-2.300-1.300l-2.500.9-2-3.400 2-1.600a7.600 7.600 0 0 1 0-3l-2-1.600 2-3.400 2.500.9a7.500 7.500 0 0 1 2.300-1.300l.4-2.600h4.400l.4 2.600a7.500 7.500 0 0 1 2.300 1.300l2.500-.9 2 3.400-2 1.600a7.600 7.600 0 0 1 0 3z"/></svg><span>Sozlama</span></button>
+            </div>
+          </nav>
           <aside class="tg-sidebar" id="accountDialogsPanel" aria-label="Telegram suhbatlari">
             <div class="tg-side-head">
               <div class="tg-side-title"><h2>Telegram</h2><span class="tg-conn" id="accountConnectionChip" role="status" aria-live="polite">Tekshirilmoqda...</span></div>
-              <button type="button" class="tg-icon-btn" id="btnAccountContacts" title="Telegram kontaktlari" aria-label="Telegram kontaktlari"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></button>
-              <button type="button" class="tg-icon-btn" id="btnAccountGlobalSearch" title="Barcha suhbatlardan qidirish" aria-label="Barcha suhbatlardan qidirish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM20 20l-4.200-4.200"/></svg></button>
-              <button type="button" class="tg-icon-btn" id="btnAccountCalls" title="Qo'ng'iroqlar tarixi" aria-label="Qo'ng'iroqlar tarixi"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5 9.5 8 7.6 10a12 12 0 0 0 6.4 6.4l2-1.9 4.5 2.9-.9 2.6c-.3.8-1.1 1.3-2 1.2C9.9 20.400 3.600 14.100 2.800 6.400c-.1-.9.4-1.7 1.2-2z"/></svg></button>
-              <button type="button" class="tg-icon-btn" id="btnAccountPlus" title="Yaratish, qo'shilish, jildlar, hikoyalar" aria-label="Telegram menyusi" aria-haspopup="menu"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-              <button type="button" class="tg-icon-btn" id="btnAccountRefresh" title="Yangilash" aria-label="Yangilash"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/></svg></button>
+              <button type="button" class="tg-icon-btn" id="btnAccountShelf" title="Tanlanganlar va ko‘rinish" aria-label="Tanlanganlar va ko‘rinish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg><b id="accountShelfCount"></b></button>
+              <button type="button" class="tg-icon-btn" id="btnAccountNewChatToggle" title="Yangi chat: @username yoki ID" aria-label="Yangi chat"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.800 2.800 0 0 0-4-4L4 16zM13.500 6.500l4 4"/></svg></button>
+              <button type="button" class="tg-icon-btn" id="btnAccountPlus" title="Guruh va kanal yaratish, qo'shilish, jildlar, hikoyalar" aria-label="Telegram menyusi" aria-haspopup="menu"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
             </div>
-            <div class="tg-mode" role="tablist" aria-label="Rejim">
-              <button type="button" class="tg-mode-btn active" id="btnAccountTelegramMode" role="tab" aria-selected="true">💬 Telegram</button>
-              <button type="button" class="tg-mode-btn" id="btnAccountAgentMode" role="tab" aria-selected="false">🤖 AI Agent</button>
+            <div class="tg-search-row">
+              <label class="tg-search"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM20 20l-4.200-4.200"/></svg><input type="search" id="accountDialogSearch" placeholder="Qidirish" autocomplete="off" aria-label="Suhbat qidirish"></label>
+              <button type="button" class="tg-icon-btn" id="btnAccountGlobalSearch" title="Barcha suhbatlar va xabarlardan qidirish" aria-label="Barcha suhbatlardan qidirish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.500 2.700 3.700 5.700 3.700 9s-1.200 6.300-3.700 9c-2.500-2.700-3.700-5.700-3.700-9S9.500 5.700 12 3z"/></svg></button>
             </div>
-            <div class="tg-search-row tg-only">
-              <label class="tg-search"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><input type="search" id="accountDialogSearch" placeholder="Qidirish" autocomplete="off" aria-label="Suhbat qidirish"></label>
-              <button type="button" class="tg-icon-btn" id="btnAccountNewChatToggle" title="Yangi chat: @username yoki ID" aria-label="Yangi chat"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></button>
-            </div>
-            <div class="tg-new-chat tg-only" id="accountNewChatRow" hidden>
+            <div class="tg-new-chat" id="accountNewChatRow" hidden>
               <input id="accountNewPeer" placeholder="@username yoki Telegram ID" autocomplete="off" aria-label="Yangi chat uchun username yoki ID">
               <button type="button" class="tg-btn primary" id="btnAccountNewChat">Ochish</button>
             </div>
-            <div class="tg-folders tg-only" id="accountFolders" role="tablist" aria-label="Jildlar"></div>
+            <div class="tg-triage tg-only">
+              <label><span>Saralash</span><select id="accountDialogFilter"><option value="all">Hammasi</option><option value="unread">O‘qilmagan</option><option value="mentions">Eslatmalar</option><option value="drafts">Qoralamalar</option><option value="favorites">Sevimlilar</option><option value="replies">Javob kutmoqda</option><option value="reactions">Yangi reaksiyalar</option><option value="muted">Ovozsiz</option><option value="pinned">Qadalgan</option></select></label>
+              <label><span>Tartib</span><select id="accountDialogOrder"><option value="recent">So‘nggi xabar</option><option value="unread">O‘qilmaganlar avval</option><option value="name">Ism bo‘yicha</option></select></label>
+            </div>
             <div id="accountDialogList" class="tg-dialogs account-dialog-list" role="listbox" aria-label="Suhbatlar" data-raw-emoji><div class="account-empty tg-empty">Yuklanmoqda...</div></div>
-            <div class="tg-side-foot"><span title="O'qilgan xabarlar Telegramda «o'qilgan» deb belgilanmaydi">👻 Ghost rejim</span><span><b id="accountDialogCount">0</b> suhbat</span></div>
+            <div class="tg-resizer" id="accountListResizer" role="separator" aria-orientation="vertical" aria-label="Ro'yxat kengligi" tabindex="0" title="Kenglikni o'zgartirish uchun suring (2 marta bosish: asl holat)"></div>
           </aside>
           <main class="tg-chat" aria-label="Suhbat oynasi">
             <header class="tg-chat-head">
@@ -523,8 +608,9 @@
                 <span id="accountChatAvatar" class="tg-head-avatar"></span>
                 <span class="tg-head-text"><b id="accountChatTitle">Suhbatni tanlang</b><small id="accountChatSubtitle">Chapdagi ro'yxatdan suhbat oching</small></span>
               </button>
-              <span class="tg-peer-chip" id="accountPeerChip">👻 Ghost</span>
+              <span class="tg-peer-chip" id="accountPeerChip">Ghost</span>
               <div class="tg-head-actions">
+                <button type="button" class="tg-icon-btn tg-only" id="btnAccountFavorite" hidden aria-label="Sevimlilarga qo‘shish" aria-pressed="false"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.1 6.3 7 1-5.1 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5.1-5 7-1Z"/></svg></button>
                 <button type="button" class="tg-icon-btn tg-only" id="btnAccountVoiceCall" title="Ovozli qo'ng'iroq" aria-label="Ovozli qo'ng'iroq" hidden><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5 9.5 8 7.6 10a12 12 0 0 0 6.4 6.4l2-1.9 4.5 2.9-.9 2.6c-.3.8-1.1 1.3-2 1.2C9.9 20.400 3.600 14.100 2.800 6.400c-.1-.9.4-1.7 1.2-2z"/></svg></button>
                 <button type="button" class="tg-icon-btn tg-only" id="btnAccountVideoCall" title="Video qo'ng'iroq" aria-label="Video qo'ng'iroq" hidden><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 11l6-3.500v9L15 13"/></svg></button>
                 <button type="button" class="tg-icon-btn tg-only" id="btnAccountSearchToggle" title="Chatdan qidirish (Ctrl+F)" aria-label="Chatdan qidirish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button>
@@ -554,44 +640,52 @@
             <button type="button" class="tg-pinned tg-only" id="accountPinnedBar" data-raw-emoji hidden></button>
             <div class="tg-selection-bar tg-only" id="accountSelectionBar" hidden>
               <span><b id="accountSelectionCount">0</b> tanlangan</span>
-              <button type="button" class="tg-btn" data-selection-action="forward">Forward</button>
+              <button type="button" class="tg-btn" data-selection-action="forward">Ulashish</button>
               <button type="button" class="tg-btn" data-selection-action="copy">Nusxa</button>
               <button type="button" class="tg-btn danger" data-selection-action="delete">O‘chirish</button>
               <button type="button" class="tg-btn" data-selection-action="clear">Bekor</button>
             </div>
+            <div id="accountDrop" class="ta-drop" hidden>
+              <div data-zone="media"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M16 9h.01"/></svg><b>Rasm yoki video sifatida</b><span>Tez ochiladi, albom bo'lib ketadi</span></div>
+              <div data-zone="file"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg><b>Fayl sifatida</b><span>Asl sifatida, siqilmasdan</span></div>
+            </div>
             <div class="tg-messages-wrap">
-              <div id="accountMessages" class="tg-messages account-messages"><div class="account-empty tg-empty">Chapdagi suhbatni tanlang.</div></div>
+              <div id="accountMessages" class="tg-messages account-messages"><div class="account-empty tg-empty">Suhbat tanlanmagan</div></div>
               <button type="button" class="tg-fab tg-only" id="btnAccountScrollDown" title="Eng yangi xabarlarga" aria-label="Eng yangi xabarlarga" hidden><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9.5 6 6 6-6"/></svg><span id="accountNewCount" hidden></span></button>
             </div>
             <div class="tg-bottom">
+              <div id="accountUploads" class="ta-jobs tg-only" data-raw-emoji hidden></div>
               <div id="accountAiCard" class="tg-ai-card tg-only" data-raw-emoji hidden></div>
               <div id="accountVoiceBar" class="account-voice-bar tg-bar tg-only" hidden>
                 <span class="account-recording-dot"></span><span id="accountVoiceStatus" class="tg-bar-body">Ovoz yozilmoqda...</span>
                 <button type="button" class="tg-btn primary" id="btnAccountVoiceStop">⏹ To'xtatish</button>
                 <button type="button" class="tg-btn" id="btnAccountVoiceCancel">Bekor</button>
               </div>
-              <div id="accountReplyBar" class="tg-bar tg-reply-bar tg-only" hidden><span class="tg-bar-icon">↩</span><span class="tg-bar-body"><b id="accountReplyName">Javob</b><span id="accountReplyText"></span></span><button type="button" class="tg-icon-btn" id="btnAccountReplyCancel" title="Javobni bekor qilish" aria-label="Javobni bekor qilish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div>
+              <div id="accountReplyBar" class="tg-bar tg-reply-bar tg-only" hidden><span class="tg-bar-icon"><svg class="tg-ico sm tg-edit-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/></svg><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h9a6 6 0 0 1 6 6v1"/></svg></span><span class="tg-bar-body"><b id="accountReplyName">Javob</b><span id="accountReplyText"></span></span><button type="button" class="tg-icon-btn" id="btnAccountReplyCancel" title="Javobni bekor qilish" aria-label="Javobni bekor qilish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div>
               <div id="accountAttachmentBar" class="tg-bar tg-only" hidden><span id="accountAttachmentPreview" class="account-attachment-preview"></span><span class="tg-bar-body"><b>Biriktirilgan fayl</b><span id="accountAttachmentText"></span></span><button type="button" class="tg-icon-btn" id="btnAccountAttachmentCancel" title="Faylni olib tashlash" aria-label="Faylni olib tashlash"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div>
               <div id="accountSendConfirm" class="tg-confirm account-send-confirm" hidden>
-                <span class="tg-confirm-icon" aria-hidden="true">✅</span>
+                <span class="tg-confirm-icon" aria-hidden="true"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 11l7 3 3 7zM10 14 21 3"/></svg></span>
                 <div class="tg-confirm-body"><b>Yuborishni tasdiqlang</b><p id="accountConfirmText"></p></div>
-                <div class="account-confirm-actions"><button type="button" class="tg-btn primary" id="btnAccountConfirmSend">✅ Yubor</button><button type="button" class="tg-btn" id="btnAccountCancelSend">Bekor</button></div>
+                <div class="account-confirm-actions"><button type="button" class="tg-btn primary" id="btnAccountConfirmSend">Yuborish</button><button type="button" class="tg-btn" id="btnAccountCancelSend">Bekor</button></div>
               </div>
               <div class="px-join tg-only" id="accountPlusJoin" data-raw-emoji hidden></div>
               <div class="px-suggest tg-only" id="accountSuggest" data-raw-emoji hidden></div>
               <div class="px-fmt tg-only" id="accountFormatBar" data-raw-emoji hidden></div>
+              <div class="tg-compose-line">
               <div class="tg-composer account-composer">
                 <div class="tg-pop-wrap tg-only">
                   <button type="button" class="tg-icon-btn" id="btnAccountAttachMenu" title="Biriktirish va boshqa amallar" aria-label="Biriktirish"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
                   <div class="tg-popover tg-attach-menu" id="accountLiveToolbar" hidden>
-                    <button type="button" id="btnAccountAttach" title="Fayl relay papkaga ko'chiriladi va ✅ tasdiq bilan yuboriladi"><span class="tg-pop-icon">📄</span><span>Fayl, rasm yoki video</span></button>
-                    <button type="button" id="btnAccountMediaStudio" title="Lokal rasm tahrirlash"><span class="tg-pop-icon">🎨</span><span>Media Studio</span></button>
+                    <button type="button" id="btnAccountAttach" title="Bir nechta fayl tanlash mumkin; yuborishdan oldin ko'rib chiqasiz"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M16 9h.01"/></svg></span><span>Fayl, rasm yoki video</span></button>
+                    <button type="button" id="btnAccountRound" title="60 soniyagacha dumaloq video"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 11l6-3.500v9L15 13"/></svg></span><span>Dumaloq video yozish</span></button>
+                    <button type="button" id="btnAccountMediaStudio" title="Lokal rasm tahrirlash"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2.200-.5-1.300.300-2.800 2-2.800H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10zM7.500 11h.01M11 7.500h.01M15.500 8.500h.01"/></svg></span><span>Media Studio</span></button>
                     <button type="button" id="btnAccountTemplates"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13h6l-1 8 8-10h-6z"/></svg></span><span>Tayyor javoblar</span></button>
-                    <button type="button" id="btnAccountPoll"><span class="tg-pop-icon">📊</span><span>So'rovnoma</span></button>
-                    <button type="button" id="btnAccountContact"><span class="tg-pop-icon">👤</span><span>Kontakt</span></button>
-                    <button type="button" id="btnAccountLocation"><span class="tg-pop-icon">📍</span><span>Joylashuv</span></button>
-                    <button type="button" id="btnAccountStories"><span class="tg-pop-icon">📖</span><span>Mening istoriyalarim</span></button>
-                    <label class="tg-schedule" title="Bo'sh qoldirsangiz xabar darhol yuboriladi"><span class="tg-pop-icon">⏰</span><span>Keyinroq yuborish</span><input type="datetime-local" id="accountScheduleInput" aria-label="Xabarni keyinchalik yuborish vaqti"></label>
+                    <button type="button" id="btnAccountPoll"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 20v-6h3v6M11 20V9h3v11M16 20V4h3v16"/></svg></span><span>So'rovnoma</span></button>
+                    <button type="button" id="btnAccountTodo"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></svg></span><span>Vazifalar ro'yxati</span></button>
+                    <button type="button" id="btnAccountContact"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg></span><span>Kontakt</span></button>
+                    <button type="button" id="btnAccountLocation"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></svg></span><span>Joylashuv</span></button>
+                    <button type="button" id="btnAccountStories"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 0 1 0-18M15.500 3.700a9 9 0 0 1 3.300 2.400M20.700 9.800a9 9 0 0 1 0 4.400M18.800 17.900a9 9 0 0 1-3.300 2.400M12 8.500v7M8.500 12h7"/></svg></span><span>Mening istoriyalarim</span></button>
+                    <label class="tg-schedule" title="Bo'sh qoldirsangiz xabar darhol yuboriladi"><span class="tg-pop-icon"><svg class="tg-ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></svg></span><span>Keyinroq yuborish</span><input type="datetime-local" id="accountScheduleInput" aria-label="Xabarni keyinchalik yuborish vaqti"></label>
                   </div>
                 </div>
                 <textarea id="accountMessageInput" rows="1" maxlength="4096" placeholder="Xabar yozing..." aria-label="Xabar matni" aria-describedby="accountLiveStatus accountComposerCount"></textarea>
@@ -604,11 +698,14 @@
                   <button type="button" class="tg-icon-btn" id="btnAccountEmoji" title="Emoji" aria-label="Emoji"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg></button>
                   <div class="tg-popover tg-emoji-panel" id="accountEmojiPanel" data-raw-emoji hidden></div>
                 </div>
-                <button type="button" class="tg-icon-btn tg-only" id="btnAccountVoice" title="Ovozli xabar yozish" aria-label="Ovozli xabar"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+              </div>
+              <div class="tg-compose-act">
+                <button type="button" class="tg-send tg-voice tg-only" id="btnAccountVoice" title="Ovozli xabar yozish" aria-label="Ovozli xabar"><svg class="tg-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
                 <button type="button" class="tg-send" id="btnAccountSend" title="Yuborish (Enter)" aria-label="Yuborish"><svg class="tg-ico fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20.2 21 12 4 3.8 4 10.2l11 1.8-11 1.8z"/></svg></button>
               </div>
+              </div>
               <div class="px-keyboard tg-only" id="accountPlusKeyboard" data-raw-emoji hidden></div>
-              <div class="tg-hint"><span id="accountLiveStatus" class="account-live-hint" role="status" aria-live="polite">Har bir amal ✅ tasdiqdan keyin bajariladi</span><span id="accountComposerCount" class="tg-composer-count">0 / 4096</span><span id="accountScheduleChip" class="tg-schedule-chip tg-only" hidden></span><span class="tg-keys">Enter: yuborish · Shift+Enter: yangi qator</span></div>
+              <div class="tg-hint"><span id="accountLiveStatus" class="account-live-hint" role="status" aria-live="polite"></span><span id="accountComposerCount" class="tg-composer-count">0 / 4096</span><span id="accountScheduleChip" class="tg-schedule-chip tg-only" hidden></span><span class="tg-keys">Enter: yuborish · Shift+Enter: yangi qator</span></div>
             </div>
           </main>
           <aside class="tg-info" id="accountInfoPanel" hidden aria-label="Suhbat ma'lumoti">
@@ -665,6 +762,189 @@
         </div>
       </section>
 
+      <!-- Instagram Desktop Pro Studio: rasmiy Graph API + lokal arxiv; telefon ramkasi yo'q. -->
+      <section class="view-panel instagram-view" id="view-instagram" aria-labelledby="instagramTitle">
+        <div class="instagram-shell">
+          <header class="view-header instagram-header">
+            <div>
+              <div class="instagram-kicker">INSTAGRAM · DESKTOP PRO STUDIO · RASMIY GRAPH API</div>
+              <h2 id="instagramTitle"><span class="instagram-title-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg></span> Instagram</h2>
+              <p>Keng ekranli kompyuter rejimi: profil, lenta, Reels, Stories, Carousel, Publish Studio, statistika, kommentariya moderatsiyasi va oflayn lokal arxiv.</p>
+            </div>
+            <div class="header-actions">
+              <span class="instagram-status-chip" id="instagramStatusChip">Tekshirilmoqda...</span>
+              <button class="btn small" id="instagramSettingsBtn" type="button">API sozlamalari</button>
+              <button class="btn small" id="instagramRefreshBtn" type="button">↻ Yangilash</button>
+            </div>
+          </header>
+          <div id="instagramRoot" class="instagram-root" aria-live="polite"></div>
+          <div id="instagramModal" class="instagram-modal" hidden></div>
+        </div>
+      </section>
+
+      <!-- Android · APK: hajm cheklovisiz lokal paket tahlili (ZIP64 + streaming). -->
+      <section class="view-panel apk-view" id="view-apk" aria-labelledby="apkTitle">
+        <header class="view-header apk-header">
+          <div class="apk-heading">
+            <div class="apk-kicker"><span class="apk-live-dot"></span> ANDROID · LOKAL PAKET TAHLILI <span>· v2.0 · ZIP64</span></div>
+            <h2 id="apkTitle">📦 Android · APK tahlili</h2>
+            <p>Hajm cheklovisiz lokal Android APK fayllarining manifesti, ruxsatlar, resurslar, DEX va imzo strukturasi. Ishga tushirish uchun «Android» runtime bo‘limiga yuborish mumkin.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn small" id="apkOpenInAndroidBtn" type="button" hidden>🤖 Android’da o‘rnatish →</button>
+            <button class="btn small gold" id="apkChooseBtn" type="button">📂 APK tanlash</button>
+            <button class="btn small" id="apkRefreshBtn" type="button" title="Ochilgan sessiyalarni yangilang">↻ Yangilash</button>
+          </div>
+        </header>
+
+        <div class="apk-layout">
+          <aside class="apk-library" aria-label="Ochilgan APKlar">
+            <div class="apk-panel-head">
+              <div><span class="apk-eyebrow">KITOBXONA</span><h3>Ochilgan APKlar</h3></div>
+              <span class="apk-count" id="apkSessionCount">0</span>
+            </div>
+            <div class="apk-dropzone" id="apkDropZone" role="button" tabindex="0" aria-label="APK faylini tanlang yoki sudrab tashlang">
+              <span class="apk-drop-icon" aria-hidden="true">⇩</span>
+              <b>APK ni bu yerga tashlang</b>
+              <small>.apk · hajm cheklovisiz (lokal o‘qish)</small>
+            </div>
+            <input id="apkFileInput" type="file" accept=".apk,application/vnd.android.package-archive" hidden>
+            <div class="apk-session-list" id="apkSessionList" aria-live="polite"><div class="apk-empty-small">Hozircha APK ochilmagan.</div></div>
+            <div class="apk-library-foot"><span>🔒 Faqat lokal o‘qish</span><button type="button" id="apkClearBtn" title="Fayllarni o‘chirmaydi, faqat ochilgan sessiyalarni yopadi">Tozalash</button></div>
+          </aside>
+
+          <main class="apk-workspace" aria-label="APK tahlili">
+            <div class="apk-empty" id="apkEmpty">
+              <span class="apk-empty-icon" aria-hidden="true">📦</span>
+              <h3>Android · APK tahlilini boshlash uchun fayl tanlang</h3>
+              <p>Kompyuteringizdagi istalgan hajmdagi <code>.apk</code> faylini tanlang yoki chapdagi zonaga sudrab tashlang. Fayl lokal o‘qiladi va xohlasangiz Android runtime’iga o‘tkaziladi.</p>
+              <button class="btn small gold" id="apkEmptyChooseBtn" type="button">📂 Lokal APK tanlash</button>
+            </div>
+            <div class="apk-loading" id="apkLoading" role="status" hidden><span class="apk-spinner" aria-hidden="true"></span><b>APK tahlil qilinmoqda...</b><small>Manifest, DEX va imzo strukturasini o‘qiyapman</small></div>
+            <div class="apk-error" id="apkError" role="alert" hidden></div>
+            <div class="apk-content" id="apkContent" hidden>
+              <div class="apk-file-header">
+                <span class="apk-file-icon" aria-hidden="true">📄</span>
+                <div class="apk-file-title"><div class="apk-file-name" id="apkFileName"></div><div class="apk-package" id="apkPackageName"></div></div>
+                <div class="apk-file-actions"><span class="apk-badge" id="apkFormatBadge"></span><button class="btn small" id="apkCloseCurrentBtn" type="button">× Yopish</button></div>
+              </div>
+              <div class="apk-stat-grid" id="apkStats"></div>
+              <div class="apk-warning" id="apkWarnings" hidden></div>
+              <div class="apk-tabs" id="apkTabs" role="tablist" aria-label="APK ma'lumotlari">
+                <button type="button" class="active" data-apk-tab="overview" role="tab" aria-selected="true">Umumiy</button>
+                <button type="button" data-apk-tab="manifest" role="tab" aria-selected="false">Manifest</button>
+                <button type="button" data-apk-tab="permissions" role="tab" aria-selected="false">Ruxsatlar</button>
+                <button type="button" data-apk-tab="files" role="tab" aria-selected="false">Fayllar</button>
+                <button type="button" data-apk-tab="dex" role="tab" aria-selected="false">DEX</button>
+                <button type="button" data-apk-tab="resources" role="tab" aria-selected="false">Resurslar</button>
+                <button type="button" data-apk-tab="signature" role="tab" aria-selected="false">Imzo</button>
+              </div>
+              <div class="apk-tab-body" id="apkTabBody" role="tabpanel"></div>
+            </div>
+          </main>
+        </div>
+
+        <div class="apk-modal" id="apkPreviewModal" hidden>
+          <div class="apk-modal-card" role="dialog" aria-modal="true" aria-labelledby="apkPreviewTitle">
+            <div class="apk-modal-head"><div><span class="apk-eyebrow">FAYL KO‘RISH</span><h3 id="apkPreviewTitle"></h3></div><button type="button" class="btn-icon" id="apkPreviewCloseBtn" aria-label="Previewni yopish">×</button></div>
+            <div class="apk-preview-meta" id="apkPreviewMeta"></div>
+            <div class="apk-preview-body" id="apkPreviewBody"></div>
+            <div class="apk-modal-actions"><button class="btn small" id="apkPreviewCopyBtn" type="button">⧉ Nusxa olish</button><button class="btn small gold" id="apkPreviewDoneBtn" type="button">Yopish</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Android ilovalar: haqiqiy Android runtime ichidagi APK manager va ekran -->
+      <section class="view-panel android-view" id="view-android" aria-labelledby="androidTitle">
+        <header class="view-header android-header">
+          <div class="android-heading">
+            <div class="android-kicker"><span class="android-live-dot"></span> ANDROID RUNTIME · ICHKI OYNA</div>
+            <h2 id="androidTitle">🤖 Android ilovalar</h2>
+            <p>APK’ni agent ichida o‘rnating va yashirin Android ekranida sichqoncha hamda klaviatura bilan ishlating.</p>
+          </div>
+          <div class="header-actions android-header-actions">
+            <span class="android-status-chip" id="androidStatusChip">Tekshirilmoqda...</span>
+            <button class="btn small" id="androidStartBtn" type="button">Runtime’ni yoqish</button>
+            <button class="btn small gold" id="androidChooseBtn" type="button">📂 APK tanlash</button>
+            <button class="btn small" id="androidRefreshBtn" type="button" title="O'rnatilgan ilovalar ro'yxatini yangilash">↻ Yangilash</button>
+          </div>
+        </header>
+
+        <div class="android-layout">
+          <aside class="android-library" aria-label="Android ilovalar kitobxonasi">
+            <div class="android-panel-head">
+              <div><span class="android-eyebrow">KITOBXONA</span><h3>O'rnatilgan ilovalar</h3></div>
+              <span class="android-count" id="androidAppCount">0</span>
+            </div>
+            <div class="android-dropzone" id="androidDropZone" role="button" tabindex="0" aria-label="APK faylini tanlang yoki sudrab tashlang">
+              <span class="android-drop-icon" aria-hidden="true">⇩</span>
+              <b>APK ni bu yerga tashlang</b>
+              <small>.apk · lokal fayl · o‘rnatishdan oldin tasdiq</small>
+            </div>
+            <input id="androidFileInput" type="file" accept=".apk,.apks,.xapk,.apkm,application/vnd.android.package-archive" hidden>
+            <label class="android-search"><span aria-hidden="true">⌕</span><input id="androidSearch" type="search" placeholder="Ilovani qidirish..." autocomplete="off"></label>
+            <div class="android-app-list" id="androidAppList" aria-live="polite"><div class="android-list-empty">Runtime kutilmoqda...</div></div>
+            <div class="android-library-foot"><span>🔒 Faqat siz onaylagan APK</span><button type="button" id="androidStopBtn" title="Faqat dasturning o‘zi ochgan runtime’ni to‘xtatadi">To‘xtatish</button></div>
+          </aside>
+
+          <main class="android-workspace" id="androidWorkspace" aria-label="Android ilova ish maydoni">
+            <div class="android-empty" id="androidEmpty">
+              <span class="android-empty-icon" aria-hidden="true">📱</span>
+              <h3>Android ilova tanlang yoki APK qo‘shing</h3>
+              <p>O‘rnatilgan ilovalar chap ro‘yxatdan ochiladi. Yangi APK’ni sudrab tashlasangiz, manifest va moslik tekshiriladi.</p>
+              <button class="btn small gold" id="androidEmptyChooseBtn" type="button">📂 Lokal APK tanlash</button>
+            </div>
+
+            <div class="android-install-card" id="androidInstallCard" hidden>
+              <div class="android-install-head">
+                <span class="android-install-icon" id="androidInstallIcon" aria-hidden="true">📦</span>
+                <div><span class="android-eyebrow">YANGI APK</span><h3 id="androidInstallName">APK tekshirilmoqda</h3><p id="androidInstallPackage"></p></div>
+              </div>
+              <div class="android-install-meta" id="androidInstallMeta"></div>
+              <div class="android-install-warning" id="androidInstallWarning" hidden></div>
+              <div class="android-install-actions">
+                <button class="btn small" id="androidInstallCancelBtn" type="button">Bekor</button>
+                <button class="btn small gold" id="androidInstallConfirmBtn" type="button" disabled>O‘rnatish</button>
+              </div>
+              <small class="android-install-note">Windows’da bevosita APK ishga tushirrish mumkin emas. Agent ichidagi haqiqiy Android runtime’dan foydalaniladi.</small>
+            </div>
+
+            <div class="android-screen-shell" id="androidScreenShell" hidden>
+              <div class="android-screen-head">
+                <div><b id="androidScreenTitle">Android ilova</b><small id="androidScreenPackage"></small></div>
+                <div class="android-screen-actions">
+                  <button class="btn small" id="androidBackBtn" type="button">← Orqaga</button>
+                  <button class="btn small" id="androidHomeBtn" type="button">⌂ Bosh</button>
+                  <button class="btn small" id="androidCloseScreenBtn" type="button">× Yopish</button>
+                </div>
+              </div>
+              <div class="android-screen-stage" id="androidScreenStage">
+                <canvas id="androidCanvas" width="720" height="1280" tabindex="0" aria-label="Android ilova ekrani; sichqoncha va klaviatura bilan boshqaruv"></canvas>
+                <div class="android-screen-overlay" id="androidScreenOverlay" role="status"><span class="android-spinner" aria-hidden="true"></span><b id="androidScreenStatus">Android ekrani ochilmoqda...</b><small id="androidScreenHint">Birinchi kadr kelgach ekran ko‘rinadi</small></div>
+              </div>
+              <div class="android-screen-controls">
+                <input id="androidTextInput" type="text" maxlength="2000" placeholder="Androidga matn yozing..." aria-label="Android ilovaga matn">
+                <button class="btn small gold" id="androidTextSendBtn" type="button">Yuborish</button>
+                <span class="android-input-help">Canvas’ga bosib klaviaturadan foydalaning · sichqoncha: bosish/sudrash</span>
+              </div>
+            </div>
+            <div class="android-error" id="androidError" role="alert" hidden></div>
+          </main>
+        </div>
+
+        <div class="android-modal" id="androidAppModal" hidden>
+          <div class="android-modal-card" role="dialog" aria-modal="true" aria-labelledby="androidAppModalTitle">
+            <div class="android-modal-head"><div><span class="android-eyebrow">ILOVA MA’LUMOTI</span><h3 id="androidAppModalTitle"></h3></div><button type="button" class="btn-icon" id="androidAppModalCloseBtn" aria-label="Yopish">×</button></div>
+            <div class="android-app-details" id="androidAppDetails"></div>
+            <div class="android-modal-actions">
+              <button class="btn small" id="androidAppForceStopBtn" type="button">To‘xtatish</button>
+              <button class="btn small" id="androidAppClearBtn" type="button">Ma’lumotni tozalash</button>
+              <button class="btn small danger" id="androidAppUninstallBtn" type="button">O‘chirish</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- IKKINCHI MIYA: ChatGPT, Claude, Gemini -> Obsidian va agent xotirasi -->
       <section class="view-panel" id="view-brain">
         <header class="view-header">
@@ -678,11 +958,12 @@
       </section>
 
       <!-- 6. VIEW: AGENTLAR ROSTERI & DOSSIERLARI -->
-      <section class="view-panel" id="view-agents">
-        <div class="view-header">
-          <div>
+      <section class="view-panel agents-view" id="view-agents">
+        <div class="view-header agents-header">
+          <div class="agents-heading">
+            <div class="office-kicker ad-kicker">TEAM DOSSIERS · LIVE SNAPSHOT</div>
             <h2>🧑‍💻 <span class="teamName">Makhsudov agents</span> · Agentlar</h2>
-            <p>Har bir agentning roli, ko'nikmalari, jonli holati va ish statistikasi. Ma'lumot to'g'ridan-to'g'ri botdan olinadi.</p>
+            <p>Har bir agentning AI bo'limi, SVG avatar'i, roli, ko'nikmalari, jonli holati va ish statistikasi. Ma'lumot to'g'ridan-to'g'ri botdan olinadi.</p>
           </div>
           <div class="header-actions">
             <span class="top-chip gold" id="agentsCountChip">Jamoa</span>
@@ -1452,7 +1733,7 @@
               </div>
               <div class="cc-group">
                 <div class="cc-group-title">Agentlar <span class="tag live">darhol</span></div>
-                <p class="cc-note">Tugma o'chirilsa agent dam oladi: jamoa uni chaqirmaydi, ishini boshqaruvchi bajaradi. Model qancha kuchli bo'lsa, token shuncha ko'p ketadi.</p>
+                <p class="cc-note">Har bir agent o'z AI bo'limida ishlaydi. Tugma o'chirilsa agent dam oladi: jamoa uni chaqirmaydi, ishini boshqaruvchi bajaradi. Vazifa rejasi asosiy bo'lim va bo'limlar o'rtasidagi qabul mezonlarini ham promptga qo'shadi.</p>
                 <div class="cc-agents" id="ccAgents"></div>
               </div>
               <div class="cc-actions end">
@@ -1879,16 +2160,74 @@
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
+  <!-- Global Telegram audio player: outside all view panels so navigation does not reset playback. -->
+  <div id="accountPlayer" class="account-player" aria-label="Telegram audio pleyer" hidden>
+    <audio id="accountPlayerAudio" preload="metadata"></audio>
+    <div class="account-player-mini">
+      <button type="button" class="account-player-button account-player-toggle" id="accountPlayerToggle" title="Oynatish / pauza (Alt+P)" aria-label="Oynatish yoki pauza">▶</button>
+      <div class="account-player-heading">
+        <b id="accountPlayerTitle">Telegram audio</b>
+        <small id="accountPlayerSubtitle">Global pleyer</small>
+      </div>
+      <button type="button" class="account-player-button account-player-expand" id="accountPlayerExpand" title="To‘liq pleyer" aria-label="To‘liq pleyer ochish">⌃</button>
+    </div>
+    <div class="account-player-full" id="accountPlayerFull" hidden>
+      <div class="account-player-full-head">
+        <div><b id="accountPlayerFullTitle">Telegram audio</b><small id="accountPlayerFullSubtitle"></small></div>
+        <button type="button" class="account-player-button" id="accountPlayerClose" title="Yopish" aria-label="To‘liq pleyerni yopish">×</button>
+      </div>
+      <div class="account-player-full-controls">
+        <button type="button" class="account-player-button" id="accountPlayerPrevious" title="Oldingi (Alt+Sol)" aria-label="Oldingi trek">⏮</button>
+        <button type="button" class="account-player-button account-player-toggle" id="accountPlayerToggleFull" title="Oynatish / pauza" aria-label="Oynatish yoki pauza">▶</button>
+        <button type="button" class="account-player-button" id="accountPlayerNext" title="Keyingi (Alt+O'ng)" aria-label="Keyingi trek">⏭</button>
+      </div>
+      <input class="account-player-progress" id="accountPlayerProgress" type="range" min="0" max="0" value="0" step="0.1" aria-label="Trek davomiyligi">
+      <div class="account-player-time" id="accountPlayerTime">00:00 / 00:00</div>
+      <div class="account-player-settings">
+        <label>Hajm <input id="accountPlayerVolume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Ovoz hajm"/></label>
+        <label>Tezlik
+          <select id="accountPlayerRate" aria-label="Playbak tezligi">
+            <option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option>
+            <option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option>
+          </select>
+        </label>
+        <button type="button" class="account-player-button" id="accountPlayerShuffle" title="Aralashtirish" aria-label="Aralashtirish" aria-pressed="false">⇄</button>
+        <button type="button" class="account-player-button" id="accountPlayerRepeat" title="Repeat: off" aria-label="Repeat">↻</button>
+      </div>
+      <div class="account-player-queue-title">Queue</div>
+      <div class="account-player-queue" id="accountPlayerQueue"></div>
+    </div>
+  </div>
+
   <!-- App Logic Scripts -->
   <script src="icons.js"></script>
   <script src="app.js"></script>
+  <script src="apk-reader.js"></script>
+  <script src="../android-h264.js"></script>
+  <script src="android.js"></script>
   <script src="chat.js"></script>
   <script src="activity.js"></script>
   <script src="control.js"></script>
   <script src="settings-home.js"></script>
   <script src="account-kit.js"></script>
   <script src="account-manager.js"></script>
+  <script src="account-player-core.js"></script>
+  <script src="account-player.js"></script>
+  <script src="account-media.js"></script>
+  <script src="account-documents.js"></script>
+  <script src="account-viewer.js"></script>
+  <script src="account-recorder.js"></script>
   <script src="account-chat.js"></script>
+  <script src="account-look.js"></script>
+  <script src="account-outbox.js"></script>
+  <script src="vendor/lottie_light.min.js"></script>
+  <script src="account-sticker.js"></script>
+  <script src="account-forward.js"></script>
+  <script src="account-attach.js"></script>
+  <script src="account-settings.js"></script>
+  <script src="account-rich.js"></script>
+  <script src="account-stats.js"></script>
+  <script src="account-cloud.js"></script>
   <script src="account-plus.js"></script>
   <script src="account-plus-sheets.js"></script>
   <script src="account-plus-group.js"></script>
@@ -1898,9 +2237,12 @@
   <script src="account-contacts.js"></script>
   <script src="account-automation.js"></script>
   <script src="account-focus.js"></script>
+  <script src="account-shelf.js"></script>
   <script src="account-auth.js"></script>
+  <script src="instagram.js"></script>
   <script src="media-studio.js"></script>
   <script src="wizard.js"></script>
+  <script src="office-panels.js"></script>
   <script src="office.js"></script>
   <script src="agents-dossier.js"></script>
   <script src="brain.js"></script>

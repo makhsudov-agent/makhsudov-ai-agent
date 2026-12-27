@@ -1,4 +1,5 @@
 """Telegram Akkaunt 2.0: dialogs/avatar/read_chat/thumbnail qo'shimchalari uchun testlar."""
+import asyncio
 import tempfile
 import time
 import unittest
@@ -31,6 +32,7 @@ class FakeClient:
         self.iter_kwargs = []
         self.download_kwargs = []
         self.profile_calls = 0
+        self.asked = []
         self.profile_payload = b"avatar"
 
     async def get_entity(self, peer):
@@ -46,7 +48,13 @@ class FakeClient:
         for row in self.dialog_rows[:limit]:
             yield row
 
+    async def get_input_entity(self, peer):
+        return peer
+
     async def get_messages(self, entity, ids):
+        self.asked.append(ids)
+        if isinstance(ids, list):
+            return [next((row for row in self.rows if row.id == n), None) for n in ids]
         return next((row for row in self.rows if row.id == ids), None)
 
     async def download_media(self, row, file=None, thumb=None):
@@ -170,6 +178,17 @@ class GhostChatExtrasTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["mime"], "image/jpeg")
         self.assertEqual(result["data"], b"thumb-bytes")
         self.assertEqual(self.client.download_kwargs[-1]["thumb"].type, "m")
+
+    async def test_thumbnails_are_batched_and_kept_on_disk(self):
+        rows = [message(n, "rasm", payload=b"x") for n in (21, 22, 23)]
+        for row in rows:
+            row.photo = SimpleNamespace(sizes=[PhotoSize("m")])
+        self.client.rows = rows
+        got = await asyncio.gather(*(self.ghost.download_media("123", n, thumb=True) for n in (21, 22, 23)))
+        self.assertEqual([x["data"] for x in got], [b"thumb-bytes"] * 3)
+        self.assertEqual([sorted(x) for x in self.client.asked], [[21, 22, 23]])
+        await self.ghost.download_media("123", 22, thumb=True)
+        self.assertEqual((len(self.client.asked), len(self.client.download_kwargs)), (1, 3))
 
     async def test_thumbnail_refuses_protected_and_missing_preview(self):
         secret = message(8, "maxfiy")

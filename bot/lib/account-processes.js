@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { createRedactor } = require('./redaction');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,15 +37,22 @@ function createAccountProcessManager({ registry, cfg, log = console, python = ''
     if (account.settings && typeof account.settings === 'object') {
       fs.writeFileSync(path.join(data, 'ghost.json'), JSON.stringify(account.settings, null, 2), { encoding: 'utf8', mode: 0o600 });
     }
+    const inherited = { ...process.env };
+    // Tests and embedders may provide cfg directly instead of loading
+    // process.env through config.js. Pass only the sidecar's required public
+    // configuration explicitly; account credentials are overwritten below.
+    for (const key of ['TG_API_ID', 'TG_API_HASH', 'OWNER_ID', 'CALL_ENABLED', 'CALL_LIVE', 'FFMPEG_BIN']) {
+      if (cfg[key] !== undefined && cfg[key] !== null && cfg[key] !== '') inherited[key] = String(cfg[key]);
+    }
     return {
-      ...process.env,
+      ...inherited,
       BOT_ENV_FILE: cfg.ENV_FILE || process.env.BOT_ENV_FILE || '',
       BOT_DATA_DIR: data,
       BOT_LOG_DIR: cfg.LOG_DIR || process.env.BOT_LOG_DIR || data,
       CALL_SESSION: account.session,
       CALL_ACCOUNT_ID: account.id,
       CALL_SECRET: account.secret,
-      BRIDGE_SECRET: cfg.CALL_SECRET || '',
+      BRIDGE_SECRET: cfg.BRIDGE_SECRET || cfg.CALL_SECRET || '',
       CALL_PORT: String(cfg.CALL_PORT || 8790),
       SIDECAR_PORT: String(portOf(account)),
       ACCOUNT_RELAY_DIR: path.join(cfg.DATA_DIR, 'tmp', 'relay'),
@@ -84,10 +92,25 @@ function createAccountProcessManager({ registry, cfg, log = console, python = ''
     launching.set(account.id, child);
     const logFile = path.join(cfg.LOG_DIR || accountDataDir(account), `account-${account.id}.log`);
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    const append = (chunk) => { try { fs.appendFileSync(logFile, String(chunk)); } catch { /* log best effort */ } };
-    child.stdout?.on('data', append);
-    child.stderr?.on('data', append);
-    child.on?.('error', (error) => log.warn?.(`account ${account.id} sidecar xatosi:`, error.message));
+    const secrets = [cfg.TG_API_HASH, cfg.CALL_SECRET, cfg.BRIDGE_SECRET, account.secret, account.session];
+    const redactError = createRedactor(secrets);
+    const stdoutRedact = createRedactor(secrets, { streaming: true });
+    const stderrRedact = createRedactor(secrets, { streaming: true });
+    const append = (chunk, redact) => {
+      const clean = redact(chunk);
+      if (!clean) return;
+      try { fs.appendFileSync(logFile, clean); } catch { /* log best effort */ }
+    };
+    const flush = () => {
+      append(stdoutRedact.flush(), stdoutRedact);
+      append(stderrRedact.flush(), stderrRedact);
+    };
+    child.stdout?.on('data', (chunk) => append(chunk, stdoutRedact));
+    child.stderr?.on('data', (chunk) => append(chunk, stderrRedact));
+    child.stdout?.on('end', flush);
+    child.stderr?.on('end', flush);
+    child.on?.('close', flush);
+    child.on?.('error', (error) => log.warn?.(`account ${account.id} sidecar xatosi:`, redactError(error.message)));
     child.on?.('exit', (code) => {
       launching.delete(account.id); children.delete(account.id);
       if (code) log.warn?.(`account ${account.id} sidecar chiqdi (code ${code})`);

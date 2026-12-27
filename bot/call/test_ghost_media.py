@@ -123,6 +123,30 @@ class GhostMediaTest(unittest.IsolatedAsyncioTestCase):
             await self.ghost.download_media(123, 3)
         self.assertEqual(ctx.exception.kind, "media")
 
+    async def test_automatic_download_never_persists_protected_media(self):
+        for mutate in (
+            lambda row: setattr(row, "noforwards", True),
+            lambda row: setattr(row, "view_once", True),
+            lambda row: setattr(row, "ttl_period", 30),
+            lambda row: setattr(row, "media", type("MessageMediaStory", (), {})()),
+        ):
+            row = message(9, "secret")
+            row.chat_id = 123
+            mutate(row)
+            self.use(row)
+            self.client.download_calls = 0
+            self.assertEqual(await self.ghost._download(row, self.ghost.cfg(), 30), "")
+            self.assertEqual(self.client.download_calls, 0)
+
+    async def test_automatic_download_enforces_actual_size_for_unknown_declared_size(self):
+        row = message(10, "unknown", size=0, payload=b"x" * (1024 * 1024 + 1))
+        row.chat_id = 123
+        self.use(row)
+        cfg = dict(self.ghost.cfg(), max_mb=1)
+        self.assertEqual(await self.ghost._download(row, cfg, 0), "")
+        files = [p for p in (Path(self.tmp.name) / "archive" / "media").rglob("*") if p.is_file()]
+        self.assertEqual(files, [], "oversized partial automatic download cleaned")
+
 
 if __name__ == "__main__":
     unittest.main()

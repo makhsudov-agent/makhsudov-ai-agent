@@ -1,0 +1,145 @@
+/* APK Reader: lokal paket inspektori, emulator yoki installer interfacisiz. */
+#view-apk {
+  --apk-surface: var(--bg-surface);
+  --apk-raised: var(--bg-surface-elevated);
+  --apk-subtle: var(--bg-surface-subtle);
+  --apk-line: var(--border);
+  --apk-muted: var(--ink-muted);
+}
+:root:not([data-theme="light"]) #view-apk {
+  --apk-surface: #0f1624;
+  --apk-raised: #162235;
+  --apk-subtle: #0b111d;
+  --apk-line: rgba(148, 163, 184, .16);
+}
+#view-apk [hidden], #apkPreviewModal[hidden] { display: none !important; }
+#view-apk .apk-header { margin-bottom: 18px; }
+#view-apk .apk-heading { min-width: 0; }
+#view-apk .apk-kicker {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+  margin-bottom: 7px; color: var(--accent-text); font-size: 9px; font-weight: 800;
+  letter-spacing: .14em; text-transform: uppercase;
+}
+#view-apk .apk-kicker > span:last-child { color: var(--apk-muted); letter-spacing: .04em; }
+#view-apk .apk-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 0 4px var(--emerald-soft); }
+#view-apk .apk-layout {
+  display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px;
+  height: calc(100vh - 235px); min-height: 540px; max-height: 850px;
+}
+#view-apk .apk-library, #view-apk .apk-workspace {
+  min-width: 0; min-height: 0; border: 1px solid var(--apk-line); border-radius: 18px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--apk-raised) 62%, var(--apk-surface)), var(--apk-surface));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025), 0 18px 42px -34px rgba(0, 0, 0, .8);
+}
+#view-apk .apk-library { display: flex; flex-direction: column; overflow: hidden; padding: 15px; }
+#view-apk .apk-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
+#view-apk .apk-eyebrow { display: block; color: var(--accent-text); font-size: 9px; font-weight: 800; letter-spacing: .14em; }
+#view-apk .apk-panel-head h3 { margin-top: 3px; color: var(--ink-primary); font-size: 14px; }
+#view-apk .apk-count { display: grid; place-items: center; min-width: 25px; height: 25px; padding: 0 7px; border: 1px solid var(--apk-line); border-radius: 9px; background: var(--apk-subtle); color: var(--ink-secondary); font-size: 11px; font-weight: 700; }
+#view-apk .apk-dropzone {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 112px; padding: 13px; border: 1px dashed color-mix(in srgb, var(--accent-text) 48%, var(--apk-line));
+  border-radius: 13px; background: color-mix(in srgb, var(--accent) 7%, var(--apk-subtle)); color: var(--ink-secondary);
+  text-align: center; cursor: pointer; transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease, transform var(--duration-fast) ease;
+}
+#view-apk .apk-dropzone:hover, #view-apk .apk-dropzone:focus-visible, #view-apk .apk-dropzone.dragover { outline: none; border-color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, var(--apk-subtle)); transform: translateY(-1px); }
+#view-apk .apk-dropzone b { color: var(--ink-primary); font-size: 12px; }
+#view-apk .apk-dropzone small { color: var(--apk-muted); font-size: 10px; }
+#view-apk .apk-drop-icon { color: var(--accent-text); font-size: 23px; line-height: 1; }
+#view-apk .apk-session-list { flex: 1; min-height: 80px; overflow-y: auto; margin-top: 13px; padding-right: 2px; }
+#view-apk .apk-empty-small { padding: 18px 8px; color: var(--apk-muted); font-size: 11px; text-align: center; }
+#view-apk .apk-session-row { display: flex; align-items: stretch; gap: 5px; margin-bottom: 7px; }
+#view-apk .apk-session-select { flex: 1; min-width: 0; padding: 10px; border: 1px solid var(--apk-line); border-radius: 11px; background: var(--apk-subtle); color: var(--ink-primary); text-align: left; cursor: pointer; }
+#view-apk .apk-session-select:hover, #view-apk .apk-session-row.selected .apk-session-select { border-color: color-mix(in srgb, var(--accent-text) 55%, var(--apk-line)); background: color-mix(in srgb, var(--accent) 10%, var(--apk-subtle)); }
+#view-apk .apk-session-select b, #view-apk .apk-session-select small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#view-apk .apk-session-select b { font-size: 11.5px; }
+#view-apk .apk-session-select small { margin-top: 3px; color: var(--apk-muted); font-size: 10px; }
+#view-apk .apk-session-close { width: 29px; flex: 0 0 29px; border: 1px solid var(--apk-line); border-radius: 9px; background: transparent; color: var(--apk-muted); cursor: pointer; font-size: 16px; }
+#view-apk .apk-session-close:hover { color: var(--rose); border-color: var(--rose); background: var(--rose-soft); }
+#view-apk .apk-library-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; margin-top: 10px; border-top: 1px solid var(--apk-line); color: var(--apk-muted); font-size: 10px; }
+#view-apk .apk-library-foot button { border: 0; background: transparent; color: var(--accent-text); cursor: pointer; font: inherit; padding: 3px; }
+#view-apk .apk-library-foot button:hover { text-decoration: underline; }
+
+#view-apk .apk-workspace { display: flex; flex-direction: column; overflow: hidden; }
+#view-apk .apk-empty, #view-apk .apk-loading, #view-apk .apk-error { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 35px; text-align: center; }
+#view-apk .apk-empty-icon { display: grid; place-items: center; width: 66px; height: 66px; margin-bottom: 17px; border: 1px solid var(--apk-line); border-radius: 20px; background: var(--apk-subtle); font-size: 30px; }
+#view-apk .apk-empty h3 { color: var(--ink-primary); font-size: 17px; }
+#view-apk .apk-empty p { max-width: 48ch; margin: 8px 0 18px; color: var(--apk-muted); font-size: 12px; line-height: 1.6; }
+#view-apk .apk-loading { gap: 8px; color: var(--ink-secondary); }
+#view-apk .apk-loading small { color: var(--apk-muted); }
+#view-apk .apk-spinner { width: 27px; height: 27px; margin-bottom: 7px; border: 2px solid var(--apk-line); border-top-color: var(--accent-text); border-radius: 50%; animation: apkSpin .8s linear infinite; }
+@keyframes apkSpin { to { transform: rotate(360deg); } }
+#view-apk .apk-error { align-items: flex-start; justify-content: center; color: var(--rose); text-align: left; font-size: 13px; line-height: 1.6; }
+#view-apk .apk-content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#view-apk .apk-file-header { display: flex; align-items: center; gap: 11px; padding: 16px 17px 13px; }
+#view-apk .apk-file-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; border: 1px solid var(--apk-line); border-radius: 12px; background: var(--apk-subtle); font-size: 20px; }
+#view-apk .apk-file-title { flex: 1; min-width: 0; }
+#view-apk .apk-file-name { overflow: hidden; color: var(--ink-primary); font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+#view-apk .apk-package { overflow: hidden; margin-top: 3px; color: var(--accent-text); font-family: Consolas, monospace; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+#view-apk .apk-file-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+#view-apk .apk-badge { display: inline-flex; align-items: center; min-height: 23px; padding: 2px 8px; border: 1px solid var(--apk-line); border-radius: 7px; background: var(--apk-subtle); color: var(--ink-secondary); font-size: 10px; white-space: nowrap; }
+#view-apk .apk-stat-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; padding: 0 17px 13px; }
+#view-apk .apk-stat { min-width: 0; padding: 9px 10px; border: 1px solid var(--apk-line); border-radius: 11px; background: var(--apk-subtle); }
+#view-apk .apk-stat span, #view-apk .apk-stat b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#view-apk .apk-stat span { color: var(--apk-muted); font-size: 9.5px; }
+#view-apk .apk-stat b { margin-top: 4px; color: var(--ink-primary); font-size: 13px; font-variant-numeric: tabular-nums; }
+#view-apk .apk-warning { margin: 0 17px 12px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--apk-line)); border-radius: 10px; background: var(--amber-soft); color: var(--amber); font-size: 11px; line-height: 1.5; }
+#view-apk .apk-warning ul { margin: 4px 0 0 17px; }
+#view-apk .apk-tabs { display: flex; gap: 3px; overflow-x: auto; padding: 0 17px; border-bottom: 1px solid var(--apk-line); }
+#view-apk .apk-tabs button { flex: 0 0 auto; padding: 9px 11px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--apk-muted); cursor: pointer; font: inherit; font-size: 11px; }
+#view-apk .apk-tabs button:hover { color: var(--ink-primary); }
+#view-apk .apk-tabs button.active { border-bottom-color: var(--accent-text); color: var(--accent-text); font-weight: 700; }
+#view-apk .apk-tab-body { flex: 1; min-height: 0; overflow: auto; padding: 15px 17px 22px; }
+#view-apk .apk-section-title { margin: 0 0 10px; color: var(--ink-primary); font-size: 13px; }
+#view-apk .apk-section-title:not(:first-child) { margin-top: 20px; }
+#view-apk .apk-note { margin: 9px 0; color: var(--apk-muted); font-size: 11px; line-height: 1.55; }
+#view-apk .apk-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+#view-apk .apk-detail { min-width: 0; padding: 9px 11px; border: 1px solid var(--apk-line); border-radius: 10px; background: var(--apk-subtle); }
+#view-apk .apk-detail span, #view-apk .apk-detail b { display: block; }
+#view-apk .apk-detail span { color: var(--apk-muted); font-size: 10px; }
+#view-apk .apk-detail b { margin-top: 3px; color: var(--ink-primary); font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+#view-apk .apk-code, #view-apk .apk-hex { width: 100%; padding: 12px; border: 1px solid var(--apk-line); border-radius: 11px; background: var(--apk-subtle); color: var(--ink-secondary); font: 11px/1.55 Consolas, "Courier New", monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#view-apk .apk-code { max-height: 480px; overflow: auto; }
+#view-apk .apk-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+#view-apk .apk-toolbar input, #view-apk .apk-toolbar select { min-height: 33px; padding: 6px 9px; border: 1px solid var(--apk-line); border-radius: 9px; outline: none; background: var(--apk-subtle); color: var(--ink-primary); font: inherit; font-size: 11px; }
+#view-apk .apk-toolbar input { flex: 1; min-width: 180px; }
+#view-apk .apk-toolbar input:focus, #view-apk .apk-toolbar select:focus { border-color: var(--accent-text); }
+#view-apk .apk-list { display: grid; gap: 6px; }
+#view-apk .apk-list-row { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 9px 10px; border: 1px solid var(--apk-line); border-radius: 10px; background: var(--apk-subtle); }
+#view-apk .apk-list-row > span:first-child { flex: 0 0 auto; }
+#view-apk .apk-list-info { flex: 1; min-width: 0; }
+#view-apk .apk-list-info b, #view-apk .apk-list-info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#view-apk .apk-list-info b { color: var(--ink-primary); font-size: 11.5px; font-weight: 600; }
+#view-apk .apk-list-info small { margin-top: 2px; color: var(--apk-muted); font-size: 10px; }
+#view-apk .apk-list-row .btn { flex: 0 0 auto; }
+#view-apk .apk-empty-inline { padding: 25px 12px; border: 1px dashed var(--apk-line); border-radius: 11px; color: var(--apk-muted); font-size: 12px; text-align: center; }
+#view-apk .apk-status { display: inline-flex; padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 700; }
+#view-apk .apk-status.ok { background: var(--emerald-soft); color: var(--emerald); }
+#view-apk .apk-status.bad { background: var(--rose-soft); color: var(--rose); }
+#view-apk .apk-status.warn { background: var(--amber-soft); color: var(--amber); }
+#view-apk .apk-hash { display: block; margin-top: 8px; color: var(--apk-muted); font: 10px/1.5 Consolas, monospace; overflow-wrap: anywhere; user-select: text; }
+#view-apk .apk-subsection { margin-top: 18px; }
+
+#apkPreviewModal { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 25px; background: rgba(2, 6, 15, .76); backdrop-filter: blur(7px); }
+#apkPreviewModal .apk-modal-card { display: flex; flex-direction: column; width: min(900px, 100%); max-height: min(82vh, 760px); overflow: hidden; border: 1px solid var(--apk-line, var(--border)); border-radius: 18px; background: var(--apk-raised, var(--bg-surface-elevated)); box-shadow: 0 28px 90px -20px rgba(0, 0, 0, .85); }
+#apkPreviewModal .apk-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; }
+#apkPreviewModal .apk-modal-head h3 { max-width: 700px; margin-top: 3px; color: var(--ink-primary); font-size: 14px; overflow-wrap: anywhere; }
+#apkPreviewModal .apk-preview-meta { padding: 0 18px 11px; color: var(--ink-muted); font-size: 11px; }
+#apkPreviewModal .apk-preview-body { flex: 1; min-height: 100px; overflow: auto; padding: 0 18px 15px; }
+#apkPreviewModal .apk-preview-body img { display: block; max-width: 100%; max-height: 55vh; margin: 0 auto; border-radius: 10px; object-fit: contain; }
+#apkPreviewModal .apk-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
+#apkPreviewModal .apk-preview-loading { padding: 35px; color: var(--ink-muted); text-align: center; }
+
+@media (max-width: 1180px) {
+  #view-apk .apk-layout { grid-template-columns: 245px minmax(0, 1fr); }
+  #view-apk .apk-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 850px) {
+  #view-apk .apk-layout { grid-template-columns: 1fr; height: auto; max-height: none; }
+  #view-apk .apk-library { max-height: 285px; }
+  #view-apk .apk-workspace { min-height: 570px; }
+  #view-apk .apk-detail-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #view-apk *, #apkPreviewModal * { animation: none !important; transition: none !important; }
+}

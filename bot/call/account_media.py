@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
 import re
 
 from live_actions import _protected_message
@@ -198,11 +199,26 @@ class MediaMixin:
         if story.noforwards:
             raise ToolError("Muallif bu storyni himoyalagan. Uni Telegram ilovasida ko'ring.", 403, "privacy")
         doc = getattr(story.media, "document", None)
-        if doc is not None and doc.size > MAX_STORY:
+        declared = int(getattr(doc, "size", 0) or 0) if doc is not None else 0
+        if declared > MAX_STORY:
             raise ToolError("Video juda katta. Uni Telegram ilovasida ko'ring.", 413, "file")
-        data = bytes(await self.client.download_media(story.media, file=bytes) or b"")
+
+        def progress(current, _total):
+            if current is not None and int(current) > MAX_STORY:
+                raise ToolError("Story limitdan katta.", 413, "file")
+
+        kwargs = {}
+        try:
+            parameters = inspect.signature(self.client.download_media).parameters
+            if "progress_callback" in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+                kwargs["progress_callback"] = progress
+        except (TypeError, ValueError):
+            kwargs["progress_callback"] = progress
+        data = bytes(await self.client.download_media(story.media, file=bytes, **kwargs) or b"")
         if not data:
             raise ToolError("Story yuklanmadi.", 502, "file")
+        if len(data) > MAX_STORY:
+            raise ToolError("Story limitdan katta.", 413, "file")
         mime = getattr(doc, "mime_type", "") if doc is not None else "image/jpeg"
         if mime not in ("image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"):
             raise ToolError("Bu story turi ilovada ochilmaydi.")

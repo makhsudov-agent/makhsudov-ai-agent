@@ -1,7 +1,7 @@
-# Makhsudov AI Agent 4.0.0: Avtonom AI Hamkor & Muhandislik Ekotizimi
+# Makhsudov AI Agent 4.13.0: Avtonom AI Hamkor & Muhandislik Ekotizimi
 ## Windows Desktop Ilovasi (.exe), Telegram Bot va Ko'p Agentli Tizim
 
-> **4.0.0 Stable (2026-12-21):** Upgrade Studio, Ikkinchi miya / Obsidian, avtonom setup, adaptiv ish oqimi va renderer/xavfsizlik upgrade'lari. Batafsil: [docs/RELEASE-4.0.0.md](docs/RELEASE-4.0.0.md).
+> **4.13.0 Release (2026-12-25):** Instagram Desktop Pro Studio (rasmiy Graph API: Reels, Stories, Carousel, Insights, Publish Studio, moderatsiya va oflayn lokal arxiv), Android · APK tahlili (150 MB limit olib tashlandi, ZIP64 random-access, Android runtime’ga uzatish) va `package.json` build/asarUnpack tuzatishlari. Batafsil: [docs/RELEASE-4.13.0.md](docs/RELEASE-4.13.0.md).
 
 Sizning nazoratingiz ostida ishlaydigan professional avtonom AI dasturlash va muhandislik jamoasi. Tizim Master System Instructions talablari asosida 100% to'liq modernizatsiya qilingan bo'lib, o'zining **10-bosqichli avtonom o'rganish dvigateli**, **4-qatlamli doimiy xotirasi**, **Task State Machine (Verification Gate)** va **Model Context Protocol (MCP)** vositalariga ega.
 
@@ -56,6 +56,11 @@ Bot endi har bir xabarni (matn ham, ovoz ham) o'zi to'g'ri joyga yo'naltiradi. B
 | 💬 **Chatbot** (standart) | Oddiy gap, savol, maslahat | 1–3 soniyada AI javob (Gemini → zaxira zanjiri), suhbat xotirasi bilan (12 juft, 6 soat). Claude limiti sarflanmaydi. Ovozli savolga ovozli javob ham keladi |
 | 👥 **Jamoa** | Xabar **oxirida** «bu senga vazifa», «AI agent jamoasi uchun», «jamoaga topshir» yoki **boshida** «Vazifa:» | Trigger so'zlari olib tashlanib, vazifa Sardor → Peter → Mark → Jackson → Tester ga ketadi. Ovozda ham ishlaydi (tasdiqsiz). Faqat «bu senga vazifa» deb alohida yozsangiz, oldingi xabaringiz vazifa bo'ladi |
 | 📱 **Hisob** | «hisobni tekshir», «suhbatlarni ko'rsat», «Dilnoza nima yozdi?», «Dilnozaga ertaga keling deb yoz», «menga qo'ng'iroq qil», «hisob uchun: ...» | Agent Telegram hisobi lokal boshqariladi. **Yuborishdan oldin doim karta: ✅ Yubor / ✏️ Tahrirla / ❌ Bekor.** Bir xil ism bo'lsa tanlash tugmalari chiqadi |
+
+### AI bo'limlar tizimi
+
+- **Bo'limlar bo'yicha marshrut:** `core`, `management`, `architecture`, `design`, `engineering`, `quality`, `media`, `cognitive` va `account` bo'limlari bitta registryda (`bot/lib/departments.js`) saqlanadi. Vazifa rejasi asosiy bo'lim va handoff/qabul mezonlarini promptga qo'shadi; eski agent zanjiri va xavfsizlik rejimlari saqlanadi.
+- **Panelda boshqarish:** Chat → «Kimga yuboriladi» ro'yxatida AI bo'limlari ham bor. Agentlar dossier kartasida bo'lim nomi ko'rinadi va bo'yicha qidirish ishlaydi. Batafsil: [docs/AI-DEPARTMENTS.md](docs/AI-DEPARTMENTS.md).
 
 - **Maxfiylik:** hisobdagi xabarlar, ismlar va kontaktlar AI provayderga **yuborilmaydi**. AI faqat sizning buyrug'ingizni tahlil qiladi; ismni topish va natijani ko'rsatish kompyuteringizda bajariladi.
 - **Aqlli tugmalar:** chatbot javobi ostida «👥 Jamoaga topshir» (katta ishga o'xshasa) va «↩️ Kamola ga yuborish» (agent hisobiga yaqinda yozgan odamga Reply qilmay javob yozgan bo'lsangiz).
@@ -375,7 +380,9 @@ node bot/test/activity-test.js   # activity API, persistent dedup/outbox va prox
 ## Sinov
 
 ```bash
-node bot/test/run-test.js        # hammasi
+node bot/test/run-test.js        # botning asosiy testlari
+node bot/test/departments-test.js # AI bo'limlar registry, marshrut va prompt testi
+node app/chat-departments.test.js # Chat'da AI bo'lim targetlarini saqlash testi
 node bot/test/intent-test.js     # yo'naltirgich: 36 ta ibora
 TEST_ONLY=rejimlar node bot/test/run-test.js   # faqat 3 rejim + MCP
 node bot/test/openbot-test.js    # OpenBot: ulanish, agent tanlash, dvigatel tartibi (soxta OpenBot bilan)

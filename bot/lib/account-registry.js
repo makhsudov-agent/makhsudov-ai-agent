@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createDpapiStore } = require('./dpapi-store');
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const PRIMARY = 'primary';
@@ -75,9 +76,11 @@ function publicAccount(account, hasSession = false) {
   };
 }
 
-function createAccountRegistry({ dataDir, cfg = {}, filePath = '', now = Date.now, random = crypto } = {}) {
+function createAccountRegistry({ dataDir, cfg = {}, filePath = '', now = Date.now, random = crypto, secureStore } = {}) {
   if (!dataDir) throw new Error('dataDir kerak');
   const file = filePath || path.join(dataDir, 'telegram-accounts.json');
+  const store = secureStore === undefined ? createDpapiStore() : secureStore;
+  const canProtect = !!(store && store.available !== false && typeof store.protect === 'function' && typeof store.unprotect === 'function');
   // Electron main process va bot process alohida ishlaydi. Cache ishlatmaymiz:
   // registry faylini har so'rovda qayta o'qiymiz: yangi
   // account main'dan yaratilsa ham bot uni darhol ko'radi.
@@ -96,26 +99,49 @@ function createAccountRegistry({ dataDir, cfg = {}, filePath = '', now = Date.no
   }
 
   function read() {
-    try {
-      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const rows = Array.isArray(value) ? value : value?.accounts;
-      return Array.isArray(rows) ? rows.filter((row) => row && cleanId(row.id) && row.id !== PRIMARY).map((row) => ({
-        id: cleanId(row.id), name: cleanName(row.name), primary: false,
-        session: sessionBase(row.session), sidecarUrl: localUrl(row.sidecarUrl),
-        secret: String(row.secret || ''), ownerId: Number(row.ownerId) || 0,
-        enabled: row.enabled !== false, configured: row.configured !== false,
-        ghostEnabled: row.ghostEnabled === true,
-        settings: cleanSettings(row.settings),
-        createdAt: Number(row.createdAt) || now(),
-      })).filter((row) => row.session && row.sidecarUrl && row.secret) : [];
-    } catch { return []; }
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    if (!raw.trim()) return [];
+    let value;
+    try { value = JSON.parse(raw); }
+    catch { throw new Error("Account registry JSON o'qib bo'lmadi; fayl o'chirilmadi"); }
+    if (value && value.encrypted === true) {
+      if (!canProtect || typeof value.data !== 'string') {
+        throw new Error("Encrypted account registry DPAPI/secure store bilan ochib bo'lmadi");
+      }
+      try { value = JSON.parse(store.unprotect(value.data)); }
+      catch { throw new Error("Account registry maxfiylikni ochib bo'lmadi; accountlar saqlanmoqda"); }
+    }
+    const rows = Array.isArray(value) ? value : value?.accounts;
+    return Array.isArray(rows) ? rows.filter((row) => row && cleanId(row.id) && row.id !== PRIMARY).map((row) => ({
+      id: cleanId(row.id), name: cleanName(row.name), primary: false,
+      session: sessionBase(row.session), sidecarUrl: localUrl(row.sidecarUrl),
+      secret: String(row.secret || ''), ownerId: Number(row.ownerId) || 0,
+      enabled: row.enabled !== false, configured: row.configured !== false,
+      ghostEnabled: row.ghostEnabled === true,
+      settings: cleanSettings(row.settings),
+      createdAt: Number(row.createdAt) || now(),
+    })).filter((row) => row.session && row.sidecarUrl && row.secret) : [];
   }
 
   function write(rows) {
     const value = Array.isArray(rows) ? rows : read();
+    const payload = JSON.stringify({ version: 2, accounts: value });
+    let envelope;
+    if (canProtect) {
+      let encrypted;
+      try { encrypted = store.protect(payload); }
+      catch { throw new Error("Account registry DPAPI/secure store bilan saqlanmadi; plaintext fallback ishlatilmadi"); }
+      envelope = { version: 2, encrypted: true, data: encrypted };
+    } else {
+      // Non-Windows development fallback. Windows never silently falls back
+      // when DPAPI is configured but fails.
+      envelope = { version: 1, accounts: value };
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, accounts: value }, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, file);
     try { fs.chmodSync(file, 0o600); } catch { /* Windows'ta best effort */ }
   }

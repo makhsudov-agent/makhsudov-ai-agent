@@ -241,9 +241,32 @@ function fakeHub(envRef) {
 }
 const envA = { DB: d1(), ADMIN_TOKEN: TOKEN, BRAND: 'Makhsudov AI Agent', TG_PUBKEY: PUB };
 const callA = (path, init = {}) => worker.fetch(new Request(BASE + path, init), envA);
-const postA = (path, body, headers = {}) => callA(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
-const getA = (path, headers = {}) => callA(path, { headers });
+const postA = (path, body, headers = {}) => {
+  let payload = body;
+  let hs = { ...headers };
+  if (path === '/api/login/start' && body && body.botId && body.botId !== 'x') {
+    payload = { ...body, ownerId: String(OWNER.id), instanceId: IID };
+    hs = { 'x-instance-key': IKEY, ...hs };
+  }
+  if (path === '/api/login/confirm' && body && body.nonce && body.confirm === undefined) payload = { ...body, confirm: true };
+  return callA(path, { method: 'POST', headers: { 'content-type': 'application/json', ...hs }, body: JSON.stringify(payload) });
+};
+const getA = (path, headers = {}) => {
+  let hs = { ...headers };
+  if (path.startsWith('/api/login/poll')) {
+    if (!path.includes('instanceId=')) path += '&instanceId=' + encodeURIComponent(IID);
+    hs = { 'x-instance-key': IKEY, ...hs };
+  }
+  return callA(path, { headers: hs });
+};
 const sync = (body) => postA('/api/instance/sync', { instanceId: IID, botId: BOT, ownerTg: String(OWNER.id), ...body }, { 'x-instance-key': IKEY });
+
+// Desktop login start/poll uchun linked instance fixture'i.
+async function ensureDesktopLink() {
+  await envA.DB.prepare('INSERT OR REPLACE INTO instances (id, key_hash, first_seen, last_seen) VALUES (?, ?, ?, ?)').bind(IID, require('crypto').createHash('sha256').update(IKEY).digest('hex'), now, now).run();
+  await envA.DB.prepare("INSERT OR REPLACE INTO links (instance_id, bot_id, owner_tg, tg_id, state, state_at, seen_at, watch_until, linked_at) VALUES (?, ?, ?, NULL, '{}', 1, 1, 0, NULL)").bind(IID, BOT, String(OWNER.id)).run();
+}
+await ensureDesktopLink();
 
 await t('Telegram imzosi: haqiqiy Telegram namunasi (Ed25519, ishlab chiqarish kaliti) o\'tadi, boshqa bot yoki eskirgani rad', async () => {
   // Telegram imzolagan ochiq namuna (Telegram-Mini-Apps/tma.js, packages/init-data/test/fixtures.ts, MIT)
@@ -255,6 +278,15 @@ await t('Telegram imzosi: haqiqiy Telegram namunasi (Ed25519, ishlab chiqarish k
   assert(!(await verifyInitData(REAL, '7342037359', {}, {})).ok, 'eskirgan');
   assert(!(await verifyInitData(REAL.replace('Kibenko', 'Kibenkx'), '7342037359', {}, { now: at })).ok, 'o\'zgartirilgan');
   assert(!(await verifyInitData(REAL.replace(/&signature=[^&]+/, ''), '7342037359', {}, { now: at })).ok, 'imzosiz');
+});
+
+await t('Mini App future timestamps: future auth_date va fact vaqtlari qabul qilinmaydi', async () => {
+  const at = Date.now();
+  const future = await initData(BOT, OWNER, { authDate: Math.floor(at / 1000) + 120 });
+  assert.strictEqual((await verifyInitData(future, BOT, envA, { now: at })).ok, false);
+  const facts = mergeFacts([{ id: 'future', text: 'future', created: at + 86400000, updated: at + 86400000 }], [], at);
+  assert.strictEqual(facts[0].created, at);
+  assert.strictEqual(facts[0].updated, at);
 });
 
 await t('Mini App sahifasi: Telegram skripti va ramkasiga ruxsat, boshqasiga yo\'q', async () => {
@@ -308,11 +340,13 @@ await t('kompyuter sync: kalitsiz rad; sessiya bilan hisobga bog\'lanadi; profil
   assert.strictEqual((await postA('/api/instance/sync', { instanceId: IID })).status, 401);
   const r0 = await (await sync({ state: { teamName: 'X' } })).json();
   assert(r0.ok && r0.linked === false && r0.poll === 900 && !r0.account && !r0.ws);
-  // begona foydalanuvchi sessiyasi: ownerTg mos emas -> bog'lanmaydi
+  // begona foydalanuvchi login confirm’ni o‘ta olmaydi va sessiya olmaydi
   const st = await (await postA('/api/login/start', { botId: BOT })).json();
-  await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, STRANGER) });
-  const strangerApp = (await (await getA('/api/login/poll?nonce=' + st.nonce)).json()).session;
-  assert.strictEqual((await (await sync({ session: strangerApp })).json()).linked, false, 'bot egasi boshqa odam');
+  const strangerConfirm = await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, STRANGER) });
+  assert.strictEqual(strangerConfirm.status, 403, 'owner bo‘lmagan Telegram initData rad etilsin');
+  const strangerPoll = await (await getA('/api/login/poll?nonce=' + st.nonce)).json();
+  assert.strictEqual(strangerPoll.status, 'wait');
+  assert(!strangerPoll.session, 'begona sessiya berilmasin');
   const r = await (await sync({ session: appSession, state: { teamName: 'Ali jamoasi', mode: 'safe', current: null } })).json();
   assert(r.linked && r.poll === 60 && r.account.firstName === 'Ali', JSON.stringify(r));
   assert.strictEqual(r.account.profile.owner_title, 'Janob');
@@ -321,7 +355,6 @@ await t('kompyuter sync: kalitsiz rad; sessiya bilan hisobga bog\'lanadi; profil
   assert(!again.account.profile && !again.account.memory, 'o\'zgarmagan narsa qayta yuborilmaydi');
   const me = await (await getA('/api/me', { authorization: 'Bearer ' + miniSession })).json();
   assert(me.instances.length === 1 && me.instances[0].id === IID && me.instances[0].online);
-  assert.strictEqual((await (await getA('/api/me', { authorization: 'Bearer ' + strangerApp })).json()).instances.length, 0);
 });
 
 await t('Mini App menyu tugmasidan: faqat bot egasi kiradi; holat va buyruqlar navbati', async () => {
@@ -347,9 +380,12 @@ await t('Mini App menyu tugmasidan: faqat bot egasi kiradi; holat va buyruqlar n
   assert.strictEqual(s2.commands[0].status, 'done'); assert.strictEqual(s2.commands[0].result, 'Hammasi joyida!');
   // begona sessiya bu kompyuterni ko'rmaydi va buyruq bera olmaydi
   const st = await (await postA('/api/login/start', { botId: BOT })).json();
-  const sc = await (await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, STRANGER) })).json();
-  assert.strictEqual((await getA('/api/state?i=' + IID, { authorization: 'Bearer ' + sc.session })).status, 404);
-  assert.strictEqual((await postA('/api/command', { i: IID, kind: 'task', payload: { text: 'x' } }, { authorization: 'Bearer ' + sc.session })).status, 404);
+  const scResponse = await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, STRANGER) });
+  assert.strictEqual(scResponse.status, 403, 'stranger desktop session yaratilmasin');
+  const sc = await scResponse.json();
+  assert(!sc.session);
+  assert.strictEqual((await getA('/api/state?i=' + IID, { authorization: 'Bearer ' + String(sc.session || 'invalid') })).status, 401);
+  assert.strictEqual((await postA('/api/command', { i: IID, kind: 'task', payload: { text: 'x' } }, { authorization: 'Bearer ' + String(sc.session || 'invalid') })).status, 401);
 });
 
 await t('xotira: ilovadan qo\'shish/tahrir/o\'chirish va kompyuterdagi o\'zgarishlar bilan birlashish', async () => {
@@ -421,12 +457,26 @@ await t('update manifesti ochiq va xavfsiz formatda beriladi', async () => {
 });
 
 await t('login sessiyasi parallel poll’da faqat bir marta beriladi', async () => {
+  await ensureDesktopLink();
   const st = await (await postA('/api/login/start', { botId: BOT })).json();
   await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, OWNER) });
   const polls = await Promise.all([getA('/api/login/poll?nonce=' + st.nonce), getA('/api/login/poll?nonce=' + st.nonce)]);
   const statuses = polls.map((r) => r.status).sort((a, b) => a - b);
   assert(statuses.includes(200), JSON.stringify(statuses));
   assert(statuses.some((s) => s === 409 || s === 410), JSON.stringify(statuses));
+});
+
+await t('cloud login binding: unlinked start, wrong poll key va explicit confirm rad etiladi', async () => {
+  await ensureDesktopLink();
+  const anonymous = await callA('/api/login/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ botId: BOT, ownerId: String(OWNER.id), instanceId: IID }) });
+  assert.strictEqual(anonymous.status, 401, 'instance key’siz start rad etilsin');
+  const st = await (await postA('/api/login/start', { botId: BOT })).json();
+  const wrongPoll = await getA('/api/login/poll?nonce=' + st.nonce, { 'x-instance-key': 'e'.repeat(64) });
+  assert.strictEqual(wrongPoll.status, 403, "boshqa instance key poll rad etilsin");
+  const noConfirm = await callA('/api/login/confirm', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce: st.nonce, initData: await initData(BOT, OWNER) }) });
+  assert.strictEqual(noConfirm.status, 400, 'explicit confirm bayrog‘isiz rad etilsin');
+  const confirmed = await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, OWNER) });
+  assert.strictEqual(confirmed.status, 200);
 });
 
 await t('WebSocket fallbak kaliti bo‘lmasa chipta bermaydi', async () => {
@@ -445,6 +495,7 @@ await t('WebSocket fallbak kaliti bo‘lmasa chipta bermaydi', async () => {
 });
 
 await t('telefon ilovasi: Telegramdagi sessiya kod yaratadi, Android kodni bir marta almashtirib, o\'sha hisobga 1 yillik sessiya oladi', async () => {
+  await ensureDesktopLink();
   const st = await (await postA('/api/login/start', { botId: BOT })).json();
   const c = await (await postA('/api/login/confirm', { nonce: st.nonce, initData: await initData(BOT, OWNER) })).json();
   const H = { authorization: 'Bearer ' + c.session };
@@ -481,10 +532,13 @@ await t('telefon: Telegram boti orqali avtomatik kirish (tasdiqlash, bir martali
   try {
     const envM = { ...envA, LOGIN_BOT_TOKEN: '123456:TESTTOKEN', TG_API_BASE: 'https://tg.test' };
     const cm = (path, init = {}) => worker.fetch(new Request(BASE + path, init), envM);
+    const device = { deviceId: 'mobile-test-device', deviceKey: 'd'.repeat(64) };
+    const startMobile = (extra = {}) => cm('/api/mobile/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...device, ...extra }) });
+    const pollMobile = (nonce, proof = '') => cm(`/api/mobile/poll?nonce=${encodeURIComponent(nonce)}&deviceId=${encodeURIComponent(device.deviceId)}${proof ? '&proof=' + encodeURIComponent(proof) : ''}`, { headers: { 'x-device-key': device.deviceKey } });
     const hook = async (update, secret) => cm('/api/tg/hook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret }, body: JSON.stringify(update) });
     // bot sozlanmagan bo'lsa: ilova kod bilan ulanishga o'tadi
     assert.strictEqual((await (await getA('/api/mobile/config')).json()).bot, null);
-    assert.strictEqual((await postA('/api/mobile/start', {})).status, 503);
+    assert.strictEqual((await postA('/api/mobile/start', device)).status, 503);
     // sozlash faqat admin uchun
     assert.strictEqual((await cm('/api/mobile/setup', { method: 'POST' })).status, 401);
     const setup = await (await cm('/api/mobile/setup', { method: 'POST', headers: { authorization: 'Bearer ' + TOKEN } })).json();
@@ -493,10 +547,12 @@ await t('telefon: Telegram boti orqali avtomatik kirish (tasdiqlash, bir martali
     assert(sw.url === BASE + '/api/tg/hook' && /^[0-9a-f]{48}$/.test(sw.secret_token));
     assert.strictEqual((await (await cm('/api/mobile/config')).json()).bot, 'MkLoginBot');
     // 1) ilova boshlaydi
-    const st = await (await cm('/api/mobile/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
+    const st = await (await startMobile()).json();
     assert(st.ok && st.url === `https://t.me/MkLoginBot?start=m_${st.nonce}` && /^[0-9A-F]{4}$/.test(st.check), JSON.stringify(st));
     assert(('m_' + st.nonce).length <= 64 && /^[A-Za-z0-9_-]+$/.test(st.nonce), 'Telegram start parametri');
-    assert.strictEqual((await (await cm('/api/mobile/poll?nonce=' + st.nonce)).json()).status, 'wait');
+    assert.strictEqual((await pollMobile(st.nonce)).status, 403, 'proof’siz mobile poll rad etiladi');
+    const wrongDevice = await cm(`/api/mobile/poll?nonce=${st.nonce}&deviceId=${device.deviceId}`, { headers: { 'x-device-key': 'e'.repeat(64) } });
+    assert.strictEqual(wrongDevice.status, 403, 'boshqa mobile device key rad etilsin');
     // 2) webhook: noto'g'ri maxfiy so'z rad etiladi
     assert.strictEqual((await hook({ message: {} }, 'x')).status, 403);
     const secret = sw.secret_token;
@@ -506,27 +562,36 @@ await t('telefon: Telegram boti orqali avtomatik kirish (tasdiqlash, bir martali
     await hook({ message: { chat: { id: 777001, type: 'private' }, from: U, text: `/start m_${st.nonce}` } }, secret);
     const ask = sent.find((x) => x.method === 'sendMessage');
     assert(ask && ask.body.text.includes(st.check) && ask.body.reply_markup.inline_keyboard[0].length === 2, 'tasdiq so\'raladi');
-    assert.strictEqual((await (await cm('/api/mobile/poll?nonce=' + st.nonce)).json()).status, 'wait', 'tasdiqsiz sessiya yo\'q');
+    assert.strictEqual((await pollMobile(st.nonce)).status, 403, 'tasdiqsiz va proof’siz sessiya yo\'q');
     // 4) tasdiqlash: bu odamning kompyuteri ham ulanadi
     envA.DB.raw.prepare("INSERT OR REPLACE INTO links (instance_id, bot_id, owner_tg, tg_id, state, state_at, seen_at, watch_until, linked_at) VALUES (?, ?, ?, NULL, '{}', 1, 1, 0, NULL)").run('9f1c2a9e-6b1d-4c3e-9a51-2d7f0e8b4c77', BOT, '777001');
     sent.length = 0;
+    await hook({ callback_query: { id: 'cb-stranger', from: STRANGER, data: 'mc:' + st.nonce, message: { chat: { id: 777001 }, message_id: 5 } } }, secret);
+    assert(!sent.some((x) => x.method === 'editMessageText'), 'stranger callback sessiya yaratmasin');
+    await hook({ callback_query: { id: 'cb-wrong-chat', from: U, data: 'mc:' + st.nonce, message: { chat: { id: 999999 }, message_id: 5 } } }, secret);
+    assert(!sent.some((x) => x.method === 'editMessageText'), 'wrong chat callback rad etilsin');
+    sent.length = 0;
     await hook({ callback_query: { id: 'cb1', from: U, data: 'mc:' + st.nonce, message: { chat: { id: 777001 }, message_id: 5 } } }, secret);
     assert(sent.some((x) => x.method === 'editMessageText' && /\/open$/.test(x.body.reply_markup.inline_keyboard[0][0].url)), 'ilovaga qaytish tugmasi');
-    const done = await (await cm('/api/mobile/poll?nonce=' + st.nonce)).json();
+    const proofMessage = sent.find((x) => x.method === 'sendMessage' && /proof/i.test(x.body.text || ''));
+    const proofUrl = proofMessage && proofMessage.body.reply_markup.inline_keyboard[0][0].url;
+    const proof = proofUrl ? new URL(proofUrl).searchParams.get('proof') : '';
+    assert(proof, 'owner’ga private poll proof yuborilsin');
+    const done = await (await pollMobile(st.nonce, proof)).json();
     assert(done.ok && done.status === 'ok' && done.isNew && done.session && done.account.tgId === '777001', JSON.stringify(done));
     assert.strictEqual(done.instances.length, 1, 'egasi bo\'lgan kompyuter ulangan');
     assert.strictEqual((await (await getA('/api/me', { authorization: 'Bearer ' + done.session })).json()).account.tgId, '777001');
-    assert.strictEqual((await cm('/api/mobile/poll?nonce=' + st.nonce)).status, 410, 'sessiya bir marta beriladi');
+    assert.strictEqual((await pollMobile(st.nonce, proof)).status, 410, 'sessiya bir marta beriladi');
     // qayta tasdiqlab bo'lmaydi
     sent.length = 0;
     await hook({ callback_query: { id: 'cb2', from: U, data: 'mc:' + st.nonce, message: { chat: { id: 777001 }, message_id: 5 } } }, secret);
     assert(!sent.some((x) => x.method === 'editMessageText'), 'ikkinchi tasdiq e\'tiborsiz');
     // 5) rad etish: sessiya berilmaydi
-    const st2 = await (await cm('/api/mobile/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
+    const st2 = await (await startMobile()).json();
     await hook({ callback_query: { id: 'cb3', from: U, data: 'mx:' + st2.nonce, message: { chat: { id: 777001 }, message_id: 6 } } }, secret);
-    assert.strictEqual((await cm('/api/mobile/poll?nonce=' + st2.nonce)).status, 403);
+    assert.strictEqual((await pollMobile(st2.nonce)).status, 403);
     // 6) eskirgan va noma'lum kalit
-    assert.strictEqual((await cm('/api/mobile/poll?nonce=' + 'z'.repeat(32))).status, 410);
+    assert.strictEqual((await pollMobile('z'.repeat(32))).status, 410);
     // /open sahifasi ilovani ochadi
     const open = await cm('/open');
     assert(open.status === 200 && (await open.text()).includes('makhsudov://pair'));

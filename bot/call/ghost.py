@@ -17,6 +17,7 @@ Maxfiylik va "arvoh" rejimi:
 Sozlamalar: .env (GHOST_*) va bot ichidan /kuzatuv buyrug'i (bot/data/ghost.json, darhol kuchga kiradi).
 """
 import asyncio
+import inspect
 import json
 import re
 import sqlite3
@@ -207,6 +208,8 @@ class Ghost:
             return "kontakt"
         if m.poll:
             return "so'rovnoma"
+        if type(getattr(m, "media", None)).__name__ == "MessageMediaToDo":
+            return "vazifalar"
         return "matn"
 
     @staticmethod
@@ -223,7 +226,7 @@ class Ghost:
         results_object = getattr(media, "results", None)
         result_rows = list(getattr(results_object, "results", None) or [])
         answers = []
-        for index, answer in enumerate(list(getattr(poll, "answers", None) or [])[:10]):
+        for index, answer in enumerate(list(getattr(poll, "answers", None) or [])[:32]):
             option = getattr(answer, "option", None)
             result = next((row for row in result_rows if getattr(row, "option", None) == option), None)
             answers.append({
@@ -244,7 +247,21 @@ class Ghost:
             "revoting_disabled": bool(getattr(poll, "revoting_disabled", False)),
             "total_voters": int(getattr(results_object, "total_voters", 0) or 0),
             "can_view_stats": bool(getattr(results_object, "can_view_stats", False)),
+            "public": bool(getattr(poll, "public_voters", False)),
+            "open": bool(getattr(poll, "open_answers", False)),
+            "shuffle": bool(getattr(poll, "shuffle_answers", False)),
+            "hidden": bool(getattr(poll, "hide_results_until_close", False)),
+            "close_at": Ghost._close_at(poll, m),
+            # Izoh faqat ovoz berilgach yoki yopilgach keladi: javobni oldindan aytib qo'ymaydi
+            "solution": str(getattr(results_object, "solution", None) or "")[:400],
         }
+
+    @staticmethod
+    def _close_at(poll, m):
+        date, period = getattr(poll, "close_date", None), getattr(poll, "close_period", None)
+        if date:
+            return int(date if isinstance(date, int) else date.timestamp())
+        return int(m.date.timestamp()) + int(period) if isinstance(period, int) and period and getattr(m, "date", None) else 0
 
     @staticmethod
     def _service(m):
@@ -293,21 +310,84 @@ class Ghost:
             return False
         return True
 
+    async def _download_limited(self, message, file, limit, *, thumb=None):
+        """Download during/after limit; legacy clients uchun actual-size fallback."""
+        def progress(current, _total):
+            if current is not None and int(current) > limit:
+                raise LiveActionError("Media limitdan katta", status=413, kind="file")
+
+        kwargs = {}
+        if thumb is not None:
+            kwargs["thumb"] = thumb
+        try:
+            parameters = inspect.signature(self.client.download_media).parameters
+            supports_progress = "progress_callback" in parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+        except (TypeError, ValueError):
+            supports_progress = True
+        if supports_progress:
+            kwargs["progress_callback"] = progress
+        try:
+            result = await self.client.download_media(message, file=file, **kwargs)
+        except Exception:
+            if file != bytes:
+                try: Path(file).unlink(missing_ok=True)
+                except OSError: pass
+            raise
+        if file == bytes:
+            data = bytes(result or b"")
+            if len(data) > limit:
+                raise LiveActionError("Media limitdan katta", status=413, kind="file")
+            return data
+        if isinstance(result, (bytes, bytearray)):
+            data = bytes(result)
+            if len(data) > limit:
+                raise LiveActionError("Media limitdan katta", status=413, kind="file")
+            Path(file).write_bytes(data)
+            return str(file)
+        target = Path(result or file)
+        if not target.exists():
+            return ""
+        if target.stat().st_size > limit:
+            target.unlink(missing_ok=True)
+            raise LiveActionError("Media limitdan katta", status=413, kind="file")
+        return str(target)
+
     async def _download(self, m, c, ttl):
+        # Automatic arxiv yo'li explicit download bilan bir xil fail-closed privacy policy'da.
+        if _protected_message(m):
+            return ""
         if not (c["media"] or (ttl and c["ttl"])) or not m.media or m.sticker:
             return ""
         size = getattr(m.file, "size", 0) or 0 if m.file else 0
-        if size and size > c["max_mb"] * 1024 * 1024:
+        limit = max(1, min(int(c["max_mb"] or 20), 20)) * 1024 * 1024
+        if size and size > limit:
             return ""
         day = time.strftime("%Y-%m-%d")
         d = self.media_dir / day
         d.mkdir(parents=True, exist_ok=True)
+        target = d / f"{m.chat_id}_{m.id}"
         try:
-            # download_media xabarni ochilgan/o'qilgan deb BELGILAMAYDI (bir martalik taymer ishga tushmaydi)
-            p = await self.client.download_media(m, file=str(d / f"{m.chat_id}_{m.id}"))
-            return str(p) if p else ""
+            # download_media xabarni ochilgan/o'qilgan deb BELGILAMAYDI.
+            result = await self._download_limited(m, str(target), limit)
+            if not result:
+                return ""
+            # Fake/legacy client bytes qaytarishi mumkin; limit va path safety shu yerda.
+            if not isinstance(result, (str, Path)):
+                data = bytes(result)
+                if len(data) > limit:
+                    return ""
+                target.write_bytes(data)
+                result = str(target)
+            path = Path(result)
+            if path.stat().st_size > limit:
+                path.unlink(missing_ok=True)
+                return ""
+            return str(path)
         except Exception as e:  # noqa: BLE001
-            print("arvoh: media yuklanmadi:", e)
+            try: target.unlink(missing_ok=True)
+            except OSError: pass
+            print("arvoh: media yuklanmadi:", type(e).__name__)
             return ""
 
     def _row(self, chat_id, msg_id):
@@ -344,7 +424,8 @@ class Ghost:
         await self._send({"event": "message", "account": "agent", "from_name": name, "username": username,
                           "from_id": int(m.sender_id or 0), "kind": kind, "text": text[:3500], "file": path,
                           "ttl": ttl, "chat": chat_title, "msg_id": m.id, "chat_id": m.chat_id,
-                          "private": bool(m.is_private), "backfill": bool(getattr(m, "_backfill", False))})
+                          "private": bool(m.is_private), "protected": bool(_protected_message(m)),
+                          "backfill": bool(getattr(m, "_backfill", False))})
 
     async def on_edit(self, event):
         m = event.message
@@ -371,7 +452,7 @@ class Ghost:
         await self._send({"event": "edited", "account": "agent", "from_name": row[3], "username": row[4], "from_id": row[2],
                           "kind": self._kind(m), "old_text": old_text[:1700], "text": new_text[:1700], "file": path,
                           "media_changed": new_key != old_key, "sent_at": row[5], "edits": (row[11] or 0) + 1, "msg_id": m.id, "chat_id": m.chat_id,
-                          "private": bool(getattr(m, "is_private", True))})
+                          "private": bool(getattr(m, "is_private", True)), "protected": bool(_protected_message(m))})
 
     async def on_delete(self, event):
         c = self.cfg()
@@ -447,7 +528,7 @@ class Ghost:
                         "last_kind": last_kind,
                         "pinned": bool(getattr(d, "pinned", False)), "archived": bool(getattr(d, "archived", False)),
                         "muted": self._muted(d), "mentions": int(getattr(d, "unread_mentions_count", 0) or 0),
-                        "is_bot": bool(getattr(e, "bot", False)), "verified": bool(getattr(e, "verified", False)),
+                        "is_bot": bool(getattr(e, "bot", False)), "is_self": bool(getattr(e, "is_self", False)), "verified": bool(getattr(e, "verified", False)),
                         "has_photo": bool(getattr(e, "photo", None)) and type(getattr(e, "photo", None)).__name__ not in ("ChatPhotoEmpty", "UserProfilePhotoEmpty"),
                         **dialog_extras(d)})
         return out
@@ -482,8 +563,9 @@ class Ghost:
         for r in list(results)[:8]:
             reaction = getattr(r, "reaction", None)
             emoji = getattr(reaction, "emoticon", None) or ("⭐" if type(reaction).__name__ == "ReactionPaid" else "•")
+            custom = getattr(reaction, "document_id", None)
             rows.append({"e": str(emoji)[:8], "n": int(getattr(r, "count", 0) or 0),
-                         "mine": getattr(r, "chosen_order", None) is not None})
+                         "mine": getattr(r, "chosen_order", None) is not None, **({"d": str(custom)} if isinstance(custom, int) else {})})
         return rows
 
     @staticmethod
@@ -645,6 +727,28 @@ class Ghost:
                 return by_type[wanted]
         return None
 
+    def _thumb_path(self, peer, message_id):
+        """Kichik rasmlar diskda turadi: chat qayta ochilganda Telegramdan so'ralmaydi (cleanup eskisini o'chiradi)."""
+        folder = getattr(self, "media_dir", None)
+        name = re.sub(r"[^\w-]", "", str(peer))
+        return folder / "thumbs" / f"{name}_{message_id}.jpg" if folder and name else None
+
+    async def _thumb_message(self, peer, message_id):
+        """Bir vaqtda so'ralgan kichik rasmlar bitta so'rovga yig'iladi (har biriga alohida get_messages ketmaydi)."""
+        pool = self.__dict__.setdefault("_thumb_pool", {})
+        batch = pool.get(peer)
+        if batch is None:
+            batch = pool[peer] = {"ids": set(), "task": None}
+
+            async def fetch():
+                await asyncio.sleep(0.03)
+                pool.pop(peer, None)
+                rows = await self.client.get_messages(await self.client.get_input_entity(peer), ids=list(batch["ids"]))
+                return {m.id: m for m in rows if m is not None}
+            batch["task"] = asyncio.ensure_future(fetch())
+        batch["ids"].add(message_id)
+        return (await asyncio.shield(batch["task"])).get(message_id)
+
     async def download_media(self, peer, message_id, thumb=False):
         """Faqat explicit, lokal so'rov bilan media bytes qaytaradi.
 
@@ -663,8 +767,10 @@ class Ghost:
             raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message") from None
         if message_id <= 0:
             raise LiveActionError("Xabar ID noto'g'ri", status=400, kind="message")
-        ent = await self.client.get_entity(peer)
-        message = await self.client.get_messages(ent, ids=message_id)
+        spot = self._thumb_path(peer, message_id) if thumb else None
+        if spot is not None and spot.is_file():
+            return {"data": spot.read_bytes(), "name": f"thumb-{message_id}.jpg", "mime": "image/jpeg"}
+        message = await self._thumb_message(peer, message_id) if thumb else await self.client.get_messages(await self.client.get_entity(peer), ids=message_id)
         if message is None:
             raise LiveActionError("Xabar topilmadi", status=404, kind="message")
         if _protected_message(message):
@@ -675,16 +781,24 @@ class Ghost:
             size = self._preview_size(message)
             if size is None:
                 raise LiveActionError("Bu media uchun kichik ko'rinish yo'q", status=404, kind="media")
-            raw = await self.client.download_media(message, file=bytes, thumb=size)
+            raw = await self._download_limited(message, bytes, 2 * 1024 * 1024, thumb=size)
             data = bytes(raw or b"")
             if not data or len(data) > 2 * 1024 * 1024:
                 raise LiveActionError("Kichik ko'rinish yuklanmadi", status=502, kind="media")
+            if spot is not None:
+                try:
+                    spot.parent.mkdir(parents=True, exist_ok=True)
+                    draft = spot.with_suffix(f".{id(raw)}")
+                    draft.write_bytes(data)
+                    draft.replace(spot)
+                except OSError:
+                    pass
             return {"data": data, "name": f"thumb-{message_id}.jpg", "mime": "image/jpeg"}
         file = getattr(message, "file", None)
         declared = int(getattr(file, "size", 0) or 0)
         if declared > MAX_CHAT_MEDIA_BYTES:
             raise LiveActionError("Media 20 MB dan katta; yuklab bo'lmaydi", status=413, kind="file")
-        raw = await self.client.download_media(message, file=bytes)
+        raw = await self._download_limited(message, bytes, MAX_CHAT_MEDIA_BYTES)
         data = bytes(raw or b"")
         if not data:
             raise LiveActionError("Media yuklanmadi", status=502, kind="media")
@@ -709,7 +823,11 @@ class Ghost:
                 keep = max(1, int(self.cfg()["keep_days"]))
                 limit = time.time() - keep * 86400
                 for d in self.media_dir.iterdir():
-                    if d.is_dir() and d.stat().st_mtime < limit:
+                    if d.name == "thumbs":  # papka doim yangilanib turadi: fayllar yoshi bo'yicha
+                        for f in d.iterdir():
+                            if f.stat().st_mtime < limit:
+                                f.unlink(missing_ok=True)
+                    elif d.is_dir() and d.stat().st_mtime < limit:
                         for f in d.iterdir():
                             f.unlink(missing_ok=True)
                         d.rmdir()
