@@ -1356,7 +1356,7 @@ async function budgetVoiceScenario() {
     await Q.owner('SLOW birinchi');
     await waitFor(() => Q.fakeRuns().length >= 1, 'birinchi ish boshlandi');
     await Q.owner('ikkinchi');
-    await Q.waitText((t) => t.includes('Navbatga qo\'shildi (#1)'), 'navbatga qo\'shildi');
+    await Q.waitText((t) => t.split('\n')[0] === '🕒 Navbatga qo‘shildi (#1)', 'navbatga qo\'shildi');
     await Q.owner('uchinchi');
     await Q.waitText((t) => t.includes('Navbat to\'la'), 'navbat to\'la');
     await Q.owner('/navbat');
